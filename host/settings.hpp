@@ -26,6 +26,7 @@ struct Pad {
         kLeftTrigger, kRightTrigger, SDL_CONTROLLER_BUTTON_LEFTSHOULDER, SDL_CONTROLLER_BUTTON_RIGHTSHOULDER,
         SDL_CONTROLLER_BUTTON_Y, SDL_CONTROLLER_BUTTON_B, SDL_CONTROLLER_BUTTON_A, SDL_CONTROLLER_BUTTON_X,
     };
+    int weapon_wheel = -1;  // physical button without an assigned game action
     int deadzone = 0;
     int sensitivity = 100;
     bool left_reference_gain = false;
@@ -57,6 +58,8 @@ const char *sync_word(Sync sync);
 keymap::Config keyboard(const Preferences &preferences, const keymap::Config &base);
 const char *ps2_button_label(int bit);
 std::string pad_input_name(int input);
+bool assign_weapon_wheel(Pad &pad, int input, std::string &message);
+bool weapon_wheel_button(const Pad &pad, int input);
 bool assign_pad(Pad &pad, int bit, int input, std::string &message);
 std::uint8_t stick_value(int raw, const Pad &pad, int axis);
 

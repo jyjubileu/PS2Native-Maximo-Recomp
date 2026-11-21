@@ -1,6 +1,7 @@
 #include "quickmenu.hpp"
 
 #include <algorithm>
+#include <cstdlib>
 #include <string_view>
 #include <utility>
 
@@ -373,6 +374,108 @@ void Menu::draw_note(int window_width, int window_height, const std::string &tex
     Canvas c{out};
     c.fill(0, 0, s, out.height, kAccent);
     c.text(pad, pad, s, text, kText, out.width - 2 * pad);
+}
+
+
+void draw_weapon_wheel(int window_width, int window_height, int selected, int equipped,
+                       unsigned available, Picture &out) {
+    out = {};
+    const int span = std::min(window_width, window_height);
+    if (span < 120 || selected < 0 || selected >= 4 || equipped < 0 || equipped >= 4) return;
+    const int diameter = std::min(576, span * 3 / 4);
+    const int center = diameter / 2;
+    const int radius = center - 6;
+    const int scale = std::max(1, diameter / 200);
+    const std::array colors{rgba(207, 227, 244), rgba(255, 150, 70), rgba(226, 187, 128), rgba(127, 220, 250)};
+    const std::array<std::string_view, 4> labels{"PARILLA", "FLAME", "HAMMER OF", "BLEAK FORGE"};
+    const int font = diameter >= 380 ? 2 : 1;
+    const std::array<std::string_view, 4> captions{"Espada normal", "Espada de fogo", "Martelo normal", "Martelo de gelo"};
+    const auto active = [&](int i) { return (available & (1u << i)) != 0; };
+
+    out.width = out.height = diameter;
+    out.x = (window_width - diameter) / 2;
+    out.y = (window_height - diameter) / 2;
+    out.rgba.resize(static_cast<std::size_t>(diameter) * diameter);
+    const int inner = radius * 35 / 100, seam = std::max(2, radius / 45);
+    for (int y = 0; y < diameter; ++y) {
+        const int dy = y - center;
+        for (int x = 0; x < diameter; ++x) {
+            const int dx = x - center;
+            const int r2 = dx * dx + dy * dy;
+            if (r2 >= (radius + 6) * (radius + 6)) continue;
+            std::uint32_t color = rgba(5, 9, 14, 210);
+            if (r2 < inner * inner) {
+                color = r2 >= (inner - 2) * (inner - 2) ? rgba(89, 108, 125) : rgba(18, 25, 33, 250);
+            } else if (r2 < radius * radius && std::abs(std::abs(dx) - std::abs(dy)) > seam) {
+                const int index = std::abs(dx) > std::abs(dy) ? (dx > 0 ? 1 : 2) : (dy > 0 ? 3 : 0);
+                if (index == selected && r2 >= (radius - 4) * (radius - 4)) {
+                    color = active(index) ? colors[index] : rgba(107, 116, 128);
+                } else if (r2 >= (radius - 1) * (radius - 1)) {
+                    color = rgba(70, 86, 103, 230);
+                } else if (index == selected && active(index)) {
+                    color = rgba(43, 59, 73, 245);
+                } else {
+                    color = active(index) ? rgba(23, 32, 43, 224) : rgba(15, 19, 26, 225);
+                }
+            }
+            out.rgba[static_cast<std::size_t>(y) * diameter + x] = color;
+        }
+    }
+
+    Canvas canvas{out};
+    const auto centered = [&](int x, int y, int font, std::string_view text, std::uint32_t color) {
+        const int width = letters(text) * 6 * font;
+        canvas.text(x - width / 2, y, font, text, color, width);
+    };
+    const int offset = radius * 66 / 100;
+    const int xs[] = {center, center + offset, center - offset, center};
+    const int ys[] = {center - offset, center, center, center + offset};
+
+    for (int i = 0; i < 4; ++i) {
+        const int x = xs[i], y = ys[i] - (i == 3 ? 10 : 13) * scale;
+        const auto metal = active(i) ? colors[i] : rgba(94, 103, 114);
+        const auto bright = active(i) ? rgba(239, 243, 248) : rgba(114, 122, 130);
+        const auto shape = [&](int dx, int dy, int w, int h, std::uint32_t c) {
+            canvas.fill(x + dx * scale, y + dy * scale, w * scale, h * scale, c);
+        };
+        if (i < 2) {
+            for (int j = 0; j < 6; ++j) shape(-j / 2 - 1, -11 + j, 2 * (j / 2 + 1), 1, metal);
+            shape(-3, -5, 6, 13, metal);
+            shape(-1, -6, 1, 13, bright);
+            shape(-8, 7, 16, 2, metal);
+            shape(-2, 9, 4, 7, rgba(143, 107, 76));
+            shape(-3, 15, 6, 2, metal);
+            if (i == 1) {
+                shape(6, -4, 3, 8, metal);
+                shape(8, -8, 2, 6, metal);
+                shape(-8, -1, 2, 6, metal);
+            }
+        } else {
+            shape(-2, -3, 4, 19, rgba(143, 107, 76));
+            shape(-10, -11, 20, 10, metal);
+            shape(-8, -13, 16, 2, metal);
+            shape(-12, -9, 2, 6, metal);
+            shape(10, -9, 2, 6, metal);
+            shape(-8, -10, 16, 1, bright);
+            shape(-3, 14, 6, 2, metal);
+            if (i == 3) {
+                shape(-14, -16, 2, 7, bright);
+                shape(-16, -13, 6, 1, bright);
+                shape(14, -6, 1, 6, metal);
+                shape(12, -4, 5, 1, metal);
+            }
+        }
+        const int label_y = y + 20 * scale;
+        centered(x, label_y, font, labels[i], metal);
+        if (i == 1 || i == 2)
+            centered(x, label_y + 9 * font, font, i == 1 ? "TONGUE" : "HEROES", metal);
+        if (i == equipped && active(i))
+            canvas.fill(x - 3 * scale, label_y + ((i == 1 || i == 2) ? 20 : 11) * font, 6 * scale, 2 * scale, metal);
+    }
+    centered(center, center - 16, font, active(selected) ? "EQUIPADA" : "BLOQUEADA",
+             active(selected) ? rgba(159, 180, 201) : rgba(217, 166, 122));
+    centered(center, center + 3, 1, active(selected) ? captions[equipped] : captions[selected],
+             rgba(238, 242, 246));
 }
 
 }  // namespace quickmenu

@@ -93,6 +93,7 @@ bool read_key(Preferences &p, std::string_view key, std::string_view value) {
 }
 
 bool read_pad(Pad &pad, std::string_view key, std::string_view value) {
+    if (key == "weapon_wheel") return number(value, -1, SDL_CONTROLLER_BUTTON_MAX - 1, pad.weapon_wheel);
     if (key == "deadzone") return number(value, 0, 40, pad.deadzone);
     if (key == "sensitivity") return number(value, 50, 150, pad.sensitivity);
     if (key == "left_reference_gain") return flag(value, pad.left_reference_gain);
@@ -165,6 +166,7 @@ Preferences load(const std::string &path) {
         preferences.pad.buttons = Pad{}.buttons;
         std::fprintf(stderr, "[settings] duplicate pad inputs; using the default pad layout\n");
     }
+    if (!weapon_wheel_button(preferences.pad, preferences.pad.weapon_wheel)) preferences.pad.weapon_wheel = -1;
     std::fprintf(stderr, "[settings] loaded %s\n", path.c_str());
     return preferences;
 }
@@ -218,6 +220,7 @@ bool save(const std::string &path, const Preferences &p, std::string &why) {
         << "pad.sensitivity = " << p.pad.sensitivity << '\n'
         << "pad.left_reference_gain = " << (p.pad.left_reference_gain ? "on" : "off") << '\n'
         << "pad.rumble = " << (p.pad.rumble ? "on" : "off") << '\n';
+    if (p.pad.weapon_wheel >= 0) out << "pad.weapon_wheel = " << p.pad.weapon_wheel << '\n';
     for (int i = 0; i < 4; ++i) out << "pad." << kAxes[i] << " = " << (p.pad.invert[i] ? "on" : "off") << '\n';
     for (int bit = 0; bit < kPadButtons; ++bit) out << "pad." << kPadKeys[bit] << " = " << pad_word(p.pad.buttons[bit]) << '\n';
     const auto text = out.str();
@@ -259,16 +262,39 @@ std::string pad_input_name(int input) {
     return {};
 }
 
+bool weapon_wheel_button(const Pad &pad, int input) {
+    if (input < 0 || input >= SDL_CONTROLLER_BUTTON_MAX || input == SDL_CONTROLLER_BUTTON_GUIDE ||
+        input == SDL_CONTROLLER_BUTTON_BACK || input == SDL_CONTROLLER_BUTTON_START ||
+        input == SDL_CONTROLLER_BUTTON_B) return false;
+    return std::find(pad.buttons.begin(), pad.buttons.end(), input) == pad.buttons.end();
+}
+
+bool assign_weapon_wheel(Pad &pad, int input, std::string &message) {
+    if (!weapon_wheel_button(pad, input)) {
+        message = "Botão em uso. Escolha um botão livre.";
+        return false;
+    }
+    pad.weapon_wheel = input;
+    message = "Roda de armas configurada. Use Aplicar para salvar.";
+    return true;
+}
+
 bool assign_pad(Pad &pad, int bit, int input, std::string &message) {
     if (bit < 0 || bit >= kPadButtons || !valid_pad_input(input)) return false;
-    int &binding = pad.buttons[bit];
-    const auto other = std::find(pad.buttons.begin(), pad.buttons.end(), input);
+    Pad draft = pad;
+    int &binding = draft.buttons[bit];
+    const auto other = std::find(draft.buttons.begin(), draft.buttons.end(), input);
     message = std::string(ps2_button_label(bit)) + " usa " + pad_input_name(input) + ".";
-    if (other != pad.buttons.end() && other != pad.buttons.begin() + bit) {
+    if (other != draft.buttons.end() && other != draft.buttons.begin() + bit) {
         *other = binding;
-        message += " Trocado com " + std::string(ps2_button_label(static_cast<int>(other - pad.buttons.begin()))) + ".";
+        message += " Trocado com " + std::string(ps2_button_label(static_cast<int>(other - draft.buttons.begin()))) + ".";
     }
     binding = input;
+    if (draft.weapon_wheel >= 0 && !weapon_wheel_button(draft, draft.weapon_wheel)) {
+        message = "Botão reservado para a roda de armas.";
+        return false;
+    }
+    pad = draft;
     return true;
 }
 

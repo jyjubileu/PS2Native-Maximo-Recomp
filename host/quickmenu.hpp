@@ -10,7 +10,7 @@ namespace quickmenu {
 enum class Tab { graphics, controls, system };
 enum class Command {
     none, resume, save, load, report, look, renderer, scale, sharp_2d, fullscreen, sync, fps, current_field, area_reduction, keys, quit,
-    keyboard, gamepad, key_edit, pad_edit, deadzone, sensitivity, left_reference_gain, invert, rumble, reset_keys, reset_pad,
+    keyboard, gamepad, key_edit, pad_edit, wheel_pad, deadzone, sensitivity, left_reference_gain, invert, rumble, reset_keys, reset_pad,
     apply, cancel, defaults
 };
 
@@ -39,6 +39,9 @@ struct Picture {
     std::vector<std::uint32_t> rgba;
     int width = 0, height = 0, x = 0, y = 0;
 };
+
+void draw_weapon_wheel(int window_width, int window_height, int selected, int equipped,
+                       unsigned available, Picture &out);
 
 class Menu {
 public:
