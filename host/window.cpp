@@ -333,10 +333,10 @@ void close_pad(SDL_JoystickID id) {
 //                                             rightshoulder dpup dpdown dpleft dpright
 //   <frame> axis <n> <name> <value> <frames>  holds a stick or a trigger: leftx lefty rightx righty from -32768 to 32767 (0 is
 //                                             the middle, negative is left or up), lefttrigger righttrigger from 0 to 32767
-// Lines starting with # are comments. Controller input then counts while the window is in the background too, so a test
-// does not depend on which window has the focus.
+//   <frame> key <scancode>                   posts an SDL key event for a menu/host shortcut (e.g. F1, F5, F8, F9, Tab)
+// Lines starting with # are comments. These inputs still pass through the window's focus and menu routing.
 struct Step {
-    enum Kind { kPlug, kUnplug, kButton, kAxis };
+    enum Kind { kPlug, kUnplug, kButton, kAxis, kKey };
     std::uint64_t frame = 0, frames = 0;
     Kind kind = kPlug;
     int pad = 0, control = 0, value = 0;
@@ -396,7 +396,11 @@ void load_pad_script(const std::string &path) {
         step.pad = pad;
         const std::string w = what;
         bool ok = fields >= 3 && pad >= 0 && pad < 4;
-        if (ok && (w == "plug" || w == "unplug")) step.kind = w == "plug" ? Step::kPlug : Step::kUnplug;
+        if (w == "key" && std::sscanf(line, "%*u %*s %31s", name) == 1) {
+            step.kind = Step::kKey;
+            step.control = SDL_GetScancodeFromName(name);
+            ok = step.control != SDL_SCANCODE_UNKNOWN;
+        } else if (ok && (w == "plug" || w == "unplug")) step.kind = w == "plug" ? Step::kPlug : Step::kUnplug;
         else if (ok && w == "button" && std::sscanf(line, "%*u %*s %*d %*s %llu", &frames) == 1) {
             step.kind = Step::kButton;
             step.control = SDL_GameControllerGetButtonFromString(name);
@@ -478,6 +482,18 @@ void play_pad_script() {
     }
     for (; g_next_step < g_script.size() && g_script[g_next_step].frame <= now; ++g_next_step) {
         const Step &s = g_script[g_next_step];
+        if (s.kind == Step::kKey) {
+            SDL_Event e{};
+            e.type = SDL_KEYDOWN;
+            e.key.windowID = SDL_GetWindowID(g_window);
+            e.key.state = SDL_PRESSED;
+            e.key.keysym.scancode = static_cast<SDL_Scancode>(s.control);
+            SDL_PushEvent(&e);
+            e.type = SDL_KEYUP;
+            e.key.state = SDL_RELEASED;
+            SDL_PushEvent(&e);
+            continue;
+        }
         if (s.kind == Step::kPlug || s.kind == Step::kUnplug) {
             plug_virtual(s.pad, s.kind == Step::kPlug);
             continue;
@@ -1337,6 +1353,7 @@ void menu_command(quickmenu::Selection choice) {
     case Command::keyboard:
     case Command::gamepad:
         g_controls_page = choice.command == Command::keyboard ? ControlsPage::keyboard : ControlsPage::gamepad;
+        g_menu.reset_selection();
         g_key_note.clear();
         break;
     case Command::key_edit:
@@ -1453,6 +1470,7 @@ bool menu_event(const SDL_Event &e) {
         if (g_controls_page == ControlsPage::overview) close_menu(why);
         else {
             g_controls_page = ControlsPage::overview;
+            g_menu.reset_selection();
             g_key_note.clear();
             menu_paint();
         }

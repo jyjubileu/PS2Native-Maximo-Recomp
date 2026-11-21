@@ -46,6 +46,7 @@ public:
     void close() { open_ = false; }
     Tab tab() const { return tab_; }
     void switch_tab(int step);
+    void reset_selection() { selected_ = top_ = 0; }
     void move(int step);
     Selection side(int step);
     Selection choose() const;

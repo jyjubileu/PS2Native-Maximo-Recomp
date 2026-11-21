@@ -205,7 +205,7 @@ void Menu::open() {
 
 void Menu::set_tab(Tab tab) {
     tab_ = tab;
-    selected_ = top_ = 0;
+    reset_selection();
 }
 
 void Menu::switch_tab(int step) {
