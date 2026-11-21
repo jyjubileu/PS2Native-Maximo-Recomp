@@ -25,4 +25,3 @@ Referência funcional `maximo-rex-stage4-candidate-1` (`b2bbe57`). Esta auditori
 5. Construir os dois perfis do PAL `SLES_517.59`, executar os testes sintéticos e comparar cenas equivalentes da Etapa 4.
 
 O painel e as preferências pertencem ao host, que atende qualquer jogo com entrada em janela. O nome Maximo Rex e a separação dos ELFs 4:3 e 16:9 pertencem à apresentação e ao launcher. A implementação VI Branch Timing permanece na referência funcional.
-
