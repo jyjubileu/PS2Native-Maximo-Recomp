@@ -143,13 +143,16 @@ bool g_beep_on = true;
 // nothing until its buttons are all let go (the Enter or Cross that chose "Resume" must not reach the game).
 quickmenu::Menu g_menu;
 std::atomic<bool> g_menu_hold{false};
-std::string g_key_note;  // the keys page's message line: what the last change did
+std::string g_key_note;
+bool g_keyboard_page = false, g_quit_armed = false;
+int g_key_capture = -1;
 bool g_menu_redraw = false;  // show the picture again: the panel changed while the game sends none
 quickmenu::Picture g_menu_picture;
 SDL_Texture *g_menu_texture = nullptr;  // the panel for the SDL renderer (PS2_SDL_RENDERER=1)
 int g_menu_texture_w = 0, g_menu_texture_h = 0;
 Uint32 g_menu_opened_ticks = 0;
 bool g_block_input[2] = {};
+bool g_focus_suspended = false;
 int g_stick_step[2] = {};  // the left stick moving the highlight: -1 up, 1 down, 0 near the middle
 // The inner resolution (PS2_SCALE): the one of this run, and the one keys.ini holds for the next start (the menu changes that one).
 int g_scale_now = 1, g_scale_next = 1;
@@ -481,6 +484,7 @@ void apply_mouse_mode() {
     if ((SDL_GetRelativeMouseMode() == SDL_TRUE) != want) SDL_SetRelativeMouseMode(want ? SDL_TRUE : SDL_FALSE);
     g_mouse_sum_x = g_mouse_sum_y = 0;
     g_mouse_vx = g_mouse_vy = 0.0;
+    g_wheel_up_until = g_wheel_down_until = 0;
 }
 
 void remember_keys_time() {
@@ -801,9 +805,14 @@ void poll_port(int port) {
         if (rx == 0x80) rx = axis(pad, SDL_CONTROLLER_AXIS_RIGHTX);
         if (ry == 0x80) ry = axis(pad, SDL_CONTROLLER_AXIS_RIGHTY);
     }
-    if (g_menu.is_open()) g_block_input[port] = true;
+    if (g_menu.is_open() || g_focus_suspended) g_block_input[port] = true;
     if (g_block_input[port]) {
-        if (!pressed) g_block_input[port] = false;  // all let go: from the next pass on the game gets this port again
+        // Tolerate a little physical drift when waiting for a held stick to return to center.
+        const bool centered = std::abs(lx - 128) <= 16 && std::abs(ly - 128) <= 16 &&
+                              std::abs(rx - 128) <= 16 && std::abs(ry - 128) <= 16;
+        const bool pad_held = pad && (SDL_GameControllerGetButton(pad, SDL_CONTROLLER_BUTTON_BACK) ||
+                                      SDL_GameControllerGetButton(pad, SDL_CONTROLLER_BUTTON_START));
+        if (!g_menu.is_open() && !g_focus_suspended && centered && !pressed && !pad_held) g_block_input[port] = false;
         pressed = 0;
         lx = ly = rx = ry = 0x80;
         l2 = r2 = 0xFF;
@@ -883,6 +892,56 @@ void window_pixels(int &w, int &h) {
     else SDL_GetWindowSizeInPixels(g_window, &w, &h);
 }
 
+quickmenu::View menu_view(int w, int h) {
+    using quickmenu::Command;
+    using quickmenu::Tab;
+    quickmenu::View v;
+    v.profile = ps2::g_options.widescreen ? "Perfil 16:9 widescreen" : "Perfil 4:3 original";
+    v.note = g_key_note;
+    if (g_key_capture >= 0 && v.note.empty()) v.note = "Pressione uma tecla ou botão do mouse. Esc cancela.";
+    switch (g_menu.tab()) {
+    case Tab::graphics:
+        v.rows = {
+            {Command::look, "Apresentação", keymap::look_name(g_look), "Ajusta a ampliação da imagem na janela. Atalho F2.", true},
+            {Command::scale, "Resolução interna", std::to_string(g_scale_next) + "x",
+             g_scale_locked ? "Controlada por PS2_SCALE." : "Usada na próxima inicialização.", true, !g_scale_locked},
+            {Command::sharp_2d, "Filtro de texto e arte 2D", keymap::sharp_2d_word(g_sharp_next),
+             g_sharp_locked ? "Controlado por PS2_SHARP_2D." : "Usado na próxima inicialização.", true, !g_sharp_locked},
+            {Command::fullscreen, "Modo da janela", SDL_GetWindowFlags(g_window) & SDL_WINDOW_FULLSCREEN ? "Tela cheia" : "Janela",
+             "Alterna entre janela e tela cheia. Atalho F11.", true},
+            {Command::none, "Saída", std::to_string(w) + " x " + std::to_string(h), "Redimensione a janela para ajustar a saída.", false, false},
+            {Command::none, "Proporção", ps2::g_options.widescreen ? "16:9" : "4:3",
+             "Escolha o outro perfil no launcher e reinicie.", false, false},
+        };
+        break;
+    case Tab::controls:
+        if (g_keyboard_page) {
+            for (int a = 0; a < keymap::kChangeableCount; ++a)
+                v.rows.push_back({Command::key_edit, keymap::action_label(a), keymap::keys_text(g_keys, a), "Escolha para remapear.", false, true, a});
+            v.rows.push_back({Command::defaults, "Restaurar teclas", "", "Recupera os atalhos de jogo padrão."});
+        } else {
+            v.rows.push_back({Command::keyboard, "Teclado e mouse", "Configurar", "Altere as teclas dos botões e direções do PS2."});
+            for (int port = 0; port < 2; ++port) {
+                auto *pad = g_pads[port];
+                v.rows.push_back({Command::none, "Controle " + std::to_string(port + 1),
+                                  pad ? or_unknown(SDL_GameControllerName(pad)) : "Desconectado", "Dispositivo detectado pelo SDL.", false, false});
+            }
+        }
+        break;
+    case Tab::system:
+        v.rows = {
+            {Command::resume, "Voltar ao jogo", "F1", "Fecha o menu e continua a execução."},
+            {Command::save, "Salvar estado", "F5", "Salva no slot rápido."},
+            {Command::load, "Carregar estado", "F8", "Carrega o slot rápido."},
+            {Command::report, "Gerar relatório", "F9", "Captura o estado de diagnóstico do jogo."},
+            {Command::keys, "Atalhos e teclas", "Ver", "Mostra o mapa de teclas ativo."},
+            {Command::quit, "Sair do jogo", g_quit_armed ? "Confirme" : "", "Grava o cartão de memória antes de fechar."},
+        };
+        break;
+    }
+    return v;
+}
+
 // Makes the panel (the menu, or the note after it) for the window's size and hands it to the one who draws (or takes it away).
 void menu_paint(bool show_again = true) {
     if (show_again) g_menu_redraw = true;
@@ -896,20 +955,7 @@ void menu_paint(bool show_again = true) {
     int w = 0, h = 0;
     window_pixels(w, h);
     if (g_menu.is_open()) {
-        quickmenu::Values v;
-        v.look = keymap::look_name(g_look);
-        v.scale_now = g_scale_now;
-        v.scale_next = g_scale_next;
-        v.scale_locked = g_scale_locked;
-        v.sharp_now = g_sharp_now;
-        v.sharp_next = g_sharp_next;
-        v.sharp_locked = g_sharp_locked;
-        v.fullscreen = SDL_GetWindowFlags(g_window) & SDL_WINDOW_FULLSCREEN;
-        if (g_menu.on_keys_page()) {
-            for (int a = 0; a < keymap::kChangeableCount; ++a) v.key_rows.push_back({keymap::action_label(a), keymap::keys_text(g_keys, a)});
-            v.key_note = g_key_note;
-        }
-        g_menu.draw(w, h, v, g_menu_picture);
+        g_menu.draw(w, h, menu_view(w, h), g_menu_picture);
     } else {
         quickmenu::Menu::draw_note(w, h, g_note_text, g_menu_picture);
     }
@@ -921,7 +967,7 @@ void menu_paint(bool show_again = true) {
         return;
     }
 #endif
-    if (!g_renderer) return;
+    if (!g_renderer || p.rgba.empty()) return;
     if (!g_menu_texture || g_menu_texture_w != p.width || g_menu_texture_h != p.height) {
         if (g_menu_texture) SDL_DestroyTexture(g_menu_texture);
         // ABGR8888 is a packed format: red in the low byte of the 32-bit value, as the panel is made
@@ -966,7 +1012,12 @@ void open_menu(const char *why) {
     g_note_text.clear();
     g_key_note.clear();
     g_menu.open();
-    g_menu.set_key_rows(keymap::kChangeableCount);
+    g_keyboard_page = g_quit_armed = false;
+    g_key_capture = -1;
+    for (int port = 0; port < 2; ++port) {
+        const int y = g_pads[port] ? SDL_GameControllerGetAxis(g_pads[port], SDL_CONTROLLER_AXIS_LEFTY) : 0;
+        g_stick_step[port] = y < -8000 ? -1 : y > 8000 ? 1 : 0;
+    }
     g_menu_hold.store(true, std::memory_order_release);
     g_menu_opened_ticks = SDL_GetTicks();
     SDL_SetRelativeMouseMode(SDL_FALSE);  // the pointer can click the entries
@@ -1030,8 +1081,8 @@ bool capture_event(const SDL_Event &e) {
     case SDL_KEYDOWN:
         if (e.key.repeat) return true;
         if (e.key.keysym.scancode == SDL_SCANCODE_ESCAPE) {
-            g_menu.stop_capture();
-            g_key_note = "Nothing changed.";
+            g_key_capture = -1;
+            g_key_note.clear();
             menu_paint();
             return true;
         }
@@ -1040,8 +1091,8 @@ bool capture_event(const SDL_Event &e) {
     case SDL_MOUSEBUTTONDOWN: input = mouse_input(e.button.button); break;
     case SDL_MOUSEWHEEL: input = e.wheel.y > 0 ? keymap::kWheelUp : e.wheel.y < 0 ? keymap::kWheelDown : 0; break;
     case SDL_CONTROLLERBUTTONDOWN:
-        g_menu.stop_capture();
-        g_key_note = "Nothing changed.";
+        g_key_capture = -1;
+        g_key_note.clear();
         menu_paint();
         return true;
     case SDL_KEYUP: case SDL_MOUSEBUTTONUP: case SDL_MOUSEMOTION: case SDL_CONTROLLERBUTTONUP: case SDL_CONTROLLERAXISMOTION: return true;
@@ -1050,11 +1101,11 @@ bool capture_event(const SDL_Event &e) {
     if (input == 0) return true;
     std::vector<int> changed;
     std::string message;
-    const int action = g_menu.key_row();
+    const int action = g_key_capture;
     if (!keymap::assign_input(g_keys, action, input, changed, message)) {
         g_key_note = message;  // (it stays waiting)
     } else {
-        g_menu.stop_capture();
+        g_key_capture = -1;
         g_key_note = message;
         write_key_lines(changed);
         std::fprintf(stderr, "[menu] keys: %s\n", message.c_str());
@@ -1064,10 +1115,14 @@ bool capture_event(const SDL_Event &e) {
 }
 
 // what an entry does; step is -1 or 1 for left and right (Enter and a click go forward)
-void menu_command(quickmenu::Command c, int step) {
+void menu_command(quickmenu::Selection choice) {
     using quickmenu::Command;
-    switch (c) {
-    case Command::none: menu_paint(); return;  // (Quit asked once: the entry shows the question)
+    const int step = choice.step;
+    if (choice.command != Command::quit) g_quit_armed = false;
+    switch (choice.command) {
+    case Command::none: menu_paint(); return;
+    case Command::apply: break;
+    case Command::cancel:
     case Command::resume: close_menu("Resume"); return;
     case Command::save:
         close_menu("Quick save");
@@ -1078,6 +1133,10 @@ void menu_command(quickmenu::Command c, int step) {
         close_menu("Quick load");
         g_note_wanted = true;
         ps2::quick_request(ps2::QuickKey::load);
+        return;
+    case Command::report:
+        close_menu("F9");
+        ps2::quick_request(ps2::QuickKey::report);
         return;
     case Command::look: cycle_look(step); break;
     case Command::scale:
@@ -1103,9 +1162,15 @@ void menu_command(quickmenu::Command c, int step) {
         std::fprintf(stderr, "[menu] 2D art %s for the next start (this run: %s)\n", keymap::sharp_2d_word(g_sharp_next), keymap::sharp_2d_word(g_sharp_now));
         break;
     case Command::fullscreen: toggle_fullscreen(); break;
-    case Command::change_keys: g_key_note.clear(); break;  // (the menu has switched to its keys page)
-    case Command::key_edit: g_key_note.clear(); break;     // (the highlighted line waits for a key now)
-    case Command::key_defaults: {
+    case Command::keyboard:
+        g_keyboard_page = true;
+        g_key_note.clear();
+        break;
+    case Command::key_edit:
+        g_key_capture = choice.index;
+        g_key_note.clear();
+        break;
+    case Command::defaults: {
         std::vector<int> changed;
         keymap::restore_default_inputs(g_keys, changed);
         write_key_lines(changed);
@@ -1118,6 +1183,10 @@ void menu_command(quickmenu::Command c, int step) {
         show_key_card("Keys in the quick menu");
         break;
     case Command::quit:
+        if (!g_quit_armed) {
+            g_quit_armed = true;
+            break;
+        }
         std::fprintf(stderr, "[menu] Quit the game: the memory card is written, the game ends\n");
         ps2::flush_memory_card();  // right away, as when the window is closed
         ps2::halt("quit from the quick menu");
@@ -1138,17 +1207,20 @@ bool is_menu_key(SDL_Scancode k) {
 }
 
 // the pointer in window pixels (events can be in the SDL renderer's logical units; the mouse state is not)
-bool menu_pointer_select() {
-    int x = 0, y = 0, ww = 1, wh = 1, pw = 0, ph = 0;
+void menu_pointer(int &x, int &y) {
+    int ww = 1, wh = 1, pw = 0, ph = 0;
     SDL_GetMouseState(&x, &y);
     SDL_GetWindowSize(g_window, &ww, &wh);
     window_pixels(pw, ph);
-    return g_menu.select_at(x * pw / std::max(ww, 1), y * ph / std::max(wh, 1));
+    x = x * pw / std::max(ww, 1);
+    y = y * ph / std::max(wh, 1);
 }
 
-// Keys, buttons and the mouse for the menu. True when the event was the menu's (while it is open every key and button is).
 bool menu_event(const SDL_Event &e) {
     using quickmenu::Command;
+    if (g_focus_suspended && (e.type == SDL_KEYDOWN || e.type == SDL_KEYUP || e.type == SDL_MOUSEBUTTONDOWN ||
+                              e.type == SDL_MOUSEBUTTONUP || e.type == SDL_MOUSEMOTION || e.type == SDL_MOUSEWHEEL ||
+                              e.type == SDL_CONTROLLERBUTTONDOWN || e.type == SDL_CONTROLLERBUTTONUP || e.type == SDL_CONTROLLERAXISMOTION)) return true;
     if (!g_menu.is_open()) {
         if (e.type == SDL_KEYDOWN && !e.key.repeat && is_menu_key(e.key.keysym.scancode)) {
             open_menu((std::string("key ") + SDL_GetScancodeName(e.key.keysym.scancode)).c_str());
@@ -1166,48 +1238,57 @@ bool menu_event(const SDL_Event &e) {
         }
         return false;
     }
-    const auto side = [](int step) { menu_command(g_menu.side(), step); };
+
     const auto move = [](int step) {
+        g_quit_armed = false;
+        g_key_note.clear();
         g_menu.move(step);
         menu_paint();
     };
-    // Esc, Circle, the right mouse button: one page back on the keys page, else the menu closes
-    const auto back = [](const char *why) {
-        if (g_menu.back()) menu_paint();
-        else close_menu(why);
+    const auto tab = [](int step) {
+        g_keyboard_page = g_quit_armed = false;
+        g_key_note.clear();
+        g_menu.switch_tab(step);
+        menu_paint();
     };
-    if (g_menu.capturing()) return capture_event(e);
+    const auto back = [](const char *why) {
+        if (!g_keyboard_page) close_menu(why);
+        else {
+            g_keyboard_page = false;
+            g_key_note.clear();
+            menu_paint();
+        }
+    };
+    // Keep the program's shortcuts reachable even while a row is capturing a binding.
+    if (e.type == SDL_KEYDOWN && !e.key.repeat) {
+        const auto k = e.key.keysym.scancode;
+        if (is_menu_key(k)) { close_menu("its key"); return true; }
+        if (k == SDL_SCANCODE_F5) { menu_command({Command::save}); return true; }
+        if (k == SDL_SCANCODE_F8) { menu_command({Command::load}); return true; }
+        if (k == SDL_SCANCODE_F9) { menu_command({Command::report}); return true; }
+        if (k == SDL_SCANCODE_F11) { menu_command({Command::fullscreen}); return true; }
+    }
+    if (e.type == SDL_CONTROLLERBUTTONDOWN && e.cbutton.button == SDL_CONTROLLER_BUTTON_GUIDE) {
+        close_menu("the Guide button");
+        return true;
+    }
+    if (g_key_capture >= 0) return capture_event(e);
     switch (e.type) {
     case SDL_KEYDOWN: {
-        const SDL_Scancode k = e.key.keysym.scancode;
-        if (!e.key.repeat && is_menu_key(k)) {
-            close_menu("its key");
-            return true;
-        }
+        const auto k = e.key.keysym.scancode;
         switch (k) {
         case SDL_SCANCODE_UP: case SDL_SCANCODE_W: move(-1); break;
         case SDL_SCANCODE_DOWN: case SDL_SCANCODE_S: move(1); break;
-        case SDL_SCANCODE_LEFT: case SDL_SCANCODE_A: side(-1); break;
-        case SDL_SCANCODE_RIGHT: case SDL_SCANCODE_D: side(1); break;
+        case SDL_SCANCODE_LEFT: case SDL_SCANCODE_A: menu_command(g_menu.side(-1)); break;
+        case SDL_SCANCODE_RIGHT: case SDL_SCANCODE_D: menu_command(g_menu.side(1)); break;
+        case SDL_SCANCODE_TAB: if (!e.key.repeat) tab(e.key.keysym.mod & KMOD_SHIFT ? -1 : 1); break;
         case SDL_SCANCODE_RETURN: case SDL_SCANCODE_KP_ENTER: case SDL_SCANCODE_SPACE:
-            if (!e.key.repeat) menu_command(g_menu.choose(), 1);
+            if (!e.key.repeat) menu_command(g_menu.choose());
             break;
-        case SDL_SCANCODE_ESCAPE: case SDL_SCANCODE_BACKSPACE:
-            if (!e.key.repeat) back(k == SDL_SCANCODE_ESCAPE ? "Esc" : "Backspace");
-            break;
-        // the program's keys keep working; those that need the game running close the menu first
-        case SDL_SCANCODE_F2: if (!e.key.repeat) menu_command(Command::look, 1); break;
-        case SDL_SCANCODE_F5: if (!e.key.repeat) menu_command(Command::save, 1); break;
-        case SDL_SCANCODE_F8: if (!e.key.repeat) menu_command(Command::load, 1); break;
-        case SDL_SCANCODE_F9:
-            if (!e.key.repeat) {
-                close_menu("F9");
-                ps2::quick_request(ps2::QuickKey::report);
-            }
-            break;
-        case SDL_SCANCODE_F11: if (!e.key.repeat) menu_command(Command::fullscreen, 1); break;
+        case SDL_SCANCODE_ESCAPE: case SDL_SCANCODE_BACKSPACE: if (!e.key.repeat) back("Esc / Backspace"); break;
+        case SDL_SCANCODE_F2: if (!e.key.repeat) menu_command({Command::look}); break;
         default:
-            if (!e.key.repeat && is_help_key(k)) menu_command(Command::keys, 1);
+            if (!e.key.repeat && is_help_key(k)) menu_command({Command::keys});
             break;
         }
         return true;
@@ -1217,11 +1298,12 @@ bool menu_event(const SDL_Event &e) {
         switch (e.cbutton.button) {
         case SDL_CONTROLLER_BUTTON_DPAD_UP: move(-1); break;
         case SDL_CONTROLLER_BUTTON_DPAD_DOWN: move(1); break;
-        case SDL_CONTROLLER_BUTTON_DPAD_LEFT: side(-1); break;
-        case SDL_CONTROLLER_BUTTON_DPAD_RIGHT: side(1); break;
-        case SDL_CONTROLLER_BUTTON_A: menu_command(g_menu.choose(), 1); break;  // Cross (the bottom button)
-        case SDL_CONTROLLER_BUTTON_B: back("Circle"); break;              // Circle (the right one)
-        case SDL_CONTROLLER_BUTTON_GUIDE: close_menu("the Guide button"); break;
+        case SDL_CONTROLLER_BUTTON_DPAD_LEFT: menu_command(g_menu.side(-1)); break;
+        case SDL_CONTROLLER_BUTTON_DPAD_RIGHT: menu_command(g_menu.side(1)); break;
+        case SDL_CONTROLLER_BUTTON_LEFTSHOULDER: tab(-1); break;
+        case SDL_CONTROLLER_BUTTON_RIGHTSHOULDER: tab(1); break;
+        case SDL_CONTROLLER_BUTTON_A: menu_command(g_menu.choose()); break;
+        case SDL_CONTROLLER_BUTTON_B: back("controller cancel"); break;
         case SDL_CONTROLLER_BUTTON_START: close_menu("Start"); break;
         default: break;
         }
@@ -1229,19 +1311,34 @@ bool menu_event(const SDL_Event &e) {
     case SDL_CONTROLLERBUTTONUP: return true;
     case SDL_CONTROLLERAXISMOTION:
         if (e.caxis.axis == SDL_CONTROLLER_AXIS_LEFTY) {
-            // the left stick moves the highlight once per push
             int &was = g_stick_step[g_pads[1] && SDL_JoystickInstanceID(SDL_GameControllerGetJoystick(g_pads[1])) == e.caxis.which ? 1 : 0];
             const int now = e.caxis.value < -20000 ? -1 : e.caxis.value > 20000 ? 1 : (std::abs(e.caxis.value) < 8000 ? 0 : was);
             if (now && now != was) move(now);
             was = now;
         }
         return true;
-    case SDL_MOUSEMOTION:
-        if ((e.motion.xrel || e.motion.yrel) && menu_pointer_select()) menu_paint();  // only a pointer that moved (not one that the window moved under)
+    case SDL_MOUSEMOTION: {
+        int x = 0, y = 0;
+        menu_pointer(x, y);
+        if ((e.motion.xrel || e.motion.yrel) && g_menu.select_at(x, y)) {
+            g_quit_armed = false;
+            g_key_note.clear();
+            menu_paint();
+        }
         return true;
+    }
     case SDL_MOUSEBUTTONDOWN:
-        if (e.button.button == SDL_BUTTON_LEFT && menu_pointer_select()) menu_command(g_menu.choose(), 1);
-        else if (e.button.button == SDL_BUTTON_RIGHT) back("the right mouse button");
+        if (e.button.button == SDL_BUTTON_LEFT) {
+            int x = 0, y = 0;
+            menu_pointer(x, y);
+            const auto before = g_menu.tab();
+            const auto choice = g_menu.click(x, y);
+            if (g_menu.tab() != before) {
+                g_keyboard_page = false;
+                g_key_note.clear();
+            }
+            menu_command(choice);
+        } else if (e.button.button == SDL_BUTTON_RIGHT) back("right mouse button");
         return true;
     case SDL_MOUSEBUTTONUP: return true;
     case SDL_MOUSEWHEEL:
@@ -1334,6 +1431,13 @@ void poll() {
         if (e.type == SDL_WINDOWEVENT && (e.window.event == SDL_WINDOWEVENT_SIZE_CHANGED || e.window.event == SDL_WINDOWEVENT_EXPOSED) && g_overlay_on)
             menu_paint();  // the panel for the new size
         if (e.type == SDL_WINDOWEVENT && (e.window.event == SDL_WINDOWEVENT_FOCUS_GAINED || e.window.event == SDL_WINDOWEVENT_FOCUS_LOST)) {
+            g_focus_suspended = e.window.event == SDL_WINDOWEVENT_FOCUS_LOST;
+            g_block_input[0] = g_block_input[1] = true;
+            if (g_focus_suspended && g_key_capture >= 0) {
+                g_key_capture = -1;
+                g_key_note.clear();
+                menu_paint();
+            }
             if (e.window.event == SDL_WINDOWEVENT_FOCUS_GAINED) {
                 g_focus_gained_ticks = SDL_GetTicks();
                 reload_keys_if_changed();
