@@ -1267,7 +1267,9 @@ double gpu_busy_ms() {
 #endif
 }
 
-DisplayRegs display_regs() { return DisplayRegs{g_pmode, g_smode2, {g_dispfb[0], g_dispfb[1]}, {g_display[0], g_display[1]}}; }
+DisplayRegs display_regs() {
+    return DisplayRegs{g_pmode, g_smode2, {g_dispfb[0], g_dispfb[1]}, {g_display[0], g_display[1]}, frame_count(), g_odd_field};
+}
 
 bool present() { return present(display_regs()); }
 
@@ -1282,7 +1284,7 @@ bool present(const DisplayRegs &r) {
     if (!width || !height || width > 2048 || height > 2048) return true;
     const gpu::DisplaySource src{(static_cast<std::uint32_t>(fb) & 0x1FFu) * 32, static_cast<std::uint32_t>(fb >> 9) & 0x3Fu, static_cast<std::uint32_t>(fb >> 15) & 0x1Fu,
                                  static_cast<std::uint32_t>(fb >> 32) & 0x7FFu, static_cast<std::uint32_t>(fb >> 43) & 0x7FFu, width, height, (r.smode2 & 3u) == 3u, display_overlay(r.pmode, r.smode2, r.dispfb[0], r.display[0], r.display[1])};
-    return gpu::present(src);
+    return gpu::present(src, r);
 #else
     return false;
 #endif

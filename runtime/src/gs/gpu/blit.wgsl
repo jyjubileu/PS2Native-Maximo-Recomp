@@ -8,10 +8,12 @@ struct Blit {
     height: u32,
     current: u32,
     previous: u32,
-    blend: u32,
+    history: u32,
     out_width: u32,
     out_height: u32,
     options: u32,
+    phase: i32,
+    align_source: u32,
 }
 
 @group(0) @binding(0) var<storage, read> pixels: array<u32>;
@@ -61,10 +63,22 @@ fn sample(base: u32, uv: vec2<f32>) -> vec4<f32> {
     return mix(top, bottom, f.y);
 }
 
+fn fields_aligned() -> bool {
+    return (blit.options & 16u) != 0u && blit.align_source != 0u;
+}
+
+fn uses_history() -> bool {
+    if (blit.history == 0u || (blit.options & 8u) != 0u) { return false; }
+    return !fields_aligned() || blit.phase != 0;
+}
+
 fn scene(uv: vec2<f32>) -> vec3<f32> {
-    var c = sample(blit.current, uv).rgb;
-    if (blit.blend != 0u) { c = (c + sample(blit.previous, uv).rgb) * 0.5; }
-    return c;
+    if (!uses_history()) { return sample(blit.current, uv).rgb; }
+    if (fields_aligned()) {
+        let offset = vec2<f32>(0.0, f32(blit.phase) * 0.5 / f32(blit.height));
+        return (sample(blit.current, uv + offset).rgb + sample(blit.previous, uv - offset).rgb) * 0.5;
+    }
+    return (sample(blit.current, uv).rgb + sample(blit.previous, uv).rgb) * 0.5;
 }
 
 // Catmull-Rom weights (the cubic that passes through every source pixel and has a little overshoot at edges) for the four source
@@ -142,11 +156,21 @@ fn sharp_scene(uv: vec2<f32>) -> vec3<f32> {
 
 fn luma(c: vec3<f32>) -> f32 { return dot(c, vec3<f32>(0.299, 0.587, 0.114)); }
 
-// The colour of one source pixel (no blending between pixels): the cheap read the edge test uses.
+// Each field moves by half the phase towards a common centre. Odd internal scales
+// require interpolation at half a texel. Clamp at the texture boundaries.
+fn phase_texel(base: u32, x: i32, y: i32, phase: i32) -> vec3<f32> {
+    let row = y + (phase >> 1u);
+    let c = texel(base, x, row).rgb;
+    if ((phase & 1) == 0) { return c; }
+    return (c + texel(base, x, row + 1).rgb) * 0.5;
+}
+
 fn scene_texel(x: i32, y: i32) -> vec3<f32> {
-    var c = texel(blit.current, x, y).rgb;
-    if (blit.blend != 0u) { c = (c + texel(blit.previous, x, y).rgb) * 0.5; }
-    return c;
+    if (!uses_history()) { return texel(blit.current, x, y).rgb; }
+    if (fields_aligned()) {
+        return (phase_texel(blit.current, x, y, blit.phase) + phase_texel(blit.previous, x, y, -blit.phase)) * 0.5;
+    }
+    return (texel(blit.current, x, y).rgb + texel(blit.previous, x, y).rgb) * 0.5;
 }
 
 fn edge_aa(uv: vec2<f32>, center: vec3<f32>) -> vec3<f32> {

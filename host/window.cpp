@@ -120,6 +120,7 @@ bool g_current_field_forced = false;
 void apply_video_options() {
     auto options = static_cast<std::uint32_t>(g_look);
     if (g_settings.current_field) options |= ps2::kVideoCurrentField;
+    else if (g_settings.align_fields) options |= ps2::kVideoAlignedFields;
     ps2::set_video_options(options);
 }
 
@@ -1045,6 +1046,7 @@ quickmenu::View menu_view(int w, int h) {
     }
     switch (g_menu.tab()) {
     case Tab::graphics: {
+        const bool aligned_fields = g_gpu_present && g_draft.align_fields;
         constexpr const char *kRendererLabels[] = {"Automático", "Direct3D 12", "Vulkan", "CPU"};
         constexpr const char *kSyncLabels[] = {"Automática", "Ligada (FIFO)", "Imediata"};
         constexpr const char *kLooks[] = {"Nítida", "Nítida + contornos", "Suave", "Suave + contornos", "Realçada", "Realçada + contornos"};
@@ -1077,9 +1079,11 @@ quickmenu::View menu_view(int w, int h) {
             {Command::fps, "FPS e tempo por quadro", g_draft.fps ? "Ligado" : "Desligado",
              "Mostra a cadência do host durante o jogo.", true},
             {Command::current_field, "Composição entrelaçada",
-             g_current_field_forced || g_draft.current_field ? "Campo atual" : "Mesclar campos",
-             g_current_field_forced ? "Controlada por PS2_NO_DEINTERLACE."
-                                    : "Campo atual evita a mistura temporal. Opção experimental.",
+             g_current_field_forced || g_draft.current_field ? "Campo atual" :
+                 aligned_fields ? "Campos alinhados" : "Mesclar campos",
+             g_current_field_forced ? "Controlada por PS2_NO_DEINTERLACE." :
+                 g_gpu_present ? "Campos alinhados corrige a fase vertical antes da mistura (experimental)." :
+                                 "Use apresentação WebGPU para selecionar Campos alinhados.",
              true, !g_current_field_forced},
             {Command::none, "Saída", std::to_string(w) + " x " + std::to_string(h), "Redimensione a janela para ajustar a saída.", false, false},
             {Command::none, "Proporção", ps2::g_options.widescreen ? "16:9" : "4:3",
@@ -1363,7 +1367,14 @@ void menu_command(quickmenu::Selection choice) {
         break;
     }
     case Command::fps: g_draft.fps = !g_draft.fps; break;
-    case Command::current_field: g_draft.current_field = !g_draft.current_field; break;
+    case Command::current_field: {
+        const int count = g_gpu_present ? 3 : 2;
+        const int mode = g_draft.current_field ? 1 : g_gpu_present && g_draft.align_fields ? 2 : 0;
+        const int next = (mode + step + count) % count;
+        g_draft.current_field = next == 1;
+        g_draft.align_fields = next == 2;
+        break;
+    }
     case Command::keyboard:
     case Command::gamepad:
         g_controls_page = choice.command == Command::keyboard ? ControlsPage::keyboard : ControlsPage::gamepad;

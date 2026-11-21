@@ -19,6 +19,7 @@
 #include <cctype>
 #include <chrono>
 #include <condition_variable>
+#include <cstddef>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -84,6 +85,12 @@ std::uint32_t g_surface_width = 0, g_surface_height = 0;
 WGPURenderPipeline g_blit = nullptr;
 WGPUBindGroup g_blit_group = nullptr;
 WGPUBuffer g_blit_params = nullptr;
+struct alignas(16) BlitParams {
+    std::uint32_t width, height, current, previous, history, out_width, out_height, options;
+    std::int32_t phase;
+    std::uint32_t align_source;
+    std::uint32_t padding[2]{};
+};
 // The overlay (overlay.hpp): the quick menu's panel, drawn over the game's picture in the present pass with alpha blending. Its pixels
 // sit in a storage buffer like everything else here (no texture: the same code on every backend and in the browser build).
 struct Overlay {
@@ -97,6 +104,8 @@ struct Overlay {
 } g_overlay;
 std::uint32_t g_field = 0, g_last_width = 0, g_last_height = 0;
 bool g_have_previous = false;
+bool g_have_previous_display = false;
+DisplayRegs g_previous_display{};
 std::uint32_t g_scale = 1, g_copy_words = 1u << 20, g_field_words = 1u << 19;
 std::uint32_t g_sharp_2d = 1;
 
@@ -426,7 +435,7 @@ struct Job {
     WGPUBuffer data = nullptr, params = nullptr;
     bool measure = false, writes = false;  // writes: the job writes the arena, shape and parameter records first
     bool blit = false;                     // and before them present()'s picture parameters
-    std::uint32_t blit_words[8] = {};
+    BlitParams blit_words{};
     Arena arena;
     Words shapes;
     std::size_t shape_words = 0;
@@ -443,7 +452,7 @@ State *g_state = nullptr;  // made at the first hand-over and never freed (a det
 void drain();
 WGPUTexture g_present_texture = nullptr;  // present() sets it around submit(view): the texture the job presents and releases
 bool g_presented_async = false;           // the last submit() handed its picture over: the job presents it
-std::uint32_t g_blit[8] = {};             // present()'s picture parameters for the present pass, written by the next submit
+BlitParams g_blit{};                    // present()'s parameters, written by the next submit
 bool g_blit_pending = false;
 // 0 off, 1 everything on the submit thread, 2 the writes stay on the drawing thread. Off by default on Windows and macOS: on a laptop with Intel graphics it frees
 // the drawing thread but costs the emulation thread 1 to 2 ms a frame (two fast cores, now four busy threads), and Silent Hill 2, held by that
@@ -1842,7 +1851,7 @@ namespace post {
 // the poll; then present()'s present and releases).
 void run(Job &j) {
     const auto from = std::chrono::steady_clock::now();
-    if (j.blit) wgpuQueueWriteBuffer(g_queue, g_blit_params, 0, j.blit_words, sizeof j.blit_words);
+    if (j.blit) wgpuQueueWriteBuffer(g_queue, g_blit_params, 0, &j.blit_words, sizeof j.blit_words);
     j.blit = false;
     if (j.writes) {
         wgpuQueueWriteBuffer(g_queue, j.data, 0, j.arena.data(), j.arena.size() * 4);
@@ -2079,7 +2088,7 @@ void submit(WGPUTextureView present_view = nullptr) {
     const auto write_blit = [] {  // present()'s parameters, when this submit does not hand them to the job
         if (!post::g_blit_pending) return;
         post::drain();
-        wt::write(g_queue, g_blit_params, 0, post::g_blit, sizeof post::g_blit);
+        wt::write(g_queue, g_blit_params, 0, &post::g_blit, sizeof post::g_blit);
         post::g_blit_pending = false;
     };
     if (g_commands.empty() && !present_view
@@ -2237,7 +2246,10 @@ void submit(WGPUTextureView present_view = nullptr) {
         if (present_view) j.view = present_view, j.texture = post::g_present_texture;
         j.writes = post_writes;
         j.blit = post_blit;
-        if (post_blit) std::memcpy(j.blit_words, post::g_blit, sizeof post::g_blit), post::g_blit_pending = false;
+        if (post_blit) {
+            j.blit_words = post::g_blit;
+            post::g_blit_pending = false;
+        }
         if (post_writes) {
         if (wt::g_on) wt::g_bytes += (g_arena.size() + g_shapes.begin) * 4 + g_param_records.size() * kParamStride;
         // the frame's words go with the job and the drawing thread goes on with the job's emptied ones from last time
@@ -4042,6 +4054,7 @@ void write_state(const std::vector<std::uint32_t> &vram, std::uint32_t scale, co
     if (stat::g_on) stat::state_loaded();
     if (hwcache::g_on) hwcache::state_loaded();
     dec_reset();  // memory and palette are new: nothing kept is valid
+    g_have_previous_display = false;
     const std::size_t words = kMemorySize / 4;
     const std::uint32_t from = scale * scale, to = g_scale * g_scale;
     // A page counts as drawn by the GS when its samples differ within a texel; one that is the same in all of them was uploaded (or
@@ -4228,14 +4241,14 @@ bool attach_surface(const SurfaceTarget &target) {
     g_blit = wgpuDeviceCreateRenderPipeline(g_device, &rd);
     wgpuShaderModuleRelease(module);
     wgpuPipelineLayoutRelease(pipeline_layout);
-    g_blit_params = make_buffer(32, WGPUBufferUsage_Uniform | WGPUBufferUsage_CopyDst);
+    g_blit_params = make_buffer(sizeof(BlitParams), WGPUBufferUsage_Uniform | WGPUBufferUsage_CopyDst);
     WGPUBindGroupEntry be[2] = {WGPU_BIND_GROUP_ENTRY_INIT, WGPU_BIND_GROUP_ENTRY_INIT};
     be[0].binding = 0;
     be[0].buffer = g_scratch;
     be[0].size = WGPU_WHOLE_SIZE;
     be[1].binding = 1;
     be[1].buffer = g_blit_params;
-    be[1].size = 32;
+    be[1].size = sizeof(BlitParams);
     WGPUBindGroupDescriptor bd = WGPU_BIND_GROUP_DESCRIPTOR_INIT;
     bd.layout = layout;
     bd.entryCount = 2;
@@ -4371,7 +4384,20 @@ std::uint32_t display_params(const DisplaySource &src, std::uint32_t scratch_at)
                         o.active ? 1u : 0u, o.fbp, o.fbw, o.psm, o.dbx, o.dby, static_cast<std::uint32_t>(o.x), static_cast<std::uint32_t>(o.y), o.width, o.height});
 }
 
-bool present(const DisplaySource &src) {
+// Frame mode presents one scanout field from a half-height framebuffer. Opposite parities
+// have a one-scanline phase difference. Framebuffer page flips are valid between fields;
+// the read circuit, origin and format must still match.
+std::int32_t display_phase(const DisplayRegs &r) {
+    if (!g_have_previous_display) return 0;
+    const auto &p = g_previous_display;
+    if (r.frame != p.frame + 1 || r.odd_field == p.odd_field || r.pmode != p.pmode || r.smode2 != p.smode2) return 0;
+    const unsigned circuit = (r.pmode & 2u) ? 1u : 0u;
+    if (r.display[circuit] != p.display[circuit] || ((r.dispfb[circuit] ^ p.dispfb[circuit]) >> 9) != 0) return 0;
+    const auto step = static_cast<std::int32_t>(g_scale);
+    return r.odd_field ? -step : step;
+}
+
+bool present(const DisplaySource &src, const DisplayRegs &regs) {
     if (!g_surface) return false;
     static PresentLog log;
     const double flush0 = log.flush, acquire0 = log.acquire, submit0 = log.submit, present0 = log.present;
@@ -4381,16 +4407,20 @@ bool present(const DisplaySource &src) {
     const std::uint32_t current = field_base(g_field), previous = field_base(g_field + 1);
     static const bool blend_disabled = std::getenv("PS2_NO_DEINTERLACE") != nullptr;
     const auto video = ps2::video_options();
-    const bool blend = src.halved && g_have_previous && g_last_width == src.width && g_last_height == src.height &&
-                       !blend_disabled && !(video & ps2::kVideoCurrentField);
+    const bool history = src.halved && g_have_previous && g_last_width == src.width && g_last_height == src.height && !blend_disabled;
+    const bool align_source = src.halved && !src.overlay.active && ((regs.pmode & 3u) == 1u || (regs.pmode & 3u) == 2u);
+    const std::int32_t phase = history && align_source ? display_phase(regs) : 0;
+    g_previous_display = regs;
+    g_have_previous_display = true;
     const std::uint32_t param = display_params(src, current);
     push_display(src, current, param);
     const float sw = static_cast<float>(g_surface_width), sh = static_cast<float>(g_surface_height);
     const float aspect = g_options.widescreen ? 16.0f / 9.0f : 4.0f / 3.0f;
     const float vw = std::min(sw, sh * aspect), vh = vw / aspect;
-    const std::uint32_t blit[8] = {src.width * g_scale, src.height * g_scale, current, previous, blend ? 1u : 0u, static_cast<std::uint32_t>(vw), static_cast<std::uint32_t>(vh), video};
+    const BlitParams blit{src.width * g_scale, src.height * g_scale, current, previous, history ? 1u : 0u,
+                          static_cast<std::uint32_t>(vw), static_cast<std::uint32_t>(vh), video, phase, align_source ? 1u : 0u};
     post::drain();  // the last picture is presented before this one's acquire
-    std::memcpy(post::g_blit, blit, sizeof blit);  // written by the next submit (its job with the submit thread), before the frame's other writes
+    post::g_blit = blit;  // written by the next submit before the frame's other writes
     post::g_blit_pending = true;
     ++g_field;
     g_have_previous = true;
@@ -4588,7 +4618,7 @@ bool present_again() {
     const float aspect = g_options.widescreen ? 16.0f / 9.0f : 4.0f / 3.0f;
     const float vw = std::min(sw, sh * aspect), vh = vw / aspect;
     const std::uint32_t tail[3] = {static_cast<std::uint32_t>(vw), static_cast<std::uint32_t>(vh), ps2::video_options()};
-    wgpuQueueWriteBuffer(g_queue, g_blit_params, 20, tail, sizeof tail);
+    wgpuQueueWriteBuffer(g_queue, g_blit_params, offsetof(BlitParams, out_width), tail, sizeof tail);
     WGPUSurfaceTexture st = WGPU_SURFACE_TEXTURE_INIT;
     wgpuSurfaceGetCurrentTexture(g_surface, &st);
     if (st.status != WGPUSurfaceGetCurrentTextureStatus_SuccessOptimal && st.status != WGPUSurfaceGetCurrentTextureStatus_SuccessSuboptimal) {

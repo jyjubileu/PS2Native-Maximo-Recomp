@@ -8,6 +8,8 @@ namespace ps2 {
 // bit 1: soft enlargement (a smooth blend everywhere) instead of the sharp one (hard pixels, only their borders blend).
 // bit 3: present the current interlaced frame field without averaging the previous field.
 inline constexpr std::uint32_t kVideoCurrentField = 1u << 3;
+// bit 4: align opposite frame-mode fields in the WebGPU compositor before averaging.
+inline constexpr std::uint32_t kVideoAlignedFields = 1u << 4;
 void set_video_options(std::uint32_t options);
 std::uint32_t video_options();
 }

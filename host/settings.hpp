@@ -42,6 +42,7 @@ struct Preferences {
     bool fullscreen = false;
     bool fps = false;
     bool current_field = false;
+    bool align_fields = false;
     bool default_keys = false;
     std::array<std::optional<std::vector<int>>, keymap::kChangeableCount> keys;
     Pad pad;
