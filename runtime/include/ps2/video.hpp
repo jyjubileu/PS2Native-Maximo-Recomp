@@ -10,6 +10,10 @@ namespace ps2 {
 inline constexpr std::uint32_t kVideoCurrentField = 1u << 3;
 // bit 4: align opposite frame-mode fields in the WebGPU compositor before averaging.
 inline constexpr std::uint32_t kVideoAlignedFields = 1u << 4;
+// bit 5: use previous fields only where same-parity history indicates little motion.
+inline constexpr std::uint32_t kVideoMotionFields = 1u << 5;
+// bit 6: integrate the exact source footprint when reducing the WebGPU picture.
+inline constexpr std::uint32_t kVideoAreaReduction = 1u << 6;
 void set_video_options(std::uint32_t options);
 std::uint32_t video_options();
 }

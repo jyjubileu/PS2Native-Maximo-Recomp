@@ -14,6 +14,8 @@ struct Blit {
     options: u32,
     phase: i32,
     align_source: u32,
+    older: u32,
+    motion_history: u32,
 }
 
 @group(0) @binding(0) var<storage, read> pixels: array<u32>;
@@ -72,11 +74,30 @@ fn uses_history() -> bool {
     return !fields_aligned() || blit.phase != 0;
 }
 
+fn motion_fields() -> bool {
+    return (blit.options & 32u) != 0u && blit.motion_history != 0u;
+}
+
+// Compare equal parities to avoid treating fixed differences between field phases as motion.
+// In 8-bit colour codes, keep the original average through 6 and fade its history weight to zero at 24.
+fn motion_blend(current: vec3<f32>, previous: vec3<f32>, older: vec3<f32>) -> vec3<f32> {
+    let difference = abs(current - older);
+    let motion = max(difference.r, max(difference.g, difference.b));
+    let weight = 0.5 * (1.0 - smoothstep(6.0 / 255.0, 24.0 / 255.0, motion));
+    if (weight == 0.5) { return (current + previous) * 0.5; }
+    return mix(current, previous, weight);
+}
+
 fn scene(uv: vec2<f32>) -> vec3<f32> {
     if (!uses_history()) { return sample(blit.current, uv).rgb; }
     if (fields_aligned()) {
         let offset = vec2<f32>(0.0, f32(blit.phase) * 0.5 / f32(blit.height));
-        return (sample(blit.current, uv + offset).rgb + sample(blit.previous, uv - offset).rgb) * 0.5;
+        let current = sample(blit.current, uv + offset).rgb;
+        let previous = sample(blit.previous, uv - offset).rgb;
+        if (motion_fields()) {
+            return motion_blend(current, previous, sample(blit.older, uv + offset).rgb);
+        }
+        return (current + previous) * 0.5;
     }
     return (sample(blit.current, uv).rgb + sample(blit.previous, uv).rgb) * 0.5;
 }
@@ -168,7 +189,12 @@ fn phase_texel(base: u32, x: i32, y: i32, phase: i32) -> vec3<f32> {
 fn scene_texel(x: i32, y: i32) -> vec3<f32> {
     if (!uses_history()) { return texel(blit.current, x, y).rgb; }
     if (fields_aligned()) {
-        return (phase_texel(blit.current, x, y, blit.phase) + phase_texel(blit.previous, x, y, -blit.phase)) * 0.5;
+        let current = phase_texel(blit.current, x, y, blit.phase);
+        let previous = phase_texel(blit.previous, x, y, -blit.phase);
+        if (motion_fields()) {
+            return motion_blend(current, previous, phase_texel(blit.older, x, y, blit.phase));
+        }
+        return (current + previous) * 0.5;
     }
     return (texel(blit.current, x, y).rgb + texel(blit.previous, x, y).rgb) * 0.5;
 }
@@ -237,10 +263,37 @@ fn reduced_scene(uv: vec2<f32>) -> vec3<f32> {
     return sum / f32(n.x * n.y);
 }
 
+// Integrate the overlap between the destination pixel footprint and each source texel.
+// Nonnegative weights preserve constants and stay within the input colour range.
+fn area_scene(uv: vec2<f32>, size: vec2<f32>, footprint: vec2<f32>) -> vec3<f32> {
+    let centre = uv * size;
+    let begin = max(centre - 0.5 * footprint, vec2<f32>(0.0));
+    let end = min(centre + 0.5 * footprint, size);
+    let first_texel = vec2<i32>(floor(begin));
+    let past_last_texel = vec2<i32>(ceil(end));
+    var sum = vec3<f32>(0.0);
+    for (var y = first_texel.y; y < past_last_texel.y; y += 1) {
+        let wy = min(end.y, f32(y + 1)) - max(begin.y, f32(y));
+        for (var x = first_texel.x; x < past_last_texel.x; x += 1) {
+            let wx = min(end.x, f32(x + 1)) - max(begin.x, f32(x));
+            sum += scene_texel(x, y) * (wx * wy);
+        }
+    }
+    let extent = end - begin;
+    return sum / (extent.x * extent.y);
+}
+
 @fragment
 fn fs(in: VertexOut) -> @location(0) vec4<f32> {
     var c: vec3<f32>;
     if (blit.width > blit.out_width + blit.out_width / 16u || blit.height > blit.out_height + blit.out_height / 16u) {
+        if ((blit.options & 64u) != 0u) {
+            let size = vec2<f32>(f32(blit.width), f32(blit.height));
+            let footprint = size / vec2<f32>(f32(blit.out_width), f32(blit.out_height));
+            if (all(footprint >= vec2<f32>(1.0)) && all(footprint <= vec2<f32>(8.0))) {
+                return vec4<f32>(clamp(area_scene(in.uv, size, footprint), vec3<f32>(0.0), vec3<f32>(1.0)), 1.0);
+            }
+        }
         return vec4<f32>(clamp(reduced_scene(in.uv), vec3<f32>(0.0), vec3<f32>(1.0)), 1.0);
     }
     if ((blit.options & 4u) != 0u) {

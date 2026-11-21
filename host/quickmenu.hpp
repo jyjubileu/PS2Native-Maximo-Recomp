@@ -9,7 +9,7 @@ namespace quickmenu {
 
 enum class Tab { graphics, controls, system };
 enum class Command {
-    none, resume, save, load, report, look, renderer, scale, sharp_2d, fullscreen, sync, fps, current_field, keys, quit,
+    none, resume, save, load, report, look, renderer, scale, sharp_2d, fullscreen, sync, fps, current_field, area_reduction, keys, quit,
     keyboard, gamepad, key_edit, pad_edit, deadzone, sensitivity, left_reference_gain, invert, rumble, reset_keys, reset_pad,
     apply, cancel, defaults
 };

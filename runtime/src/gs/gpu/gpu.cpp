@@ -89,7 +89,7 @@ struct alignas(16) BlitParams {
     std::uint32_t width, height, current, previous, history, out_width, out_height, options;
     std::int32_t phase;
     std::uint32_t align_source;
-    std::uint32_t padding[2]{};
+    std::uint32_t older, motion_history;
 };
 // The overlay (overlay.hpp): the quick menu's panel, drawn over the game's picture in the present pass with alpha blending. Its pixels
 // sit in a storage buffer like everything else here (no texture: the same code on every backend and in the browser build).
@@ -104,12 +104,13 @@ struct Overlay {
 } g_overlay;
 std::uint32_t g_field = 0, g_last_width = 0, g_last_height = 0;
 bool g_have_previous = false;
-bool g_have_previous_display = false;
-DisplayRegs g_previous_display{};
+std::uint32_t g_display_history = 0;
+DisplayRegs g_previous_display{}, g_older_display{};
 std::uint32_t g_scale = 1, g_copy_words = 1u << 20, g_field_words = 1u << 19;
 std::uint32_t g_sharp_2d = 1;
+std::uint32_t g_field_slots = 2;
 
-std::uint32_t field_base(std::uint32_t field) { return g_copy_words + (field & 1u) * g_field_words; }
+std::uint32_t field_base(std::uint32_t field) { return g_copy_words + (field % g_field_slots) * g_field_words; }
 
 bool g_timestamps = false;
 std::uint32_t g_vendor_id = 0;  // PCI vendor id of the chosen adapter (0x8086 Intel), 0 when unknown
@@ -3374,7 +3375,15 @@ bool init(Mode m) {
     g_tables = make_buffer(tables.size() * 4, WGPUBufferUsage_Storage | WGPUBufferUsage_CopyDst);
     wgpuQueueWriteBuffer(g_queue, g_tables, 0, tables.data(), tables.size() * 4);
     g_clut = make_buffer(static_cast<std::uint64_t>(kClutSlots) * kClutEntries * 4, WGPUBufferUsage_Storage | WGPUBufferUsage_CopySrc | WGPUBufferUsage_CopyDst);
-    g_scratch = make_buffer((static_cast<std::uint64_t>(g_copy_words) + 2ull * g_field_words) * 4, WGPUBufferUsage_Storage | WGPUBufferUsage_CopySrc);
+    WGPULimits device_limits = WGPU_LIMITS_INIT;
+    const auto scratch_size = [](std::uint32_t slots) {
+        return (static_cast<std::uint64_t>(g_copy_words) + static_cast<std::uint64_t>(slots) * g_field_words) * 4;
+    };
+    if (m == Mode::primary && wgpuDeviceGetLimits(g_device, &device_limits) == WGPUStatus_Success &&
+        scratch_size(3) <= std::min<std::uint64_t>(device_limits.maxStorageBufferBindingSize, device_limits.maxBufferSize)) {
+        g_field_slots = 3;
+    }
+    g_scratch = make_buffer(scratch_size(g_field_slots), WGPUBufferUsage_Storage | WGPUBufferUsage_CopySrc);
     g_cache = make_buffer(static_cast<std::uint64_t>(kCacheWords) * 4, WGPUBufferUsage_Storage | WGPUBufferUsage_CopyDst);
     g_decoded = make_buffer((static_cast<std::uint64_t>(kCachedWords) + kDecodedWords) * 4, WGPUBufferUsage_Storage);  // the kept textures, then this submit's pictures
     if (const char *decode = std::getenv("PS2_DECODE")) g_decode = std::atoi(decode) != 0;
@@ -4054,7 +4063,7 @@ void write_state(const std::vector<std::uint32_t> &vram, std::uint32_t scale, co
     if (stat::g_on) stat::state_loaded();
     if (hwcache::g_on) hwcache::state_loaded();
     dec_reset();  // memory and palette are new: nothing kept is valid
-    g_have_previous_display = false;
+    g_display_history = 0;
     const std::size_t words = kMemorySize / 4;
     const std::uint32_t from = scale * scale, to = g_scale * g_scale;
     // A page counts as drawn by the GS when its samples differ within a texel; one that is the same in all of them was uploaded (or
@@ -4387,12 +4396,15 @@ std::uint32_t display_params(const DisplaySource &src, std::uint32_t scratch_at)
 // Frame mode presents one scanout field from a half-height framebuffer. Opposite parities
 // have a one-scanline phase difference. Framebuffer page flips are valid between fields;
 // the read circuit, origin and format must still match.
+bool compatible_display(const DisplayRegs &a, const DisplayRegs &b) {
+    const unsigned circuit = (a.pmode & 2u) ? 1u : 0u;
+    return a.pmode == b.pmode && a.smode2 == b.smode2 && a.display[circuit] == b.display[circuit] &&
+           ((a.dispfb[circuit] ^ b.dispfb[circuit]) >> 9) == 0;
+}
+
 std::int32_t display_phase(const DisplayRegs &r) {
-    if (!g_have_previous_display) return 0;
-    const auto &p = g_previous_display;
-    if (r.frame != p.frame + 1 || r.odd_field == p.odd_field || r.pmode != p.pmode || r.smode2 != p.smode2) return 0;
-    const unsigned circuit = (r.pmode & 2u) ? 1u : 0u;
-    if (r.display[circuit] != p.display[circuit] || ((r.dispfb[circuit] ^ p.dispfb[circuit]) >> 9) != 0) return 0;
+    if (!g_display_history || r.frame != g_previous_display.frame + 1 ||
+        r.odd_field == g_previous_display.odd_field || !compatible_display(r, g_previous_display)) return 0;
     const auto step = static_cast<std::int32_t>(g_scale);
     return r.odd_field ? -step : step;
 }
@@ -4404,25 +4416,31 @@ bool present(const DisplaySource &src, const DisplayRegs &regs) {
     if (log.on) log.mark = PresentLog::Clock::now();
     flush_all();
     if (log.on) log.lap(log.flush);
-    const std::uint32_t current = field_base(g_field), previous = field_base(g_field + 1);
+    const std::uint32_t current = field_base(g_field), previous = field_base(g_field + g_field_slots - 1);
+    const std::uint32_t older = field_base(g_field + g_field_slots - 2);
     static const bool blend_disabled = std::getenv("PS2_NO_DEINTERLACE") != nullptr;
     const auto video = ps2::video_options();
     const bool history = src.halved && g_have_previous && g_last_width == src.width && g_last_height == src.height && !blend_disabled;
     const bool align_source = src.halved && !src.overlay.active && ((regs.pmode & 3u) == 1u || (regs.pmode & 3u) == 2u);
     const std::int32_t phase = history && align_source ? display_phase(regs) : 0;
+    const bool motion_history = phase != 0 && g_field_slots == 3 && g_display_history == 2 &&
+                                regs.frame == g_older_display.frame + 2 && regs.odd_field == g_older_display.odd_field &&
+                                compatible_display(regs, g_older_display) && src.width * src.height <= (1u << 19);
+    g_older_display = g_previous_display;
     g_previous_display = regs;
-    g_have_previous_display = true;
+    g_display_history = std::min(g_display_history + 1, 2u);
     const std::uint32_t param = display_params(src, current);
     push_display(src, current, param);
     const float sw = static_cast<float>(g_surface_width), sh = static_cast<float>(g_surface_height);
     const float aspect = g_options.widescreen ? 16.0f / 9.0f : 4.0f / 3.0f;
     const float vw = std::min(sw, sh * aspect), vh = vw / aspect;
     const BlitParams blit{src.width * g_scale, src.height * g_scale, current, previous, history ? 1u : 0u,
-                          static_cast<std::uint32_t>(vw), static_cast<std::uint32_t>(vh), video, phase, align_source ? 1u : 0u};
+                          static_cast<std::uint32_t>(vw), static_cast<std::uint32_t>(vh), video,
+                          phase, align_source ? 1u : 0u, older, motion_history ? 1u : 0u};
     post::drain();  // the last picture is presented before this one's acquire
     post::g_blit = blit;  // written by the next submit before the frame's other writes
     post::g_blit_pending = true;
-    ++g_field;
+    g_field = (g_field + 1) % g_field_slots;
     g_have_previous = true;
     g_last_width = src.width;
     g_last_height = src.height;
@@ -4572,6 +4590,7 @@ bool make_overlay_pipeline() {
 const char *active_renderer() { return g_mode == Mode::off ? "CPU" : g_renderer_name; }
 const char *active_present_mode() { return g_surface ? present_mode_name(g_present_mode) : nullptr; }
 bool supports_immediate_present() { return g_surface && g_immediate_present; }
+bool supports_motion_fields() { return g_surface && g_field_slots == 3; }
 
 void set_overlay(const std::uint32_t *rgba, std::uint32_t width, std::uint32_t height, std::uint32_t x, std::uint32_t y) {
     post::drain();

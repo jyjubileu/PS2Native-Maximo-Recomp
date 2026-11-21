@@ -43,6 +43,8 @@ struct Preferences {
     bool fps = false;
     bool current_field = false;
     bool align_fields = false;
+    bool motion_fields = false;
+    bool area_reduction = false;
     bool default_keys = false;
     std::array<std::optional<std::vector<int>>, keymap::kChangeableCount> keys;
     Pad pad;

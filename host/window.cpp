@@ -120,7 +120,11 @@ bool g_current_field_forced = false;
 void apply_video_options() {
     auto options = static_cast<std::uint32_t>(g_look);
     if (g_settings.current_field) options |= ps2::kVideoCurrentField;
-    else if (g_settings.align_fields) options |= ps2::kVideoAlignedFields;
+    else if (g_settings.align_fields || g_settings.motion_fields) {
+        options |= ps2::kVideoAlignedFields;
+        if (g_settings.motion_fields) options |= ps2::kVideoMotionFields;
+    }
+    if (g_settings.area_reduction) options |= ps2::kVideoAreaReduction;
     ps2::set_video_options(options);
 }
 
@@ -1031,6 +1035,14 @@ void window_pixels(int &w, int &h) {
     else SDL_GetWindowSizeInPixels(g_window, &w, &h);
 }
 
+bool motion_fields_available() {
+#ifdef PS2_GPU
+    return g_gpu_present && ps2::gs::gpu::supports_motion_fields();
+#else
+    return false;
+#endif
+}
+
 quickmenu::View menu_view(int w, int h) {
     using quickmenu::Command;
     using quickmenu::Tab;
@@ -1046,7 +1058,8 @@ quickmenu::View menu_view(int w, int h) {
     }
     switch (g_menu.tab()) {
     case Tab::graphics: {
-        const bool aligned_fields = g_gpu_present && g_draft.align_fields;
+        const bool aligned_fields = g_gpu_present && (g_draft.align_fields || g_draft.motion_fields);
+        const bool motion_fields = motion_fields_available() && g_draft.motion_fields;
         constexpr const char *kRendererLabels[] = {"Automático", "Direct3D 12", "Vulkan", "CPU"};
         constexpr const char *kSyncLabels[] = {"Automática", "Ligada (FIFO)", "Imediata"};
         constexpr const char *kLooks[] = {"Nítida", "Nítida + contornos", "Suave", "Suave + contornos", "Realçada", "Realçada + contornos"};
@@ -1080,11 +1093,16 @@ quickmenu::View menu_view(int w, int h) {
              "Mostra a cadência do host durante o jogo.", true},
             {Command::current_field, "Composição entrelaçada",
              g_current_field_forced || g_draft.current_field ? "Campo atual" :
-                 aligned_fields ? "Campos alinhados" : "Mesclar campos",
+                 motion_fields ? "Alinhados adaptativos" : aligned_fields ? "Campos alinhados" : "Mesclar campos",
              g_current_field_forced ? "Controlada por PS2_NO_DEINTERLACE." :
-                 g_gpu_present ? "Campos alinhados corrige a fase vertical antes da mistura (experimental)." :
+                 motion_fields ? "Reduz a mistura nas regiões em movimento (experimental)." :
+                 g_gpu_present ? "Campos alinhados corrige a fase vertical antes da mistura." :
                                  "Use apresentação WebGPU para selecionar Campos alinhados.",
              true, !g_current_field_forced},
+            {Command::area_reduction, "Redução da janela",
+             g_gpu_present && g_draft.area_reduction ? "Por área" : "Suave",
+             "Por área usa a cobertura dos texels quando os dois eixos são reduzidos (experimental).",
+             true, g_gpu_present},
             {Command::none, "Saída", std::to_string(w) + " x " + std::to_string(h), "Redimensione a janela para ajustar a saída.", false, false},
             {Command::none, "Proporção", ps2::g_options.widescreen ? "16:9" : "4:3",
              "Escolha o outro perfil no launcher e reinicie.", false, false},
@@ -1368,13 +1386,18 @@ void menu_command(quickmenu::Selection choice) {
     }
     case Command::fps: g_draft.fps = !g_draft.fps; break;
     case Command::current_field: {
-        const int count = g_gpu_present ? 3 : 2;
-        const int mode = g_draft.current_field ? 1 : g_gpu_present && g_draft.align_fields ? 2 : 0;
+        const int count = motion_fields_available() ? 4 : g_gpu_present ? 3 : 2;
+        int mode = 0;
+        if (g_draft.current_field) mode = 1;
+        else if (count == 4 && g_draft.motion_fields) mode = 3;
+        else if (g_gpu_present && (g_draft.align_fields || g_draft.motion_fields)) mode = 2;
         const int next = (mode + step + count) % count;
         g_draft.current_field = next == 1;
-        g_draft.align_fields = next == 2;
+        g_draft.align_fields = next >= 2;
+        g_draft.motion_fields = next == 3;
         break;
     }
+    case Command::area_reduction: g_draft.area_reduction = !g_draft.area_reduction; break;
     case Command::keyboard:
     case Command::gamepad:
         g_controls_page = choice.command == Command::keyboard ? ControlsPage::keyboard : ControlsPage::gamepad;

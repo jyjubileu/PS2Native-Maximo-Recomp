@@ -119,6 +119,8 @@ bool read_option(Preferences &p, std::string_view key, std::string_view value) {
     if (key == "fps") return flag(value, p.fps);
     if (key == "current_field") return flag(value, p.current_field);
     if (key == "align_fields") return flag(value, p.align_fields);
+    if (key == "motion_fields") return flag(value, p.motion_fields);
+    if (key == "area_reduction") return flag(value, p.area_reduction);
     if (key == "default_keys") return flag(value, p.default_keys);
     if (key.starts_with("key.")) return read_key(p, key.substr(4), value);
     if (key.starts_with("pad.")) return read_pad(p.pad, key.substr(4), value);
@@ -196,6 +198,8 @@ bool save(const std::string &path, const Preferences &p, std::string &why) {
         << "fps = " << (p.fps ? "on" : "off") << '\n'
         << "current_field = " << (p.current_field ? "on" : "off") << '\n'
         << "align_fields = " << (p.align_fields ? "on" : "off") << '\n'
+        << "motion_fields = " << (p.motion_fields ? "on" : "off") << '\n'
+        << "area_reduction = " << (p.area_reduction ? "on" : "off") << '\n'
         << "default_keys = " << (p.default_keys ? "on" : "off") << '\n';
     if (std::any_of(p.keys.begin(), p.keys.end(), [](const auto &keys) { return keys.has_value(); })) {
         out << "\n# Keyboard overrides (SDL scancodes and mouse codes)\n";
