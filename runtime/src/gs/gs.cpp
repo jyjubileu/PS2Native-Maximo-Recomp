@@ -13,6 +13,7 @@
 #include "ps2/os.hpp"
 #include "ps2/state.hpp"
 #include "ps2/system.hpp"
+#include "ps2/video.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -1375,8 +1376,8 @@ bool copy_frame(const DisplayRegs &r, std::vector<std::uint32_t> &rgba, std::uin
         previous = rgba;
         return true;
     }
-    static const bool weave_off = std::getenv("PS2_NO_DEINTERLACE") != nullptr;
-    const bool blend = (r.smode2 & 3u) == 3u && !weave_off;
+    static const bool blend_disabled = std::getenv("PS2_NO_DEINTERLACE") != nullptr;
+    const bool blend = (r.smode2 & 3u) == 3u && !blend_disabled && !(ps2::video_options() & ps2::kVideoCurrentField);
     for (std::size_t i = 0; i < rgba.size(); ++i) {
         const std::uint32_t c = rgba[i];
         if (blend) rgba[i] = (c & previous[i]) + (((c ^ previous[i]) & 0xFEFEFEFEu) >> 1);

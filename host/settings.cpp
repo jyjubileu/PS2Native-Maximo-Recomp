@@ -95,6 +95,7 @@ bool read_key(Preferences &p, std::string_view key, std::string_view value) {
 bool read_pad(Pad &pad, std::string_view key, std::string_view value) {
     if (key == "deadzone") return number(value, 0, 40, pad.deadzone);
     if (key == "sensitivity") return number(value, 50, 150, pad.sensitivity);
+    if (key == "left_reference_gain") return flag(value, pad.left_reference_gain);
     if (key == "rumble") return flag(value, pad.rumble);
     for (int i = 0; i < 4; ++i)
         if (key == kAxes[i]) return flag(value, pad.invert[i]);
@@ -116,6 +117,7 @@ bool read_option(Preferences &p, std::string_view key, std::string_view value) {
     if (key == "look") return number(value, -1, 5, p.look);
     if (key == "fullscreen") return flag(value, p.fullscreen);
     if (key == "fps") return flag(value, p.fps);
+    if (key == "current_field") return flag(value, p.current_field);
     if (key == "default_keys") return flag(value, p.default_keys);
     if (key.starts_with("key.")) return read_key(p, key.substr(4), value);
     if (key.starts_with("pad.")) return read_pad(p.pad, key.substr(4), value);
@@ -191,6 +193,7 @@ bool save(const std::string &path, const Preferences &p, std::string &why) {
         << "look = " << p.look << '\n'
         << "fullscreen = " << (p.fullscreen ? "on" : "off") << '\n'
         << "fps = " << (p.fps ? "on" : "off") << '\n'
+        << "current_field = " << (p.current_field ? "on" : "off") << '\n'
         << "default_keys = " << (p.default_keys ? "on" : "off") << '\n';
     if (std::any_of(p.keys.begin(), p.keys.end(), [](const auto &keys) { return keys.has_value(); })) {
         out << "\n# Keyboard overrides (SDL scancodes and mouse codes)\n";
@@ -207,6 +210,7 @@ bool save(const std::string &path, const Preferences &p, std::string &why) {
     out << "\n# Gamepad inputs after SDL's device mapping\n"
         << "pad.deadzone = " << p.pad.deadzone << '\n'
         << "pad.sensitivity = " << p.pad.sensitivity << '\n'
+        << "pad.left_reference_gain = " << (p.pad.left_reference_gain ? "on" : "off") << '\n'
         << "pad.rumble = " << (p.pad.rumble ? "on" : "off") << '\n';
     for (int i = 0; i < 4; ++i) out << "pad." << kAxes[i] << " = " << (p.pad.invert[i] ? "on" : "off") << '\n';
     for (int bit = 0; bit < kPadButtons; ++bit) out << "pad." << kPadKeys[bit] << " = " << pad_word(p.pad.buttons[bit]) << '\n';
@@ -264,11 +268,12 @@ bool assign_pad(Pad &pad, int bit, int input, std::string &message) {
 
 std::uint8_t stick_value(int raw, const Pad &pad, int axis) {
     if (pad.invert[axis]) raw = std::clamp(-raw, -32768, 32767);
-    if (pad.deadzone || pad.sensitivity != 100) {
+    const int sensitivity = axis < 2 && pad.left_reference_gain ? kPcsx2StickGain : pad.sensitivity;
+    if (pad.deadzone || sensitivity != 100) {
         const int limit = raw < 0 ? 32768 : 32767;
         const int deadzone = limit * pad.deadzone / 100;
         const int distance = std::max(0, std::abs(raw) - deadzone);
-        const int scaled = std::min(limit, static_cast<int>(static_cast<double>(distance) / (limit - deadzone) * limit * pad.sensitivity / 100.0));
+        const int scaled = std::min(limit, static_cast<int>(static_cast<double>(distance) / (limit - deadzone) * limit * sensitivity / 100.0));
         raw = raw < 0 ? -scaled : scaled;
     }
     return static_cast<std::uint8_t>((raw + 32768) >> 8);

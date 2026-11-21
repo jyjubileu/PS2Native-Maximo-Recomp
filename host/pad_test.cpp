@@ -12,6 +12,7 @@
 #include "window.hpp"
 #include "settings.hpp"
 #include "ps2/os.hpp"
+#include "ps2/video.hpp"
 
 #include <SDL.h>
 
@@ -309,6 +310,53 @@ int settings_test(const std::string &path) {
     const auto restored = rexsettings::load(ini);
     check(restored.default_keys && !restored.keys[keymap::DpadUp] && restored.pad.buttons[14] == SDL_CONTROLLER_BUTTON_A &&
           restored.pad.deadzone == 0 && restored.pad.rumble && restored.scale == 1, "Defaults and Apply restore both control layouts and video");
+    send_key(SDL_SCANCODE_F1);
+    for (int i = 0; i < 7; ++i) send_key(SDL_SCANCODE_DOWN);
+    send_key(SDL_SCANCODE_RIGHT);  // current field
+    send_key(SDL_SCANCODE_RETURN, KMOD_CTRL);
+    check(rexsettings::load(ini).current_field && (ps2::video_options() & ps2::kVideoCurrentField),
+          "the experimental field option is persisted and applied to presentation");
+    send_key(SDL_SCANCODE_F2);
+    check(ps2::video_options() & ps2::kVideoCurrentField, "F2 changes the filter without resetting field presentation");
+
+    send_key(SDL_SCANCODE_F1);
+    send_key(SDL_SCANCODE_TAB);
+    for (int i = 0; i < 9; ++i) send_key(SDL_SCANCODE_DOWN);
+    send_key(SDL_SCANCODE_RIGHT);  // left stick reference gain
+    send_key(SDL_SCANCODE_RETURN, KMOD_CTRL);
+    check(rexsettings::load(ini).pad.left_reference_gain, "left stick gain is persisted through the menu");
+
+    struct Direction { int x, y, lx, ly; };
+    for (const auto c : {Direction{0, -32768, 128, 0}, Direction{23170, -23170, 248, 7},
+                         Direction{32767, 0, 255, 128}, Direction{23170, 23170, 248, 248},
+                         Direction{0, 32767, 128, 255}, Direction{-23170, 23170, 7, 248},
+                         Direction{-32768, 0, 0, 128}, Direction{-23170, -23170, 7, 7}}) {
+        axis(0, SDL_CONTROLLER_AXIS_LEFTX, c.x);
+        axis(0, SDL_CONTROLLER_AXIS_LEFTY, c.y);
+        const auto state = poll_state(0);
+        check(state[7] == c.lx && state[8] == c.ly, "reference gain at (%d, %d): SIO2 left stick %u %u", c.x, c.y, state[7], state[8]);
+    }
+    axis(0, SDL_CONTROLLER_AXIS_LEFTX, -22272);
+    axis(0, SDL_CONTROLLER_AXIS_LEFTY, -24192);
+    const auto northwest = poll_state(0);
+    check(northwest[7] == 12 && northwest[8] == 2, "the GameSir north-west example reaches 12, 2 at SIO2");
+    axis(0, SDL_CONTROLLER_AXIS_LEFTX, -8192);
+    axis(0, SDL_CONTROLLER_AXIS_LEFTY, 0);
+    axis(0, SDL_CONTROLLER_AXIS_RIGHTX, 16384);
+    const auto partial = poll_state(0);
+    check(partial[7] == 85 && partial[8] == 128 && partial[5] == 192,
+          "partially deflected left input stays analog and right input retains the original gain");
+    axis(0, SDL_CONTROLLER_AXIS_LEFTX, 0);
+    axis(0, SDL_CONTROLLER_AXIS_RIGHTX, 0);
+
+    send_key(SDL_SCANCODE_F1);
+    send_key(SDL_SCANCODE_UP);
+    send_key(SDL_SCANCODE_RIGHT);
+    send_key(SDL_SCANCODE_RETURN);
+    send_key(SDL_SCANCODE_RETURN, KMOD_CTRL);
+    const auto reset = rexsettings::load(ini);
+    check(!reset.current_field && !reset.pad.left_reference_gain && !(ps2::video_options() & ps2::kVideoCurrentField),
+          "Defaults returns both experiments to the preserved behavior");
     std::ifstream file(ps2::os::path(legacy));
     check(std::string(std::istreambuf_iterator<char>(file), {}) == legacy_text, "legacy keys.ini remains unchanged");
     unplug(0);

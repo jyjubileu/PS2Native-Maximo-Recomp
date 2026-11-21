@@ -115,6 +115,13 @@ std::string g_settings_path;
 // change). PS2_LOOK=0..5 or a look word overrides the saved preset for this run.
 int g_look = keymap::kDefaultLook;
 bool g_look_forced = false;
+bool g_current_field_forced = false;
+
+void apply_video_options() {
+    auto options = static_cast<std::uint32_t>(g_look);
+    if (g_settings.current_field) options |= ps2::kVideoCurrentField;
+    ps2::set_video_options(options);
+}
 
 // The title shows the speed; for a few seconds after F5, F8 or F9 a message is put in front of it.
 std::string g_speed_title = "ps2-native-recomp";
@@ -557,7 +564,7 @@ void load_keys() {
     g_legacy_keys = std::move(config);
     g_keys = rexsettings::keyboard(g_settings, g_legacy_keys);
     if (!g_look_forced) g_look = g_settings.look >= 0 ? g_settings.look : (g_keys.look >= 0 ? g_keys.look : keymap::kDefaultLook);
-    ps2::set_video_options(static_cast<std::uint32_t>(g_look));
+    apply_video_options();
     remember_keys_time();
     std::fprintf(stderr, "[keys] %s: %s%zu problem%s; mouse stick %s\n", g_keys_path.c_str(), have ? "read, " : "defaults, ", problems.size(),
                  problems.size() == 1 ? "" : "s", g_keys.mouse_stick == 0 ? "off" : g_keys.mouse_stick == 1 ? "left" : "right");
@@ -953,7 +960,7 @@ void cycle_look() {
         g_notice_text = g_key_note;
     } else {
         g_look = changed.look;
-        ps2::set_video_options(static_cast<std::uint32_t>(g_look));
+        apply_video_options();
         if (g_menu.is_open() && !g_look_forced) g_draft.look = g_look;
         g_notice_text = std::string("Picture look (F2): ") + keymap::look_name(g_look);
         std::fprintf(stderr, "[video] picture look %d: %s\n", g_look, keymap::look_name(g_look));
@@ -1010,10 +1017,8 @@ bool apply_preferences() {
         set_fullscreen(old_fullscreen);
         return false;
     }
-    if (!g_look_forced) {
-        g_look = picture_look(g_settings);
-        ps2::set_video_options(static_cast<std::uint32_t>(g_look));
-    }
+    if (!g_look_forced) g_look = picture_look(g_settings);
+    apply_video_options();
     g_keys = rexsettings::keyboard(g_settings, g_legacy_keys);
     if (!g_settings.fps) g_fps_text.clear();
     return true;
@@ -1071,6 +1076,11 @@ quickmenu::View menu_view(int w, int h) {
              g_sharp_locked ? "Controlado por PS2_SHARP_2D." : "Filtro GPU de arte 2D ampliada. Requer reiniciar.", true, gpu && !g_sharp_locked},
             {Command::fps, "FPS e tempo por quadro", g_draft.fps ? "Ligado" : "Desligado",
              "Mostra a cadência do host durante o jogo.", true},
+            {Command::current_field, "Composição entrelaçada",
+             g_current_field_forced || g_draft.current_field ? "Campo atual" : "Mesclar campos",
+             g_current_field_forced ? "Controlada por PS2_NO_DEINTERLACE."
+                                    : "Campo atual evita a mistura temporal. Opção experimental.",
+             true, !g_current_field_forced},
             {Command::none, "Saída", std::to_string(w) + " x " + std::to_string(h), "Redimensione a janela para ajustar a saída.", false, false},
             {Command::none, "Proporção", ps2::g_options.widescreen ? "16:9" : "4:3",
              "Escolha o outro perfil no launcher e reinicie.", false, false},
@@ -1096,11 +1106,14 @@ quickmenu::View menu_view(int w, int h) {
                 {Command::keyboard, "Teclado e mouse", "Configurar", "Altere as teclas dos botões e direções do PS2."},
                 {Command::gamepad, "Botões do gamepad", "Configurar", "O mapeamento vale para os dois controles do perfil."},
                 {Command::deadzone, "Zona morta", std::to_string(g_draft.pad.deadzone) + "%", "Ignora pequenas deflexões perto do centro.", true},
-                {Command::sensitivity, "Sensibilidade", std::to_string(g_draft.pad.sensitivity) + "%", "Ajusta a resposta dos dois analógicos.", true},
+                {Command::sensitivity, "Sensibilidade geral", std::to_string(g_draft.pad.sensitivity) + "%",
+                 "Ajusta os analógicos sem ganho próprio.", true},
             };
             for (int axis = 0; axis < 4; ++axis)
                 v.rows.push_back({Command::invert, invert[axis], flag(g_draft.pad.invert[axis]), "Inverte o eixo indicado.", true, true, axis});
             v.rows.push_back({Command::rumble, "Vibração", flag(g_draft.pad.rumble), "Envia vibração a controles compatíveis com SDL.", true});
+            v.rows.push_back({Command::left_reference_gain, "Ganho esquerdo (PCSX2)", g_draft.pad.left_reference_gain ? "133%" : "Geral",
+                              "Escala de referência no esquerdo. Direito mantém o ganho geral.", true});
             for (int port = 0; port < 2; ++port) {
                 auto *pad = g_pads[port];
                 v.rows.push_back({Command::none, "Controle " + std::to_string(port + 1),
@@ -1350,6 +1363,7 @@ void menu_command(quickmenu::Selection choice) {
         break;
     }
     case Command::fps: g_draft.fps = !g_draft.fps; break;
+    case Command::current_field: g_draft.current_field = !g_draft.current_field; break;
     case Command::keyboard:
     case Command::gamepad:
         g_controls_page = choice.command == Command::keyboard ? ControlsPage::keyboard : ControlsPage::gamepad;
@@ -1373,6 +1387,7 @@ void menu_command(quickmenu::Selection choice) {
     case Command::sensitivity:
         g_draft.pad.sensitivity = std::clamp(g_draft.pad.sensitivity + 10 * step, 50, 150);
         break;
+    case Command::left_reference_gain: g_draft.pad.left_reference_gain = !g_draft.pad.left_reference_gain; break;
     case Command::invert: g_draft.pad.invert[choice.index] = !g_draft.pad.invert[choice.index]; break;
     case Command::rumble: g_draft.pad.rumble = !g_draft.pad.rumble; break;
     case Command::reset_keys:
@@ -2173,6 +2188,7 @@ bool open_window(bool fullscreen) {
     if (g_keys_path.empty()) g_keys_path = ps2::quick_folder("keys.ini");  // next to the memory card, like the quick saves
     g_settings_path = ps2::quick_folder("rex-settings.ini");
     g_settings = rexsettings::load(g_settings_path);
+    g_current_field_forced = std::getenv("PS2_NO_DEINTERLACE") != nullptr;
     if (const std::string word = ps2::os::env("PS2_LOOK"); !word.empty()) {
         for (int i = 0; i < keymap::kLookCount; ++i)
             if (word == keymap::look_word(i) || word == std::to_string(i)) g_look = i, g_look_forced = true;

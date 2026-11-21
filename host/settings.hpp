@@ -16,6 +16,7 @@ enum class Sync { automatic, fifo, immediate };
 
 constexpr int kLeftTrigger = SDL_CONTROLLER_BUTTON_MAX, kRightTrigger = kLeftTrigger + 1;
 constexpr int kPadButtons = 16;
+constexpr int kPcsx2StickGain = 133;
 
 struct Pad {
     // SDL inputs in the order of the PS2 pad bits.
@@ -27,6 +28,7 @@ struct Pad {
     };
     int deadzone = 0;
     int sensitivity = 100;
+    bool left_reference_gain = false;
     std::array<bool, 4> invert{};  // LX, LY, RX, RY.
     bool rumble = true;
 };
@@ -39,6 +41,7 @@ struct Preferences {
     int look = -1;
     bool fullscreen = false;
     bool fps = false;
+    bool current_field = false;
     bool default_keys = false;
     std::array<std::optional<std::vector<int>>, keymap::kChangeableCount> keys;
     Pad pad;

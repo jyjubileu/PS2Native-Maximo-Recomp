@@ -9,8 +9,9 @@ namespace quickmenu {
 
 enum class Tab { graphics, controls, system };
 enum class Command {
-    none, resume, save, load, report, look, renderer, scale, sharp_2d, fullscreen, sync, fps, keys, quit,
-    keyboard, gamepad, key_edit, pad_edit, deadzone, sensitivity, invert, rumble, reset_keys, reset_pad, apply, cancel, defaults
+    none, resume, save, load, report, look, renderer, scale, sharp_2d, fullscreen, sync, fps, current_field, keys, quit,
+    keyboard, gamepad, key_edit, pad_edit, deadzone, sensitivity, left_reference_gain, invert, rumble, reset_keys, reset_pad,
+    apply, cancel, defaults
 };
 
 struct Row {
