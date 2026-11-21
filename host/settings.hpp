@@ -13,6 +13,7 @@ namespace rexsettings {
 
 enum class Renderer { automatic, d3d12, vulkan, cpu };
 enum class Sync { automatic, fifo, immediate };
+enum class L2Mode { original, radial };
 
 constexpr int kLeftTrigger = SDL_CONTROLLER_BUTTON_MAX, kRightTrigger = kLeftTrigger + 1;
 constexpr int kPadButtons = 16;
@@ -27,6 +28,7 @@ struct Pad {
         SDL_CONTROLLER_BUTTON_Y, SDL_CONTROLLER_BUTTON_B, SDL_CONTROLLER_BUTTON_A, SDL_CONTROLLER_BUTTON_X,
     };
     int weapon_wheel = -1;  // physical button without an assigned game action
+    L2Mode l2_mode = L2Mode::original;
     int deadzone = 0;
     int sensitivity = 100;
     bool left_reference_gain = false;

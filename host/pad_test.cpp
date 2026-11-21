@@ -207,10 +207,19 @@ int settings_test(const std::string &path) {
     const auto ini = path + "/rex-settings.ini", legacy = path + "/keys.ini";
     const std::string legacy_text = "# Custom base layout\ncross = P\nmenu = F10\n";
     std::ofstream(ps2::os::path(legacy)) << legacy_text;
-    std::ofstream(ps2::os::path(ini)) << "renderer = nonexistent\nscale = 91\nfps = maybe\npad.deadzone = 90\n";
+    std::ofstream(ps2::os::path(ini)) << "renderer = nonexistent\nscale = 91\nfps = maybe\npad.deadzone = 90\npad.l2_mode = invalid\n";
     const auto fallback = rexsettings::load(ini);
-    check(fallback.renderer == rexsettings::Renderer::automatic && !fallback.scale && !fallback.fps && !fallback.pad.deadzone,
-          "invalid values recover safe defaults");
+    check(fallback.renderer == rexsettings::Renderer::automatic && !fallback.scale && !fallback.fps && !fallback.pad.deadzone &&
+          fallback.pad.l2_mode == rexsettings::L2Mode::original, "invalid values recover safe defaults");
+    const auto l2_path = path + "/l2-roundtrip.ini";
+    check(rexsettings::load(l2_path).pad.l2_mode == rexsettings::L2Mode::original, "missing L2 preference defaults to PS2");
+    auto radial = fallback;
+    radial.pad.l2_mode = rexsettings::L2Mode::radial;
+    std::string why;
+    check(rexsettings::save(l2_path, radial, why) && rexsettings::load(l2_path).pad.l2_mode == rexsettings::L2Mode::radial,
+          "radial L2 survives saving and loading the preferences");
+    check(rexsettings::save(l2_path, fallback, why) && rexsettings::load(l2_path).pad.l2_mode == rexsettings::L2Mode::original,
+          "original L2 can be restored in the preferences");
     SDL_setenv("SDL_VIDEODRIVER", "dummy", 1);
     SDL_setenv("SDL_AUDIODRIVER", "dummy", 1);
     SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");
