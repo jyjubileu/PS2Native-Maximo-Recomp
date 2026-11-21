@@ -10,7 +10,7 @@ namespace quickmenu {
 enum class Tab { graphics, controls, system };
 enum class Command {
     none, resume, save, load, report, look, renderer, scale, sharp_2d, fullscreen, sync, fps, keys, quit,
-    keyboard, key_edit, apply, cancel, defaults
+    keyboard, gamepad, key_edit, pad_edit, deadzone, sensitivity, invert, rumble, reset_keys, reset_pad, apply, cancel, defaults
 };
 
 struct Row {
@@ -69,7 +69,7 @@ private:
     int selected_ = 0, top_ = 0;
     View view_;
     std::array<Rect, 3> tabs_, buttons_;
-    std::vector<Rect> visible_;
+    std::vector<Rect> visible_, decrease_;
 };
 
 }  // namespace quickmenu

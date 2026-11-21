@@ -65,21 +65,6 @@ enum Button : std::uint16_t {
     kTriangle = 1u << 12, kCircle = 1u << 13, kCross = 1u << 14, kSquare = 1u << 15,
 };
 
-struct PadBinding {
-    SDL_GameControllerButton button;
-    std::uint16_t mask;
-};
-
-constexpr PadBinding kPadButtons[] = {
-    {SDL_CONTROLLER_BUTTON_A, kCross},          {SDL_CONTROLLER_BUTTON_B, kCircle},
-    {SDL_CONTROLLER_BUTTON_X, kSquare},         {SDL_CONTROLLER_BUTTON_Y, kTriangle},
-    {SDL_CONTROLLER_BUTTON_LEFTSHOULDER, kL1},  {SDL_CONTROLLER_BUTTON_RIGHTSHOULDER, kR1},
-    {SDL_CONTROLLER_BUTTON_LEFTSTICK, kL3},     {SDL_CONTROLLER_BUTTON_RIGHTSTICK, kR3},
-    {SDL_CONTROLLER_BUTTON_BACK, kSelect},      {SDL_CONTROLLER_BUTTON_START, kStart},
-    {SDL_CONTROLLER_BUTTON_DPAD_UP, kUp},       {SDL_CONTROLLER_BUTTON_DPAD_DOWN, kDown},
-    {SDL_CONTROLLER_BUTTON_DPAD_LEFT, kLeft},   {SDL_CONTROLLER_BUTTON_DPAD_RIGHT, kRight},
-};
-
 SDL_Window *g_window = nullptr;
 #ifdef __APPLE__
 SDL_MetalView g_metal_view = nullptr;
@@ -112,7 +97,7 @@ void window_stage(const char *name) {
 // Which key works which button comes from keys.ini (written with the defaults on the first start, read again when the window
 // gets the focus back after the file changed). The arrow keys are the D-pad only: they used to push the left stick as well, and
 // a menu that reads both moved two entries for one press.
-keymap::Config g_keys = keymap::defaults();
+keymap::Config g_legacy_keys = keymap::defaults(), g_keys = g_legacy_keys;
 std::string g_keys_path;
 std::filesystem::file_time_type g_keys_time{};
 int g_mouse_sum_x = 0, g_mouse_sum_y = 0;  // mouse counts since the last sample (only while the mouse pushes a stick)
@@ -150,8 +135,11 @@ bool g_beep_on = true;
 quickmenu::Menu g_menu;
 std::atomic<bool> g_menu_hold{false};
 std::string g_key_note;
-bool g_keyboard_page = false, g_quit_armed = false;
-int g_key_capture = -1;
+enum class ControlsPage { overview, keyboard, gamepad };
+ControlsPage g_controls_page = ControlsPage::overview;
+bool g_quit_armed = false;
+int g_key_capture = -1, g_pad_capture = -1;
+std::array<std::array<bool, 2>, 2> g_trigger_capture_ready{};
 bool g_menu_redraw = false;  // show the picture again: the panel changed while the game sends none
 quickmenu::Picture g_menu_picture;
 SDL_Texture *g_menu_texture = nullptr;  // the panel for the SDL renderer (PS2_SDL_RENDERER=1)
@@ -246,10 +234,32 @@ bool attach_gpu() {
     return attached;
 }
 
-std::uint8_t axis(SDL_GameController *pad, SDL_GameControllerAxis a) {
-    const int v = SDL_GameControllerGetAxis(pad, a);
-    return static_cast<std::uint8_t>(std::clamp((v + 32768) >> 8, 0, 255));
+constexpr int kTriggerThreshold = 2000;
+
+int trigger_value(SDL_GameController *pad, int input) {
+    const auto axis = input == rexsettings::kLeftTrigger ? SDL_CONTROLLER_AXIS_TRIGGERLEFT : SDL_CONTROLLER_AXIS_TRIGGERRIGHT;
+    return SDL_GameControllerGetAxis(pad, axis);
 }
+
+struct BackGesture {
+    Uint32 since = 0, tap_until = 0;
+    bool combo = false;
+
+    bool read(bool back, bool start) {
+        const Uint32 now = SDL_GetTicks();
+        if (back) {
+            if (!since) since = now ? now : 1;
+            combo |= start;
+            return !combo && static_cast<Sint32>(now - since) >= 300;
+        }
+        if (since && !combo) tap_until = now + 80;
+        since = 0;
+        combo = false;
+        return static_cast<Sint32>(tap_until - now) > 0;
+    }
+};
+
+BackGesture g_back_gesture[2];
 
 void rumble(int port) {
     static double last_strong[2] = {};
@@ -257,7 +267,7 @@ void rumble(int port) {
     static Uint32 sent[2] = {};
     SDL_GameController *pad = g_pads[port];
     if (!pad) return;
-    const std::uint16_t motors = ps2::pad_rumble(port);
+    const std::uint16_t motors = g_settings.pad.rumble ? ps2::pad_rumble(port) : 0;
     const double strong = (motors >> 8) < 16 ? 0.0 : std::sqrt((motors >> 8) / 255.0);
     const bool weak = motors & 1u;
     const Uint32 now = SDL_GetTicks();
@@ -308,6 +318,8 @@ void close_pad(SDL_JoystickID id) {
         std::fprintf(stderr, "[pad] %s unplugged from port %d\n", or_unknown(SDL_GameControllerName(pad)), port + 1);
         SDL_GameControllerClose(pad);
         pad = nullptr;
+        g_back_gesture[port] = {};
+        g_stick_step[port] = 0;
     }
 }
 
@@ -508,20 +520,27 @@ void load_keys() {
         while ((n = std::fread(buffer, 1, sizeof buffer, f)) > 0) text.append(buffer, n);
         std::fclose(f);
         have = true;
-    } else if (std::FILE *out = ps2::os::open(g_keys_path, "w")) {
-        const std::string defaults = keymap::default_file_text();
-        std::fwrite(defaults.data(), 1, defaults.size(), out);
-        std::fclose(out);
-        std::fprintf(stderr, "[keys] wrote %s with the default keys\n", g_keys_path.c_str());
     } else {
-        std::fprintf(stderr, "[keys] cannot write %s: the default keys are used and cannot be changed\n", g_keys_path.c_str());
+        std::error_code error;
+        const auto status = std::filesystem::status(ps2::os::path(g_keys_path), error);
+        if (status.type() == std::filesystem::file_type::not_found) {
+            const std::string defaults = keymap::default_file_text();
+            if (auto *out = ps2::os::open(g_keys_path, "wb")) {
+                std::fwrite(defaults.data(), 1, defaults.size(), out);
+                std::fclose(out);
+                std::fprintf(stderr, "[keys] wrote %s with the default keys\n", g_keys_path.c_str());
+            }
+        } else {
+            std::fprintf(stderr, "[keys] cannot read %s: using defaults\n", g_keys_path.c_str());
+        }
     }
     keymap::Config config = keymap::defaults();
     std::vector<std::string> problems;
     if (have) keymap::parse(text, config, problems);
     for (const std::string &p : problems) std::fprintf(stderr, "[keys] %s, %s\n", g_keys_path.c_str(), p.c_str());
-    g_keys = config;
-    if (!g_look_forced) g_look = g_settings.look >= 0 ? g_settings.look : (config.look >= 0 ? config.look : keymap::kDefaultLook);
+    g_legacy_keys = std::move(config);
+    g_keys = rexsettings::keyboard(g_settings, g_legacy_keys);
+    if (!g_look_forced) g_look = g_settings.look >= 0 ? g_settings.look : (g_keys.look >= 0 ? g_keys.look : keymap::kDefaultLook);
     ps2::set_video_options(static_cast<std::uint32_t>(g_look));
     remember_keys_time();
     std::fprintf(stderr, "[keys] %s: %s%zu problem%s; mouse stick %s\n", g_keys_path.c_str(), have ? "read, " : "defaults, ", problems.size(),
@@ -607,9 +626,11 @@ void show_key_card(const char *why) {
     if (g_card.state.load(std::memory_order_acquire) != 0) return;  // one box at a time
 #endif
     reload_keys_if_changed();
-    g_card.text = keymap::card_text(g_keys);
+    auto current = g_keys;
+    current.look = g_look;
+    g_card.text = keymap::card_text(current);
     if (!g_keys_path.empty())
-        g_card.text += "\nTo change keys: \"Change keys\" in the quick menu, or edit this file (the game reads it again when you come back):\n" + g_keys_path + "\n";
+        g_card.text += "\nRemap in F1 > Controles. The base keyboard layout is read from:\n" + g_keys_path + "\n";
     if (g_notice_text == kStartNotice) {
         g_notice_text.clear();
         refresh_title();
@@ -705,7 +726,8 @@ void read_keyboard(std::uint16_t &pressed, std::uint8_t &lx, std::uint8_t &ly, s
     const Uint8 *keys = SDL_GetKeyboardState(nullptr);
     // mouse buttons only count while the window is the one in front (a click on another window is not for the game)
     const bool focus = !g_window || (SDL_GetWindowFlags(g_window) & SDL_WINDOW_INPUT_FOCUS);
-    const Uint32 mouse = focus ? SDL_GetMouseState(nullptr, nullptr) : 0;
+    if (!focus) return;
+    const Uint32 mouse = SDL_GetMouseState(nullptr, nullptr);
     const Uint32 now = SDL_GetTicks();
     const auto down = [&](int input) {
         switch (input) {
@@ -744,7 +766,7 @@ void read_keyboard(std::uint16_t &pressed, std::uint8_t &lx, std::uint8_t &ly, s
     const int rdy = (any(keymap::RightDown) ? 1 : 0) - (any(keymap::RightUp) ? 1 : 0);
     push_stick(ldx, ldy, lx, ly);
     push_stick(rdx, rdy, rx, ry);
-    if (ldx || ldy) {
+    if ((ldx || ldy) && !g_menu.is_open() && !g_block_input[0] && !g_focus_suspended) {
         g_last_dx = ldx;
         g_last_dy = ldy;
     }
@@ -774,54 +796,56 @@ void poll_port(int port) {
     std::uint8_t l2 = 0xFF, r2 = 0xFF;
     std::uint8_t lx = 0x80, ly = 0x80, rx = 0x80, ry = 0x80;
     if (port == 0) read_keyboard(pressed, lx, ly, rx, ry);
-    if (pad) {
-        for (const PadBinding &b : kPadButtons)
-            if (b.button != SDL_CONTROLLER_BUTTON_BACK && SDL_GameControllerGetButton(pad, b.button)) pressed |= b.mask;
-        // Select, then Start opens the quick menu, and the game must get neither. So the game gets this Select late: once it has been
-        // held for 300 ms without Start, or as a short press when it is let go without Start. (Start first and then Select would
-        // already have reached the game: the way is Select first.) A Select of the keyboard (Tab) is not held back.
-        static Uint32 select_since[2] = {}, select_tap_until[2] = {};
-        static bool select_combo[2] = {};
-        const bool sel = SDL_GameControllerGetButton(pad, SDL_CONTROLLER_BUTTON_BACK), st = SDL_GameControllerGetButton(pad, SDL_CONTROLLER_BUTTON_START);
-        const Uint32 now = SDL_GetTicks();
-        bool select_to_game = false;
-        if (sel) {
-            if (!select_since[port]) select_since[port] = now ? now : 1;
-            if (st) select_combo[port] = true;
-            select_to_game = !select_combo[port] && now - select_since[port] >= 300;
-        } else {
-            if (select_since[port] && !select_combo[port]) select_tap_until[port] = now + 80;
-            select_since[port] = 0;
-            select_combo[port] = false;
-        }
-        if (select_to_game || static_cast<Sint32>(select_tap_until[port] - now) > 0) pressed |= kSelect;
-        if (sel && st) pressed &= ~kStart;
-        const auto trigger = [&](SDL_GameControllerAxis a, std::uint16_t bit, std::uint8_t &pressure) {
-            const int v = SDL_GameControllerGetAxis(pad, a);
-            if (v <= 2000 || (pressed & bit)) return;
-            pressed |= bit;
-            pressure = static_cast<std::uint8_t>(std::max(1, v * 255 / 32767));
-        };
-        trigger(SDL_CONTROLLER_AXIS_TRIGGERLEFT, kL2, l2);
-        trigger(SDL_CONTROLLER_AXIS_TRIGGERRIGHT, kR2, r2);
-        if (lx == 0x80) lx = axis(pad, SDL_CONTROLLER_AXIS_LEFTX);
-        if (ly == 0x80) ly = axis(pad, SDL_CONTROLLER_AXIS_LEFTY);
-        if (rx == 0x80) rx = axis(pad, SDL_CONTROLLER_AXIS_RIGHTX);
-        if (ry == 0x80) ry = axis(pad, SDL_CONTROLLER_AXIS_RIGHTY);
-    }
-    if (g_menu.is_open() || g_focus_suspended) g_block_input[port] = true;
+    const bool back = pad && SDL_GameControllerGetButton(pad, SDL_CONTROLLER_BUTTON_BACK);
+    const bool start = pad && SDL_GameControllerGetButton(pad, SDL_CONTROLLER_BUTTON_START);
+    const bool in_modal = g_menu.is_open() || g_focus_suspended;
+    if (in_modal) g_block_input[port] = true;
     if (g_block_input[port]) {
-        // Tolerate a little physical drift when waiting for a held stick to return to center.
-        const bool centered = std::abs(lx - 128) <= 16 && std::abs(ly - 128) <= 16 &&
-                              std::abs(rx - 128) <= 16 && std::abs(ry - 128) <= 16;
-        const bool pad_held = pad && (SDL_GameControllerGetButton(pad, SDL_CONTROLLER_BUTTON_BACK) ||
-                                      SDL_GameControllerGetButton(pad, SDL_CONTROLLER_BUTTON_START));
-        if (!g_menu.is_open() && !g_focus_suspended && centered && !pressed && !pad_held) g_block_input[port] = false;
+        bool held = pressed || lx != 0x80 || ly != 0x80 || rx != 0x80 || ry != 0x80;
+        if (pad && !in_modal) {
+            held |= back || start;
+            for (int input : g_settings.pad.buttons) {
+                if (input >= rexsettings::kLeftTrigger) held |= trigger_value(pad, input) > kTriggerThreshold;
+                else held |= SDL_GameControllerGetButton(pad, static_cast<SDL_GameControllerButton>(input)) != 0;
+            }
+            // Check physical deflection before sensitivity/dead-zone transforms, allowing small idle drift.
+            for (int a = SDL_CONTROLLER_AXIS_LEFTX; a <= SDL_CONTROLLER_AXIS_RIGHTY; ++a)
+                held |= std::abs(SDL_GameControllerGetAxis(pad, static_cast<SDL_GameControllerAxis>(a))) > 2048;
+        }
+        if (!in_modal && !held) g_block_input[port] = false;
+        g_back_gesture[port] = {};
         pressed = 0;
         lx = ly = rx = ry = 0x80;
-        l2 = r2 = 0xFF;
     } else {
-        rumble(port);  // while the game waits its rumble is not sent again, so it stops after 200 ms
+        if (pad) {
+            // The physical Back + Start shortcut is independent of the remapped PS2 buttons.
+            const bool game_back = g_back_gesture[port].read(back, start);
+            for (int b = 0; b < rexsettings::kPadButtons; ++b) {
+                const auto bit = static_cast<std::uint16_t>(1u << b);
+                if (pressed & bit) continue;  // Keyboard pressure takes precedence.
+                const int input = g_settings.pad.buttons[b];
+                if (input >= rexsettings::kLeftTrigger) {
+                    const int raw = trigger_value(pad, input);
+                    if (raw <= kTriggerThreshold) continue;
+                    pressed |= bit;
+                    const auto pressure = static_cast<std::uint8_t>(std::max(1, raw * 255 / 32767));
+                    if (bit == kL2) l2 = pressure;
+                    if (bit == kR2) r2 = pressure;
+                } else {
+                    const bool down = input == SDL_CONTROLLER_BUTTON_BACK ? game_back
+                                      : input == SDL_CONTROLLER_BUTTON_START ? start && !back
+                                      : SDL_GameControllerGetButton(pad, static_cast<SDL_GameControllerButton>(input)) != 0;
+                    if (down) pressed |= bit;
+                }
+            }
+            std::uint8_t *axes[] = {&lx, &ly, &rx, &ry};
+            for (int a = 0; a < 4; ++a) {
+                if (*axes[a] != 0x80) continue;
+                const auto raw = SDL_GameControllerGetAxis(pad, static_cast<SDL_GameControllerAxis>(SDL_CONTROLLER_AXIS_LEFTX + a));
+                *axes[a] = rexsettings::stick_value(raw, g_settings.pad, a);
+            }
+        }
+        rumble(port);
     }
     static std::uint64_t last[2] = {~0ull, ~0ull};
     const std::uint64_t state = pressed | (static_cast<std::uint64_t>(rx) << 16) | (static_cast<std::uint64_t>(ry) << 24) | (static_cast<std::uint64_t>(lx) << 32) |
@@ -845,28 +869,6 @@ void poll_port(int port) {
     ps2::set_pad_axis(1, ry, port);
     ps2::set_pad_axis(2, lx, port);
     ps2::set_pad_axis(3, ly, port);
-}
-
-// keys.ini with some lines changed (`change` maps the file's text to the new text, e.g. with keymap::with_look), the other lines as they are
-void rewrite_keys_file(const std::function<std::string(const std::string &)> &change, const char *what) {
-    if (g_keys_path.empty()) return;
-    std::string text;
-    if (std::FILE *f = ps2::os::open(g_keys_path, "rb")) {
-        char buffer[4096];
-        std::size_t n;
-        while ((n = std::fread(buffer, 1, sizeof buffer, f)) > 0) text.append(buffer, n);
-        std::fclose(f);
-    } else {
-        text = keymap::default_file_text();
-    }
-    text = change(text);
-    if (std::FILE *out = ps2::os::open(g_keys_path, "wb")) {
-        std::fwrite(text.data(), 1, text.size(), out);
-        std::fclose(out);
-        remember_keys_time();
-    } else {
-        std::fprintf(stderr, "[keys] cannot write %s: the %s is kept until the game closes\n", g_keys_path.c_str(), what);
-    }
 }
 
 int picture_look(const rexsettings::Preferences &p) {
@@ -974,8 +976,8 @@ void cycle_renderer(int step) {
 #endif
     if (g_renderer_locked) return;
     const auto it = std::find(std::begin(choices), std::end(choices), g_draft.renderer);
-    const auto count = std::size(choices);
-    const auto index = it == std::end(choices) ? 0 : it - std::begin(choices);
+    const int count = static_cast<int>(std::size(choices));
+    const int index = it == std::end(choices) ? 0 : static_cast<int>(it - std::begin(choices));
     g_draft.renderer = choices[(count + index + step) % count];
 #else
     (void)step;
@@ -996,6 +998,7 @@ bool apply_preferences() {
         g_look = picture_look(g_settings);
         ps2::set_video_options(static_cast<std::uint32_t>(g_look));
     }
+    g_keys = rexsettings::keyboard(g_settings, g_legacy_keys);
     if (!g_settings.fps) g_fps_text.clear();
     return true;
 }
@@ -1015,7 +1018,10 @@ quickmenu::View menu_view(int w, int h) {
     v.profile += "  |  " + std::string(render_now) + "  " + std::to_string(render_now == "CPU" ? 1 : g_scale_now) + "x";
     v.settings = true;
     v.note = g_key_note;
-    if (g_key_capture >= 0 && v.note.empty()) v.note = "Pressione uma tecla ou botão do mouse. Esc cancela.";
+    if (v.note.empty()) {
+        if (g_key_capture >= 0) v.note = "Pressione uma tecla ou botão do mouse. Esc cancela.";
+        if (g_pad_capture >= 0) v.note = "Pressione um botão ou gatilho do controle. Esc cancela.";
+    }
     switch (g_menu.tab()) {
     case Tab::graphics: {
         constexpr const char *kRendererLabels[] = {"Automático", "Direct3D 12", "Vulkan", "CPU"};
@@ -1056,16 +1062,35 @@ quickmenu::View menu_view(int w, int h) {
         break;
     }
     case Tab::controls:
-        if (g_keyboard_page) {
+        if (g_controls_page == ControlsPage::keyboard) {
+            const auto keys = rexsettings::keyboard(g_draft, g_legacy_keys);
             for (int a = 0; a < keymap::kChangeableCount; ++a)
-                v.rows.push_back({Command::key_edit, keymap::action_label(a), keymap::keys_text(g_keys, a), "Escolha para remapear.", false, true, a});
-            v.rows.push_back({Command::defaults, "Restaurar teclas", "", "Recupera os atalhos de jogo padrão."});
+                v.rows.push_back({Command::key_edit, keymap::action_label(a), keymap::keys_text(keys, a), "Escolha para remapear.", false, true, a});
+            v.rows.push_back({Command::reset_keys, "Restaurar teclado", "", "Recupera as teclas padrão. Use Aplicar para salvar."});
+        } else if (g_controls_page == ControlsPage::gamepad) {
+            const bool connected = g_pads[0] || g_pads[1];
+            for (int bit = 0; bit < rexsettings::kPadButtons; ++bit)
+                v.rows.push_back({Command::pad_edit, rexsettings::ps2_button_label(bit), rexsettings::pad_input_name(g_draft.pad.buttons[bit]),
+                                  connected ? "Escolha e pressione o botão físico." : "Conecte um gamepad para remapear.", false, connected, bit});
+            v.rows.push_back({Command::reset_pad, "Restaurar gamepad", "", "Recupera o mapeamento e ajustes padrão."});
         } else {
-            v.rows.push_back({Command::keyboard, "Teclado e mouse", "Configurar", "Altere as teclas dos botões e direções do PS2."});
+            const char *invert[] = {"Inverter X esquerdo", "Inverter Y esquerdo", "Inverter X direito", "Inverter Y direito"};
+            const auto flag = [](bool on) { return on ? "Ligado" : "Desligado"; };
+            v.rows = {
+                {Command::keyboard, "Teclado e mouse", "Configurar", "Altere as teclas dos botões e direções do PS2."},
+                {Command::gamepad, "Botões do gamepad", "Configurar", "O mapeamento vale para os dois controles do perfil."},
+                {Command::deadzone, "Zona morta", std::to_string(g_draft.pad.deadzone) + "%", "Ignora pequenas deflexões perto do centro.", true},
+                {Command::sensitivity, "Sensibilidade", std::to_string(g_draft.pad.sensitivity) + "%", "Ajusta a resposta dos dois analógicos.", true},
+            };
+            for (int axis = 0; axis < 4; ++axis)
+                v.rows.push_back({Command::invert, invert[axis], flag(g_draft.pad.invert[axis]), "Inverte o eixo indicado.", true, true, axis});
+            v.rows.push_back({Command::rumble, "Vibração", flag(g_draft.pad.rumble), "Envia vibração a controles compatíveis com SDL.", true});
             for (int port = 0; port < 2; ++port) {
                 auto *pad = g_pads[port];
                 v.rows.push_back({Command::none, "Controle " + std::to_string(port + 1),
-                                  pad ? or_unknown(SDL_GameControllerName(pad)) : "Desconectado", "Dispositivo detectado pelo SDL.", false, false});
+                                  pad ? or_unknown(SDL_GameControllerName(pad)) : "Desconectado",
+                                  pad && SDL_GameControllerHasRumble(pad) ? "Detectado pelo SDL. Oferece vibração." : "Detecção de dispositivo pelo SDL.",
+                                  false, false});
             }
         }
         break;
@@ -1156,8 +1181,9 @@ void open_menu(const char *why) {
     g_draft = g_settings;
     g_draft.fullscreen = fullscreen();
     g_menu.open();
-    g_keyboard_page = g_quit_armed = false;
-    g_key_capture = -1;
+    g_controls_page = ControlsPage::overview;
+    g_quit_armed = false;
+    g_key_capture = g_pad_capture = -1;
     for (int port = 0; port < 2; ++port) {
         const int y = g_pads[port] ? SDL_GameControllerGetAxis(g_pads[port], SDL_CONTROLLER_AXIS_LEFTY) : 0;
         g_stick_step[port] = y < -8000 ? -1 : y > 8000 ? 1 : 0;
@@ -1188,18 +1214,6 @@ void close_menu(const char *why) {
 
 void close_menu_if_open(const char *why) { close_menu(why); }
 
-// the lines of keys.ini for these buttons, written with the keys now in force (comments and every other line stay as they are)
-void write_key_lines(const std::vector<int> &actions) {
-    if (actions.empty()) return;
-    rewrite_keys_file(
-        [&](const std::string &text) {
-            std::string out = text;
-            for (int a : actions) out = keymap::with_inputs(out, a, g_keys.inputs[a]);
-            return out;
-        },
-        "new keys");
-}
-
 // the key card's and the menu's idea of a mouse button
 int mouse_input(Uint8 button) {
     switch (button) {
@@ -1212,45 +1226,66 @@ int mouse_input(Uint8 button) {
     }
 }
 
-// The keys page waits for a key: the next key or mouse button (wheel too) is the highlighted button's new key. Esc or a controller button
-// cancels. Always true for the events that belong to input (nothing reaches the game).
+void cancel_capture() {
+    g_key_capture = g_pad_capture = -1;
+    g_key_note.clear();
+    menu_paint();
+}
+
 bool capture_event(const SDL_Event &e) {
-    int input = 0;
-    switch (e.type) {
-    case SDL_KEYDOWN:
-        if (e.key.repeat) return true;
-        if (e.key.keysym.scancode == SDL_SCANCODE_ESCAPE) {
-            g_key_capture = -1;
-            g_key_note.clear();
-            menu_paint();
-            return true;
-        }
-        input = e.key.keysym.scancode;
-        break;
-    case SDL_MOUSEBUTTONDOWN: input = mouse_input(e.button.button); break;
-    case SDL_MOUSEWHEEL: input = e.wheel.y > 0 ? keymap::kWheelUp : e.wheel.y < 0 ? keymap::kWheelDown : 0; break;
-    case SDL_CONTROLLERBUTTONDOWN:
-        g_key_capture = -1;
-        g_key_note.clear();
-        menu_paint();
+    if (e.type == SDL_KEYDOWN && !e.key.repeat && e.key.keysym.scancode == SDL_SCANCODE_ESCAPE) {
+        cancel_capture();
         return true;
-    case SDL_KEYUP: case SDL_MOUSEBUTTONUP: case SDL_MOUSEMOTION: case SDL_CONTROLLERBUTTONUP: case SDL_CONTROLLERAXISMOTION: return true;
+    }
+    if (g_key_capture >= 0) {
+        int input = 0;
+        switch (e.type) {
+        case SDL_KEYDOWN: if (!e.key.repeat) input = e.key.keysym.scancode; break;
+        case SDL_MOUSEBUTTONDOWN: input = mouse_input(e.button.button); break;
+        case SDL_MOUSEWHEEL: input = e.wheel.y > 0 ? keymap::kWheelUp : e.wheel.y < 0 ? keymap::kWheelDown : 0; break;
+        default: break;
+        }
+        if (input) {
+            auto keys = rexsettings::keyboard(g_draft, g_legacy_keys);
+            const auto uses = [&](int action) {
+                const auto &v = keys.inputs[action];
+                return std::find(v.begin(), v.end(), input) != v.end();
+            };
+            if (uses(keymap::Help) || uses(keymap::Menu)) {
+                g_key_note = "Esta tecla está reservada a um atalho de keys.ini.";
+            } else {
+                std::vector<int> changed;
+                if (keymap::assign_input(keys, g_key_capture, input, changed, g_key_note)) {
+                    for (int action : changed) g_draft.keys[action] = keys.inputs[action];
+                    g_key_capture = -1;
+                }
+            }
+            menu_paint();
+        }
+    } else if (e.type == SDL_CONTROLLERBUTTONDOWN || e.type == SDL_CONTROLLERAXISMOTION) {
+        const auto id = e.type == SDL_CONTROLLERBUTTONDOWN ? e.cbutton.which : e.caxis.which;
+        for (int port = 0; port < 2; ++port) {
+            if (!g_pads[port] || SDL_JoystickInstanceID(SDL_GameControllerGetJoystick(g_pads[port])) != id) continue;
+            int input = -1;
+            if (e.type == SDL_CONTROLLERBUTTONDOWN) input = e.cbutton.button;
+            else if (e.caxis.axis == SDL_CONTROLLER_AXIS_TRIGGERLEFT || e.caxis.axis == SDL_CONTROLLER_AXIS_TRIGGERRIGHT) {
+                const int trigger = e.caxis.axis == SDL_CONTROLLER_AXIS_TRIGGERLEFT ? 0 : 1;
+                auto &ready = g_trigger_capture_ready[port][trigger];
+                ready |= e.caxis.value <= kTriggerThreshold;
+                if (ready && e.caxis.value > 12000) input = rexsettings::kLeftTrigger + trigger;
+            }
+            if (input >= 0 && rexsettings::assign_pad(g_draft.pad, g_pad_capture, input, g_key_note)) {
+                g_pad_capture = -1;
+                menu_paint();
+            }
+            break;
+        }
+    }
+    switch (e.type) {
+    case SDL_KEYDOWN: case SDL_KEYUP: case SDL_MOUSEBUTTONDOWN: case SDL_MOUSEBUTTONUP: case SDL_MOUSEWHEEL:
+    case SDL_MOUSEMOTION: case SDL_CONTROLLERBUTTONDOWN: case SDL_CONTROLLERBUTTONUP: case SDL_CONTROLLERAXISMOTION: return true;
     default: return false;
     }
-    if (input == 0) return true;
-    std::vector<int> changed;
-    std::string message;
-    const int action = g_key_capture;
-    if (!keymap::assign_input(g_keys, action, input, changed, message)) {
-        g_key_note = message;  // (it stays waiting)
-    } else {
-        g_key_capture = -1;
-        g_key_note = message;
-        write_key_lines(changed);
-        std::fprintf(stderr, "[menu] keys: %s\n", message.c_str());
-    }
-    menu_paint();
-    return true;
 }
 
 // what an entry does; step is -1 or 1 for left and right (Enter and a click go forward)
@@ -1300,29 +1335,46 @@ void menu_command(quickmenu::Selection choice) {
     }
     case Command::fps: g_draft.fps = !g_draft.fps; break;
     case Command::keyboard:
-        g_keyboard_page = true;
+    case Command::gamepad:
+        g_controls_page = choice.command == Command::keyboard ? ControlsPage::keyboard : ControlsPage::gamepad;
         g_key_note.clear();
         break;
     case Command::key_edit:
         g_key_capture = choice.index;
         g_key_note.clear();
         break;
-    case Command::defaults: {
-        if (!g_keyboard_page) {
-            g_draft = {};
-            g_draft.scale = 1;
-            g_draft.sharp_2d = 1;
-            g_draft.look = keymap::kDefaultLook;
-            g_key_note = "Padrões de vídeo prontos. Use Aplicar para salvar.";
-            break;
-        }
-        std::vector<int> changed;
-        keymap::restore_default_inputs(g_keys, changed);
-        write_key_lines(changed);
-        g_key_note = changed.empty() ? "These are the default keys already." : "The default keys are back.";
-        std::fprintf(stderr, "[menu] the default keys are back (%zu button%s changed)\n", changed.size(), changed.size() == 1 ? "" : "s");
+    case Command::pad_edit:
+        g_pad_capture = choice.index;
+        g_key_note.clear();
+        for (int port = 0; port < 2; ++port)
+            for (int t = 0; t < 2; ++t)
+                g_trigger_capture_ready[port][t] = g_pads[port] && trigger_value(g_pads[port], rexsettings::kLeftTrigger + t) <= kTriggerThreshold;
         break;
-    }
+    case Command::deadzone:
+        g_draft.pad.deadzone = std::clamp(g_draft.pad.deadzone + 5 * step, 0, 40);
+        break;
+    case Command::sensitivity:
+        g_draft.pad.sensitivity = std::clamp(g_draft.pad.sensitivity + 10 * step, 50, 150);
+        break;
+    case Command::invert: g_draft.pad.invert[choice.index] = !g_draft.pad.invert[choice.index]; break;
+    case Command::rumble: g_draft.pad.rumble = !g_draft.pad.rumble; break;
+    case Command::reset_keys:
+        g_draft.default_keys = true;
+        g_draft.keys = {};
+        g_key_note = "Teclado padrão selecionado. Use Aplicar para salvar.";
+        break;
+    case Command::reset_pad:
+        g_draft.pad = {};
+        g_key_note = "Gamepad padrão selecionado. Use Aplicar para salvar.";
+        break;
+    case Command::defaults:
+        g_draft = {};
+        g_draft.default_keys = true;
+        g_draft.scale = 1;
+        g_draft.sharp_2d = 1;
+        g_draft.look = keymap::kDefaultLook;
+        g_key_note = "Padrões selecionados. Use Aplicar para salvar.";
+        break;
     case Command::keys:
         // the menu stays open behind the card (the game keeps holding); the card's own buttons close it when they save or load
         show_key_card("Keys in the quick menu");
@@ -1391,15 +1443,16 @@ bool menu_event(const SDL_Event &e) {
         menu_paint();
     };
     const auto tab = [](int step) {
-        g_keyboard_page = g_quit_armed = false;
+        g_controls_page = ControlsPage::overview;
+        g_quit_armed = false;
         g_key_note.clear();
         g_menu.switch_tab(step);
         menu_paint();
     };
     const auto back = [](const char *why) {
-        if (!g_keyboard_page) close_menu(why);
+        if (g_controls_page == ControlsPage::overview) close_menu(why);
         else {
-            g_keyboard_page = false;
+            g_controls_page = ControlsPage::overview;
             g_key_note.clear();
             menu_paint();
         }
@@ -1412,7 +1465,7 @@ bool menu_event(const SDL_Event &e) {
         if (k == SDL_SCANCODE_F8) { menu_command({Command::load}); return true; }
         if (k == SDL_SCANCODE_F9) { menu_command({Command::report}); return true; }
         if (k == SDL_SCANCODE_F11) { toggle_fullscreen(); menu_paint(); return true; }
-        if ((k == SDL_SCANCODE_RETURN || k == SDL_SCANCODE_KP_ENTER) && (e.key.keysym.mod & KMOD_CTRL) && g_key_capture < 0) {
+        if ((k == SDL_SCANCODE_RETURN || k == SDL_SCANCODE_KP_ENTER) && (e.key.keysym.mod & KMOD_CTRL) && g_key_capture < 0 && g_pad_capture < 0) {
             menu_command({Command::apply});
             return true;
         }
@@ -1421,7 +1474,7 @@ bool menu_event(const SDL_Event &e) {
         close_menu("the Guide button");
         return true;
     }
-    if (g_key_capture >= 0) return capture_event(e);
+    if (g_key_capture >= 0 || g_pad_capture >= 0) return capture_event(e);
     switch (e.type) {
     case SDL_KEYDOWN: {
         const auto k = e.key.keysym.scancode;
@@ -1484,7 +1537,7 @@ bool menu_event(const SDL_Event &e) {
             const auto before = g_menu.tab();
             const auto choice = g_menu.click(x, y);
             if (g_menu.tab() != before) {
-                g_keyboard_page = false;
+                g_controls_page = ControlsPage::overview;
                 g_key_note.clear();
             }
             menu_command(choice);
@@ -1583,11 +1636,7 @@ void poll() {
         if (e.type == SDL_WINDOWEVENT && (e.window.event == SDL_WINDOWEVENT_FOCUS_GAINED || e.window.event == SDL_WINDOWEVENT_FOCUS_LOST)) {
             g_focus_suspended = e.window.event == SDL_WINDOWEVENT_FOCUS_LOST;
             g_block_input[0] = g_block_input[1] = true;
-            if (g_focus_suspended && g_key_capture >= 0) {
-                g_key_capture = -1;
-                g_key_note.clear();
-                menu_paint();
-            }
+            if (g_focus_suspended && (g_key_capture >= 0 || g_pad_capture >= 0)) cancel_capture();
             if (e.window.event == SDL_WINDOWEVENT_FOCUS_GAINED) {
                 g_focus_gained_ticks = SDL_GetTicks();
                 reload_keys_if_changed();
@@ -1602,8 +1651,17 @@ void poll() {
             // a turn of the wheel is a press of about a tenth of a second, which the game sees for a few frames
             (e.wheel.y > 0 ? g_wheel_up_until : g_wheel_down_until) = SDL_GetTicks() + 100;
         }
-        if (e.type == SDL_CONTROLLERDEVICEADDED) open_pad(e.cdevice.which);
-        if (e.type == SDL_CONTROLLERDEVICEREMOVED) close_pad(e.cdevice.which);
+        if (e.type == SDL_CONTROLLERDEVICEADDED) {
+            open_pad(e.cdevice.which);
+            if (g_menu.is_open()) menu_paint();
+        }
+        if (e.type == SDL_CONTROLLERDEVICEREMOVED) {
+            close_pad(e.cdevice.which);
+            if (g_menu.is_open()) {
+                if (g_pad_capture >= 0 && !g_pads[0] && !g_pads[1]) cancel_capture();
+                else menu_paint();
+            }
+        }
         if (e.type == SDL_JOYDEVICEADDED && !SDL_IsGameController(e.jdevice.which))
             std::fprintf(stderr, "[pad] %s is not used: SDL knows no button layout for it (docs/sound-pad.md: gamecontrollerdb.txt)\n",
                          or_unknown(SDL_JoystickNameForIndex(e.jdevice.which)));

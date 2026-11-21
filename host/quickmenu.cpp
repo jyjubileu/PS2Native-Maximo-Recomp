@@ -269,7 +269,7 @@ Selection Menu::click(int x, int y) {
         if (!r.contains(x, y)) continue;
         selected_ = top_ + i;
         auto choice = choose();
-        if (view_.rows[selected_].adjustable && x > r.x + r.w / 2 && x < r.x + 3 * r.w / 4) choice.step = -1;
+        if (decrease_[i].contains(x, y)) choice.step = -1;
         return choice;
     }
     return {};
@@ -278,6 +278,7 @@ Selection Menu::click(int x, int y) {
 void Menu::draw(int window_width, int window_height, View view, Picture &out, bool wide_canvas) {
     view_ = std::move(view);
     visible_.clear();
+    decrease_.clear();
     tabs_.fill({});
     buttons_.fill({});
     out = {};
@@ -335,7 +336,9 @@ void Menu::draw(int window_width, int window_height, View view, Picture &out, bo
         text(r.x + 8 * s, r.y + 6 * s, s, row.label, row.enabled ? kText : kDisabled, label_w);
         auto value = row.adjustable && row.enabled ? "<  " + row.value + "  >" : row.value;
         const int value_w = std::min(r.w / 2 - 8 * s, 6 * s * letters(value));
-        text(r.x + r.w - 8 * s - value_w, r.y + 6 * s, s, value, row.enabled ? kAccent : kMuted, value_w);
+        const int value_x = r.x + r.w - 8 * s - value_w;
+        text(value_x, r.y + 6 * s, s, value, row.enabled ? kAccent : kMuted, value_w);
+        decrease_.push_back(row.adjustable ? Rect{value_x - 4 * s, r.y, 12 * s, r.h} : Rect{});
     }
     if (count < n && count > 0) {
         const int track = count * row_h - 2 * s;
@@ -355,7 +358,7 @@ void Menu::draw(int window_width, int window_height, View view, Picture &out, bo
             text(button.x + 7 * s, button.y + 5 * s, s, kButtons[i], i == 2 ? kDark : kText, button.w - 9 * s);
         }
     }
-    text(x, py + ph - 12 * s, s, "Tab / LB RB: abas     Enter / A: escolher     F1: fechar", kMuted, w);
+    text(x, py + ph - 12 * s, s, "Tab / LB RB: abas     Ctrl+Enter / Y: aplicar     F1: fechar", kMuted, w);
 }
 
 void Menu::draw_note(int window_width, int window_height, const std::string &text, Picture &out, bool centered) {
