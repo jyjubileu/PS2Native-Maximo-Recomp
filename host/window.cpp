@@ -2540,6 +2540,12 @@ void watchdog() {
 }  // namespace
 #endif
 
+#ifdef PS2_MAXIMO_STYLE_SWITCH
+bool maximo::weapon_equipment_point(ps2::Cpu &cpu, std::uint32_t depth) {
+    return g_weapon_wheel.equipment_point(cpu, depth);
+}
+#endif
+
 int run_window(const std::function<int()> &emulate) {
     ps2::init_graphics();
     g_gpu_present = attach_gpu();

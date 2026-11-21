@@ -1,39 +1,105 @@
 #include "maximo_weapons.hpp"
 
+#include "ps2/generated.hpp"
 #include "ps2/memory.hpp"
 #include "ps2/system.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdio>
 
 namespace maximo {
 namespace {
 
-// PAL SLES_517.59. The Inventory Confirm path at 0x1441b0 reads these rows,
-// and calls the game's equipment routine at 0x15c860 via the player global.
+// SLES_517.59 PAL. Player/profile pointers and rows are read by the original
+// inventory.
 constexpr std::uint32_t kEquipmentPlayer = 0x0032bfac;
 constexpr std::uint32_t kInventoryProfile = 0x00307fc8;
-constexpr std::uint32_t kActivePlayer = 0x0034a1e4;
 constexpr std::uint32_t kMode = 0x00345490, kNextMode = kMode + 4;
-constexpr std::uint32_t kInventoryPhase = 0x00345734, kCursor = kInventoryPhase + 4;
+constexpr std::uint32_t kInventoryPhase = 0x00345734;
 constexpr std::uint32_t kEquipped = 0x1fc, kAction = 0x260;
 constexpr std::array<std::uint32_t, 4> kSlots{0x22b, 0x22c, 0x23b, 0x23c};
-constexpr std::array<std::uint32_t, 4> kPositions{0, 1, 12, 13};
-constexpr std::uint16_t kSelect = 0x0001, kUp = 0x0010, kRight = 0x0020, kDown = 0x0040,
-                        kLeft = 0x0080, kTriangle = 0x1000, kCross = 0x4000;
 
-bool pal_inventory() {
-    return ps2::ld32(0x001441b0) == 0x27bdffc0 && ps2::ld32(0x001441b4) == 0x30a24000 &&
-           ps2::ld32(0x0014431c) == 0x0080902d && ps2::ld32(0x0015c87c) == 0x80c60005 &&
-           ps2::ld32(0x00167710) == 0xae5001fc;
+constexpr std::uint32_t kEquip = 0x0015c860;
+constexpr std::uint32_t kResume = 0x00165f30;
+constexpr std::uint32_t kPlayerUpdateCaller = 0x00148150;
+constexpr std::uint32_t kCallerStackOffset = 32;
+constexpr std::uint32_t kModelTable = 0x002568b0;
+constexpr std::uint32_t kModel = 0x284, kModelAsset = 0x10;
+
+bool pal_equipment() {
+#ifdef PS2_MAXIMO_STYLE_SWITCH
+    return ps2::ld32(kResume - 8) == 0x0c0586cc && ps2::ld32(kResume) == 0x0200202d &&
+           ps2::ld32(kResume + 4) == 0x0c0594b0 && ps2::ld32(kPlayerUpdateCaller - 8) == 0x0320f809 &&
+           ps2::ld32(0x00165ca0) == 0x27bdffb0 && ps2::ld32(kEquip) == 0x27bdffe0 &&
+           ps2::ld32(0x0015c8c8) == 0xae0501fc && ps2::ld32(0x00161c60) == 0x27bdffb0 &&
+           ps2::ld32(0x00161480) == 0x27bdff60;
+#else
+    return false;
+#endif
 }
 
-void drive_pad(std::uint16_t buttons) {
-    ps2::set_pad_buttons(buttons);
+void neutral_pad() {
+    ps2::set_pad_buttons(0);
     for (int i = 0; i < 4; ++i) ps2::set_pad_axis(i, 0x80);
     ps2::set_pad_pressure(8, 0xff);
     ps2::set_pad_pressure(9, 0xff);
+}
+
+bool ram_pointer(std::uint32_t address, std::uint32_t bytes) {
+    return address >= 0x00100000 && address <= ps2::kRamSize - bytes && (address & 3u) == 0;
+}
+
+// Read the resident class-1 model table used by 0x156210. The four weapon keys
+// select its global registry (gp-0x7c24). It may have a local-ID map.
+std::uint32_t resident_weapon_mesh(std::uint32_t gp, int weapon) {
+    const auto key = ps2::ld32(kModelTable + 16 * weapon);
+    if ((key >> 24) != 0x81 || !ram_pointer(gp - 0x7c24, 4)) return 0;
+    const auto group = ps2::ld32(gp - 0x7c24);
+    if (!ram_pointer(group, 12)) return 0;
+    const auto count = ps2::ld32(group);
+    if (count == 0 || count > 0x10000) return 0;
+    const auto entries = ps2::ld32(group + 4);
+    if (!ram_pointer(entries, count * 4)) return 0;
+
+    const auto asset_id = key & 0x00ffffff;
+    auto index = asset_id;
+    const auto map = ps2::ld32(group + 8);
+    if (map) {
+        if (!ram_pointer(map, count * 4)) return 0;
+        index = 0;
+        while (index < count && ps2::ld32(map + index * 4) != asset_id)
+            ++index;
+    }
+    if (index >= count) return 0;
+    const auto asset = ps2::ld32(entries + index * 4);
+    if (!ram_pointer(asset, 0x14)) return 0;
+    const auto mesh = ps2::ld32(asset + kModelAsset);
+    return ram_pointer(mesh, 0x10) ? mesh : 0;
+}
+
+bool player_ready(std::uint32_t player, int equipped, int target) {
+    // Match the ready-state tests in the gameplay handler at 0x1652c0.
+    const auto flags = ps2::ld32(player + 0x264);
+    if (!(flags & 0x30) || (flags & 4) || ps2::ld8(player + 0x229) == 4 ||
+        ps2::ld8(player + 0x339) != 0xff) return false;
+    const auto player_flags = ps2::ld32(player + 0x1d0);
+    if (!(player_flags & 4)) return false;
+    // The original L2 path at 0x1676b8 requires the rig to allow a family change.
+    if ((equipped ^ target) & 2) {
+        const auto rig = ps2::ld32(player + 0x38);
+        if (!ram_pointer(rig, 268) || !(ps2::ld32(rig + 264) & 1u)) return false;
+    }
+
+    const auto model = ps2::ld32(player + kModel);
+    const auto properties = ps2::ld32(player + 0x3c);
+    const auto animation_bank = ps2::ld32(player + 0x25c);
+    if (!ram_pointer(model, 216) || !ram_pointer(properties, 304) ||
+        !ram_pointer(animation_bank, 6) || !ps2::ld16(animation_bank + 4)) return false;
+    const auto idle_animation = ps2::ld32(animation_bank);
+    return ram_pointer(idle_animation, 28) && ps2::ld32(idle_animation) &&
+           ((player_flags & 1) || (ps2::ld32(idle_animation + 8) & 8));
 }
 
 }  // namespace
@@ -42,25 +108,20 @@ bool WeaponWheel::State::gameplay() const {
     return player && mode == 0 && next_mode == 0 && menu_step == 0xffffffffu && idle_player;
 }
 
-bool WeaponWheel::State::inventory() const {
-    return player && mode == 5 && next_mode == 5 && menu_step == 1;
-}
-
 WeaponWheel::State WeaponWheel::inspect() {
     State state;
-    state.supported = pal_inventory();
+    state.supported = pal_equipment();
     if (!state.supported) return state;
     const auto player = ps2::ld32(kEquipmentPlayer);
-    if (player < 0x00500000 || player > ps2::kRamSize - 0x340 || (player & 3u) ||
+    if (player < 0x00500000 || !ram_pointer(player, 0x340) ||
         ps2::ld32(kInventoryProfile) != player + 0x1d0) return state;
 
     const auto equipped = ps2::ld32(player + kEquipped);
     if (equipped >= 4) return state;
-    for (std::size_t i = 0; i < state.slots.size(); ++i) {
+    for (std::size_t i = 0; i < kSlots.size(); ++i) {
         const auto weapon = ps2::ld8(player + kSlots[i]);
         if (weapon == 0xff) continue;
         if (weapon >= 4 || weapon / 2u != i / 2 || (state.available & (1u << weapon))) return state;
-        state.slots[i] = weapon;
         state.available |= 1u << weapon;
     }
     if (!(state.available & (1u << equipped))) return state;
@@ -70,8 +131,7 @@ WeaponWheel::State WeaponWheel::inspect() {
     state.mode = ps2::ld32(kMode);
     state.next_mode = ps2::ld32(kNextMode);
     state.menu_step = ps2::ld32(kInventoryPhase);
-    state.cursor = ps2::ld32(kCursor);
-    state.idle_player = ps2::ld32(kActivePlayer) == player && ps2::ld32(player + kAction) == 0;
+    state.idle_player = ps2::ld32(player + kAction) == 0;
     return state;
 }
 
@@ -82,16 +142,19 @@ bool WeaponWheel::supported() const {
 
 bool WeaponWheel::open() {
     std::lock_guard lock(mutex_);
-    if (phase_ != Phase::idle || !state_.gameplay()) {
+    const bool updating = state_.player == update_player_ && previous_frame_ >= update_frame_ &&
+                          previous_frame_ - update_frame_ <= 2;
+    if (phase_ != Phase::idle || !state_.gameplay() || !updating) {
         if (state_.supported && phase_ == Phase::idle)
-            std::fprintf(stderr, "[wheel] blocked f=%llu mode=%u step=%08x idle=%d\n",
-                         static_cast<unsigned long long>(previous_frame_), state_.mode, state_.menu_step, state_.idle_player);
+            std::fprintf(stderr, "[wheel] blocked f=%llu mode=%u step=%08x idle=%d update=%d\n",
+                         static_cast<unsigned long long>(previous_frame_), state_.mode, state_.menu_step, state_.idle_player,
+                         updating);
         return false;
     }
     phase_ = Phase::wheel;
     selected_ = state_.equipped;
     player_ = state_.player;
-    drive_pad(0);
+    neutral_pad();
     std::fprintf(stderr, "[wheel] open f=%llu equipped=%d available=%x\n",
                  static_cast<unsigned long long>(previous_frame_), state_.equipped, state_.available);
     return true;
@@ -119,21 +182,14 @@ void WeaponWheel::release() {
         finish("already-equipped");
     } else {
         target_ = selected_;
-        phase_ = Phase::begin;
-        moves_ = 0;
-        cancelled_ = equipped_ = false;
-        next_input_ = 0;
+        phase_ = Phase::pending;
+        deadline_ = previous_frame_ + 4;
     }
 }
 
 void WeaponWheel::cancel() {
     std::lock_guard lock(mutex_);
-    if (phase_ == Phase::wheel || phase_ == Phase::begin) finish("cancelled");
-    else if (phase_ != Phase::idle) {
-        cancelled_ = true;
-        press_until_ = 0;
-        drive_pad(0);
-    }
+    if (phase_ == Phase::wheel || phase_ == Phase::pending) finish("cancelled");
 }
 
 bool WeaponWheel::captures_pad() const {
@@ -148,98 +204,79 @@ WheelView WeaponWheel::view() const {
 }
 
 void WeaponWheel::finish(const char *outcome) {
-    drive_pad(0);
+    neutral_pad();
     std::fprintf(stderr, "[wheel] %s f=%llu target=%d equipped=%d\n", outcome,
                  static_cast<unsigned long long>(previous_frame_), target_, state_.equipped);
     phase_ = Phase::idle;
     selected_ = target_ = -1;
-    press_until_ = next_input_ = 0;
 }
 
-void WeaponWheel::pulse(std::uint16_t buttons, std::uint64_t frame) {
-    buttons_ = buttons;
-    press_until_ = frame + 4;
-    next_input_ = frame + 8;
-    std::fprintf(stderr, "[wheel] pad f=%llu buttons=%04x mode=%u cursor=%u\n",
-                 static_cast<unsigned long long>(frame), buttons, state_.mode, state_.cursor);
+void WeaponWheel::check_return(const ps2::Cpu &cpu) {
+    if (phase_ != Phase::switching || cpu.r[29].w[0] != return_stack_ ||
+        cpu.r[16].w[0] != player_ || cpu.r[31].w[0] != kResume) return;
+    state_ = inspect();
+    const auto model = ps2::ld32(player_ + kModel);
+    const auto properties = ps2::ld32(player_ + 0x3c);
+    const auto mesh = ram_pointer(model, 0x14) ? ps2::ld32(model + kModelAsset) : 0;
+    const auto property = ram_pointer(properties, 304) ? ps2::ld32(properties + 300) : 0;
+    const auto expected_property = ps2::ld32(kModelTable + 16 * target_ + 12);
+    std::fprintf(stderr, "[wheel] return f=%llu weapon=%d mode=%u next=%u inventory=%08x model=%08x mesh=%08x expected=%08x property=%08x action=%u\n",
+                 static_cast<unsigned long long>(ps2::frame_count()), state_.equipped, state_.mode, state_.next_mode, state_.menu_step,
+                 model, mesh, expected_mesh_, property, ps2::ld32(player_ + kAction));
+    finish(state_.gameplay() && state_.player == player_ && state_.equipped == target_ &&
+           mesh == expected_mesh_ && property == expected_property ? "equipped" : "unexpected-result");
 }
 
-void WeaponWheel::exit_inventory(std::uint64_t frame, bool success) {
-    equipped_ = success;
-    if (!state_.inventory()) {
-        finish("interrupted");
-        return;
-    }
-    pulse(kTriangle, frame);
-    phase_ = Phase::exiting;
-    deadline_ = frame + 90;
-}
+bool WeaponWheel::equipment_point(ps2::Cpu &cpu, std::uint32_t depth) {
+    const auto player = cpu.r[16].w[0];
+    const auto sp = cpu.r[29].w[0];
+    const auto frame = ps2::frame_count();
+    if (!player || player != ps2::ld32(kEquipmentPlayer) || cpu.r[31].w[0] != kResume ||
+        !ram_pointer(sp, kCallerStackOffset + 4) || (sp & 15u) ||
+        ps2::ld32(sp + kCallerStackOffset) != kPlayerUpdateCaller) return false;
 
-void WeaponWheel::advance(std::uint64_t frame) {
-    if (state_.player != player_) {
-        finish("context-changed");
-        return;
-    }
-    if (phase_ == Phase::wheel) {
-        if (!state_.gameplay()) finish("context-changed");
-        return;
-    }
-    if (frame < next_input_) return;
-    if (phase_ == Phase::begin) {
-        if (!state_.gameplay()) {
-            finish("blocked");
-            return;
+    {
+        std::lock_guard lock(mutex_);
+        update_player_ = player;
+        update_frame_ = frame;
+        check_return(cpu);
+        if (phase_ != Phase::pending) return false;
+
+        state_ = inspect();
+        if (frame < previous_frame_ || frame >= deadline_ || !state_.gameplay() || player != player_ ||
+            state_.player != player || !(state_.available & (1u << target_)) ||
+            !player_ready(player, state_.equipped, target_)) {
+            finish("blocked-at-ee");
+            return false;
         }
-        phase_ = Phase::entering;
-        deadline_ = frame + 95;
-        pulse(kSelect, frame);
-        return;
-    }
-    if (phase_ == Phase::exiting) {
-        if (state_.mode == 0 && state_.next_mode == 0 && state_.menu_step == 0xffffffffu) {
-            finish(equipped_ && state_.equipped == target_ ? "equipped" : "not-equipped");
-        } else if (frame >= deadline_) finish("exit-timeout");
-        return;
-    }
-    if (phase_ == Phase::entering) {
-        if (!state_.inventory()) {
-            if (frame >= deadline_) finish(cancelled_ ? "cancelled" : "inventory-timeout");
-            return;
+        if (state_.equipped == target_) {
+            finish("already-equipped");
+            return false;
         }
-        phase_ = Phase::navigate;
+        expected_mesh_ = resident_weapon_mesh(cpu.r[28].w[0], target_);
+        if (!expected_mesh_) {
+            finish("model-not-resident");
+            return false;
+        }
+
+        return_stack_ = sp;
+        phase_ = Phase::switching;
+        deadline_ = frame + 4;
+        std::fprintf(stderr, "[wheel] call f=%llu from=%d to=%d player=%08x sp=%08x gp=%08x ra=%08x parent=%08x mesh=%08x\n",
+                     static_cast<unsigned long long>(frame), state_.equipped, target_, player_, sp, cpu.r[28].w[0], kResume,
+                     kPlayerUpdateCaller, expected_mesh_);
+        // The preceding guest call already returned here with this RA. The
+        // next instruction rebuilds a0 from s0 and the next call takes only a0.
+        cpu.r[4].d[0] = cpu.r[16].d[0];
+        cpu.r[5].d[0] = static_cast<std::uint32_t>(target_);
     }
-    if (!state_.inventory()) {
-        finish("context-changed");
-        return;
-    }
-    const auto slot = std::find(state_.slots.begin(), state_.slots.end(), target_);
-    if (cancelled_ || slot == state_.slots.end() || frame >= deadline_) {
-        exit_inventory(frame, false);
-        return;
-    }
-    if (phase_ == Phase::equip) {
-        if (state_.equipped == target_) exit_inventory(frame, true);
-        return;
-    }
-    if (phase_ == Phase::moving && state_.cursor == moving_from_) return;
-    if (std::find(kPositions.begin(), kPositions.end(), state_.cursor) == kPositions.end()) {
-        exit_inventory(frame, false);
-        return;
-    }
-    const auto cursor = kPositions[static_cast<std::size_t>(slot - state_.slots.begin())];
-    if (cursor == state_.cursor) {
-        phase_ = Phase::equip;
-        pulse(kCross, frame);
-        return;
-    }
-    if (++moves_ > 4) {
-        exit_inventory(frame, false);
-        return;
-    }
-    moving_from_ = state_.cursor;
-    phase_ = Phase::moving;
-    if (cursor / 12 != state_.cursor / 12) pulse(cursor < state_.cursor ? kUp : kDown, frame);
-    else pulse(cursor < state_.cursor ? kLeft : kRight, frame);
+
+    // An EE yield keeps the real PC and stack, exactly as with a generated jal.
+    ps2::call(cpu, kEquip, depth + 1);
+    if (cpu.pc != kResume) return true;
+    std::lock_guard lock(mutex_);
+    check_return(cpu);
+    return false;
 }
 
 void WeaponWheel::frame() {
@@ -248,14 +285,16 @@ void WeaponWheel::frame() {
     const auto frame = ps2::frame_count();
     std::lock_guard lock(mutex_);
     state_ = state;
-    if (phase_ != Phase::idle) {
-        if (previous_frame_ && frame != previous_frame_ + 1) finish("state-loaded");
-        else {
-            advance(frame);
-            if (phase_ != Phase::idle) drive_pad(frame < press_until_ ? buttons_ : 0);
-        }
-    }
+    const bool discontinuity = previous_frame_ && frame != previous_frame_ + 1;
+    if (discontinuity) update_player_ = 0;
     previous_frame_ = frame;
+    if (phase_ == Phase::idle) return;
+    if (discontinuity) finish("state-loaded");
+    else if (phase_ != Phase::switching && (!state_.gameplay() || state_.player != player_))
+        finish("context-changed");
+    else if (phase_ == Phase::pending && frame >= deadline_) finish("no-safe-player-update");
+    else if (phase_ == Phase::switching && frame >= deadline_) finish("ee-return-not-seen");
+    else neutral_pad();
 }
 
 }  // namespace maximo
