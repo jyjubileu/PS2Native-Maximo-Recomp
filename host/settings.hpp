@@ -13,6 +13,7 @@ namespace rexsettings {
 
 enum class Renderer { automatic, d3d12, vulkan, cpu };
 enum class Sync { automatic, fifo, immediate };
+enum class AntiAliasing { off, fxaa, smaa };
 enum class WeaponSwitch { original, radial, dpad };
 
 constexpr int kLeftTrigger = SDL_CONTROLLER_BUTTON_MAX, kRightTrigger = kLeftTrigger + 1;
@@ -48,6 +49,7 @@ struct Preferences {
     bool align_fields = false;
     bool motion_fields = false;
     bool dual_motion_fields = true;
+    AntiAliasing anti_aliasing = AntiAliasing::off;
     bool area_reduction = false;
     bool default_keys = false;
     std::array<std::optional<std::vector<int>>, keymap::kChangeableCount> keys;

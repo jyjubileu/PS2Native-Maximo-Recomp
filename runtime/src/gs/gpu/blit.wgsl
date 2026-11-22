@@ -301,24 +301,33 @@ fn area_scene(uv: vec2<f32>, size: vec2<f32>, footprint: vec2<f32>) -> vec3<f32>
     return sum / (extent.x * extent.y);
 }
 
-@fragment
-fn fs(in: VertexOut) -> @location(0) vec4<f32> {
+fn compose(uv: vec2<f32>, legacy_edges: bool) -> vec4<f32> {
     var c: vec3<f32>;
     if (blit.width > blit.out_width + blit.out_width / 16u || blit.height > blit.out_height + blit.out_height / 16u) {
         if ((blit.options & 64u) != 0u) {
             let size = vec2<f32>(f32(blit.width), f32(blit.height));
             let footprint = size / vec2<f32>(f32(blit.out_width), f32(blit.out_height));
             if (all(footprint >= vec2<f32>(1.0)) && all(footprint <= vec2<f32>(8.0))) {
-                return vec4<f32>(clamp(area_scene(in.uv, size, footprint), vec3<f32>(0.0), vec3<f32>(1.0)), 1.0);
+                return vec4<f32>(clamp(area_scene(uv, size, footprint), vec3<f32>(0.0), vec3<f32>(1.0)), 1.0);
             }
         }
-        return vec4<f32>(clamp(reduced_scene(in.uv), vec3<f32>(0.0), vec3<f32>(1.0)), 1.0);
+        return vec4<f32>(clamp(reduced_scene(uv), vec3<f32>(0.0), vec3<f32>(1.0)), 1.0);
     }
     if ((blit.options & 4u) != 0u) {
-        c = sharp_scene(in.uv);
+        c = sharp_scene(uv);
     } else {
-        c = scene(in.uv);
+        c = scene(uv);
     }
-    if ((blit.options & 1u) != 0u) { c = edge_aa(in.uv, c); }
+    if (legacy_edges && (blit.options & 1u) != 0u) { c = edge_aa(uv, c); }
     return vec4<f32>(clamp(c, vec3<f32>(0.0), vec3<f32>(1.0)), 1.0);
+}
+
+@fragment
+fn fs(in: VertexOut) -> @location(0) vec4<f32> {
+    return compose(in.uv, true);
+}
+
+@fragment
+fn fs_scene(in: VertexOut) -> @location(0) vec4<f32> {
+    return compose(in.uv, false);
 }

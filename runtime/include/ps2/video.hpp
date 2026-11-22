@@ -16,6 +16,9 @@ inline constexpr std::uint32_t kVideoMotionFields = 1u << 5;
 inline constexpr std::uint32_t kVideoAreaReduction = 1u << 6;
 // bit 7: check motion in both parities before blending aligned fields.
 inline constexpr std::uint32_t kVideoDualMotionFields = 1u << 7;
+// At most one output-resolution GPU filter is selected.
+inline constexpr std::uint32_t kVideoFXAA = 1u << 8;
+inline constexpr std::uint32_t kVideoSMAA = 1u << 9;
 void set_video_options(std::uint32_t options);
 std::uint32_t video_options();
 }

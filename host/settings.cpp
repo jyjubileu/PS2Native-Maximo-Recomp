@@ -14,6 +14,7 @@ namespace {
 
 constexpr const char *kRenderers[] = {"auto", "dx12", "vulkan", "cpu"};
 constexpr const char *kSync[] = {"auto", "fifo", "immediate"};
+constexpr const char *kAntiAliasing[] = {"off", "fxaa", "smaa"};
 constexpr const char *kWeaponSwitches[] = {"original", "radial", "dpad"};
 constexpr const char *kPadKeys[] = {"select", "l3", "r3", "start", "up", "right", "down", "left",
                                    "l2", "r2", "l1", "r1", "triangle", "circle", "cross", "square"};
@@ -124,6 +125,7 @@ bool read_option(Preferences &p, std::string_view key, std::string_view value) {
     if (key == "align_fields") return flag(value, p.align_fields);
     if (key == "motion_fields") return flag(value, p.motion_fields);
     if (key == "dual_motion_fields") return flag(value, p.dual_motion_fields);
+    if (key == "anti_aliasing") return option(value, kAntiAliasing, p.anti_aliasing);
     if (key == "area_reduction") return flag(value, p.area_reduction);
     if (key == "default_keys") return flag(value, p.default_keys);
     if (key.starts_with("key.")) return read_key(p, key.substr(4), value);
@@ -213,6 +215,7 @@ bool save(const std::string &path, const Preferences &p, std::string &why) {
         << "align_fields = " << (p.align_fields ? "on" : "off") << '\n'
         << "motion_fields = " << (p.motion_fields ? "on" : "off") << '\n'
         << "dual_motion_fields = " << (p.dual_motion_fields ? "on" : "off") << '\n'
+        << "anti_aliasing = " << kAntiAliasing[static_cast<int>(p.anti_aliasing)] << '\n'
         << "area_reduction = " << (p.area_reduction ? "on" : "off") << '\n'
         << "default_keys = " << (p.default_keys ? "on" : "off") << '\n';
     if (std::any_of(p.keys.begin(), p.keys.end(), [](const auto &keys) { return keys.has_value(); })) {

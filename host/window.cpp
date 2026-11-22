@@ -131,6 +131,9 @@ void apply_video_options() {
         if (g_settings.dual_motion_fields) options |= ps2::kVideoDualMotionFields;
     }
     if (g_settings.area_reduction) options |= ps2::kVideoAreaReduction;
+    using rexsettings::AntiAliasing;
+    if (g_settings.anti_aliasing == AntiAliasing::fxaa) options |= ps2::kVideoFXAA;
+    if (g_settings.anti_aliasing == AntiAliasing::smaa) options |= ps2::kVideoSMAA;
     ps2::set_video_options(options);
 }
 
@@ -1177,6 +1180,7 @@ quickmenu::View menu_view(int w, int h) {
         constexpr const char *kSyncLabels[] = {"Automática", "Ligada (FIFO)", "Imediata"};
         constexpr const char *kLooks[] = {"Nítida", "Nítida + contornos", "Suave", "Suave + contornos", "Realçada", "Realçada + contornos"};
         constexpr const char *kFilters[] = {"Suave", "Nítido", "Mais nítido"};
+        constexpr const char *kAntiAliasing[] = {"Desligado", "FXAA", "SMAA 1x"};
         const bool gpu = gpu_choices();
 #ifdef PS2_GPU
         const bool change_renderer = !g_renderer_locked;
@@ -1214,6 +1218,9 @@ quickmenu::View menu_view(int w, int h) {
                  g_gpu_present ? "Campos alinhados corrige a fase vertical antes da mistura." :
                                  "Use apresentação WebGPU para selecionar Campos alinhados.",
              true, !g_current_field_forced},
+            {Command::anti_aliasing, "Anti-aliasing", kAntiAliasing[static_cast<int>(g_draft.anti_aliasing)],
+             g_gpu_present ? "FXAA e SMAA substituem o tratamento de contornos na saída. Aplicação imediata."
+                           : "Disponível com apresentação WebGPU.", true, g_gpu_present},
             {Command::area_reduction, "Redução da janela",
              g_gpu_present && g_draft.area_reduction ? "Por área" : "Suave",
              "Por área usa a cobertura dos texels quando os dois eixos são reduzidos (experimental).",
@@ -1545,6 +1552,9 @@ void menu_command(quickmenu::Selection choice) {
         break;
     }
     case Command::area_reduction: g_draft.area_reduction = !g_draft.area_reduction; break;
+    case Command::anti_aliasing:
+        g_draft.anti_aliasing = static_cast<rexsettings::AntiAliasing>((static_cast<int>(g_draft.anti_aliasing) + step + 3) % 3);
+        break;
     case Command::keyboard:
     case Command::gamepad:
         g_controls_page = choice.command == Command::keyboard ? ControlsPage::keyboard : ControlsPage::gamepad;

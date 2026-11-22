@@ -1,6 +1,7 @@
 #include "gpu.hpp"
 #include "hwdraw.hpp"
 #include "overlay.hpp"
+#include "postaa.hpp"
 #include "setup.hpp"
 #include "tiles.hpp"
 #include "ps2/hitch.hpp"
@@ -83,6 +84,7 @@ const char *g_renderer_name = "WebGPU";
 std::uint32_t g_frame_latency = 0;  // pictures the swap chain may keep in flight; 0 = the library's default (2)
 std::uint32_t g_surface_width = 0, g_surface_height = 0;
 WGPURenderPipeline g_blit = nullptr;
+WGPURenderPipeline g_blit_scene = nullptr;
 WGPUBindGroup g_blit_group = nullptr;
 WGPUBuffer g_blit_params = nullptr;
 struct alignas(16) BlitParams {
@@ -2086,6 +2088,12 @@ void bench_capture() {
     g_bench_info.clear();
 }
 
+void draw_blit(WGPURenderPassEncoder pass, WGPURenderPipeline pipeline) {
+    wgpuRenderPassEncoderSetPipeline(pass, pipeline);
+    wgpuRenderPassEncoderSetBindGroup(pass, 0, g_blit_group, 0, nullptr);
+    wgpuRenderPassEncoderDraw(pass, 3, 1, 0, 0);
+}
+
 // Browsers copy writes above about 1 MiB through a slower path, so large uploads go in pieces.
 void submit(WGPUTextureView present_view = nullptr) {
     const auto write_blit = [] {  // present()'s parameters, when this submit does not hand them to the job
@@ -2213,21 +2221,40 @@ void submit(WGPUTextureView present_view = nullptr) {
     if (present_view) {
         wt::Scope s(wt::kRenderPass);
         WGPURenderPassColorAttachment color = WGPU_RENDER_PASS_COLOR_ATTACHMENT_INIT;
-        color.view = present_view;
         color.loadOp = WGPULoadOp_Clear;
         color.storeOp = WGPUStoreOp_Store;
         color.clearValue = WGPUColor{0.0, 0.0, 0.0, 1.0};
         WGPURenderPassDescriptor rd = WGPU_RENDER_PASS_DESCRIPTOR_INIT;
         rd.colorAttachmentCount = 1;
         rd.colorAttachments = &color;
-        WGPURenderPassEncoder rp = wgpuCommandEncoderBeginRenderPass(enc, &rd);
         const float w = static_cast<float>(g_surface_width), h = static_cast<float>(g_surface_height);
         const float aspect = g_options.widescreen ? 16.0f / 9.0f : 4.0f / 3.0f;
         const float vw = std::min(w, h * aspect), vh = vw / aspect;
-        wgpuRenderPassEncoderSetViewport(rp, (w - vw) * 0.5f, (h - vh) * 0.5f, vw, vh, 0.0f, 1.0f);
-        wgpuRenderPassEncoderSetPipeline(rp, g_blit);
-        wgpuRenderPassEncoderSetBindGroup(rp, 0, g_blit_group, 0, nullptr);
-        wgpuRenderPassEncoderDraw(rp, 3, 1, 0, 0);
+        const auto video = ps2::video_options();
+        const auto mode = video & kVideoSMAA ? aa::Mode::smaa : video & kVideoFXAA ? aa::Mode::fxaa : aa::Mode::off;
+        const auto dw = static_cast<std::uint32_t>(vw), dh = static_cast<std::uint32_t>(vh);
+        const bool filtered = g_blit_scene && aa::prepare(g_device, g_queue, g_surface_format, dw, dh, mode);
+        if (filtered) {
+            color.view = aa::scene();
+            rd.label = view("AA scene");
+            const auto scene_pass = wgpuCommandEncoderBeginRenderPass(enc, &rd);
+            draw_blit(scene_pass, g_blit_scene);
+            wgpuRenderPassEncoderEnd(scene_pass);
+            wgpuRenderPassEncoderRelease(scene_pass);
+            aa::weights(enc);
+        }
+        color.view = present_view;
+        rd.label = view("Present");
+        WGPURenderPassEncoder rp = wgpuCommandEncoderBeginRenderPass(enc, &rd);
+        if (filtered) {
+            // An integer viewport keeps the offscreen texels mapped 1:1 and leaves the bars untouched.
+            wgpuRenderPassEncoderSetViewport(rp, std::floor((w - dw) * 0.5f), std::floor((h - dh) * 0.5f),
+                                             static_cast<float>(dw), static_cast<float>(dh), 0.0f, 1.0f);
+            aa::draw(rp);
+        } else {
+            wgpuRenderPassEncoderSetViewport(rp, (w - vw) * 0.5f, (h - vh) * 0.5f, vw, vh, 0.0f, 1.0f);
+            draw_blit(rp, g_blit);
+        }
         if (g_overlay.on && g_overlay.group && g_surface_width && g_surface_height) {
             // the panel's own rectangle, cut to the window (a window made smaller than the panel shows its top left part)
             const std::uint32_t ox = std::min(g_overlay.x, g_surface_width - 1), oy = std::min(g_overlay.y, g_surface_height - 1);
@@ -4256,6 +4283,9 @@ bool attach_surface(const SurfaceTarget &target) {
     rd.vertex.entryPoint = view("vs");
     rd.fragment = &fragment;
     g_blit = wgpuDeviceCreateRenderPipeline(g_device, &rd);
+    color.format = WGPUTextureFormat_RGBA8Unorm;
+    fragment.entryPoint = view("fs_scene");
+    g_blit_scene = wgpuDeviceCreateRenderPipeline(g_device, &rd);
     wgpuShaderModuleRelease(module);
     wgpuPipelineLayoutRelease(pipeline_layout);
     g_blit_params = make_buffer(sizeof(BlitParams), WGPUBufferUsage_Uniform | WGPUBufferUsage_CopyDst);

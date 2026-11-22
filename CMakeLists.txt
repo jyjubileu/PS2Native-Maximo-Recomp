@@ -192,7 +192,23 @@ if(EMSCRIPTEN OR EXISTS "${PS2_WGPU_DIR}/lib/libwgpu_native.a")
         list(APPEND PS2_HW_SOURCES "${PS2_HW_WGSL}" "${PS2_HW_SYNC_WGSL}" "${PS2_CACHE_WGSL}")
     endif()
     if(NOT PS2_PREBUILT)
-        target_sources(ps2runtime PRIVATE runtime/src/gs/gpu/gpu.cpp runtime/src/gs/gpu/tiles.cpp "${PS2_GS_WGSL}" "${PS2_BLIT_WGSL}" ${PS2_HW_SOURCES})
+        set(PS2_AA_WGSL "${CMAKE_BINARY_DIR}/postaa_wgsl.cpp")
+        add_custom_command(OUTPUT "${PS2_AA_WGSL}"
+            COMMAND ${CMAKE_COMMAND} -DSRC=${CMAKE_SOURCE_DIR}/runtime/src/gs/gpu/postaa.wgsl -DOUT=${PS2_AA_WGSL} -DNAME=kPostAAShader -P ${CMAKE_SOURCE_DIR}/cmake/embed.cmake
+            DEPENDS runtime/src/gs/gpu/postaa.wgsl cmake/embed.cmake)
+        set(PS2_SMAA_LUTS)
+        foreach(lut "area.rg8;kSmaaArea" "search.r8;kSmaaSearch")
+            list(GET lut 0 filename)
+            list(GET lut 1 symbol)
+            set(source "runtime/src/gs/gpu/smaa/${filename}")
+            set(output "${CMAKE_BINARY_DIR}/${symbol}.cpp")
+            add_custom_command(OUTPUT "${output}"
+                COMMAND ${CMAKE_COMMAND} -DSRC=${CMAKE_SOURCE_DIR}/${source} -DOUT=${output} -DNAME=${symbol} -DBINARY=ON -P ${CMAKE_SOURCE_DIR}/cmake/embed.cmake
+                DEPENDS "${source}" cmake/embed.cmake)
+            list(APPEND PS2_SMAA_LUTS "${output}")
+        endforeach()
+        target_sources(ps2runtime PRIVATE runtime/src/gs/gpu/gpu.cpp runtime/src/gs/gpu/tiles.cpp runtime/src/gs/gpu/postaa.cpp
+            "${PS2_GS_WGSL}" "${PS2_BLIT_WGSL}" "${PS2_AA_WGSL}" ${PS2_SMAA_LUTS} ${PS2_HW_SOURCES})
     endif()
     target_compile_definitions(ps2runtime ${PS2_API} PS2_GPU)
     if(EMSCRIPTEN)
