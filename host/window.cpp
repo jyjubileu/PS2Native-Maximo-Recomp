@@ -125,9 +125,10 @@ bool g_current_field_forced = false;
 void apply_video_options() {
     auto options = static_cast<std::uint32_t>(g_look);
     if (g_settings.current_field) options |= ps2::kVideoCurrentField;
-    else if (g_settings.align_fields || g_settings.motion_fields) {
+    else if (g_settings.align_fields || g_settings.motion_fields || g_settings.dual_motion_fields) {
         options |= ps2::kVideoAlignedFields;
-        if (g_settings.motion_fields) options |= ps2::kVideoMotionFields;
+        if (g_settings.motion_fields || g_settings.dual_motion_fields) options |= ps2::kVideoMotionFields;
+        if (g_settings.dual_motion_fields) options |= ps2::kVideoDualMotionFields;
     }
     if (g_settings.area_reduction) options |= ps2::kVideoAreaReduction;
     ps2::set_video_options(options);
@@ -1144,6 +1145,14 @@ bool motion_fields_available() {
 #endif
 }
 
+bool dual_motion_fields_available() {
+#ifdef PS2_GPU
+    return g_gpu_present && ps2::gs::gpu::supports_dual_motion_fields();
+#else
+    return false;
+#endif
+}
+
 quickmenu::View menu_view(int w, int h) {
     using quickmenu::Command;
     using quickmenu::Tab;
@@ -1160,8 +1169,10 @@ quickmenu::View menu_view(int w, int h) {
     }
     switch (g_menu.tab()) {
     case Tab::graphics: {
-        const bool aligned_fields = g_gpu_present && (g_draft.align_fields || g_draft.motion_fields);
-        const bool motion_fields = motion_fields_available() && g_draft.motion_fields;
+        const bool motion_requested = g_draft.motion_fields || g_draft.dual_motion_fields;
+        const bool aligned_fields = g_gpu_present && (g_draft.align_fields || motion_requested);
+        const bool motion_fields = motion_fields_available() && motion_requested;
+        const bool dual_motion_fields = dual_motion_fields_available() && g_draft.dual_motion_fields;
         constexpr const char *kRendererLabels[] = {"Automático", "Direct3D 12", "Vulkan", "CPU"};
         constexpr const char *kSyncLabels[] = {"Automática", "Ligada (FIFO)", "Imediata"};
         constexpr const char *kLooks[] = {"Nítida", "Nítida + contornos", "Suave", "Suave + contornos", "Realçada", "Realçada + contornos"};
@@ -1195,8 +1206,10 @@ quickmenu::View menu_view(int w, int h) {
              "Mostra a cadência do host durante o jogo.", true},
             {Command::current_field, "Composição entrelaçada",
              g_current_field_forced || g_draft.current_field ? "Campo atual" :
+                 dual_motion_fields ? "Adaptativos (dois pares)" :
                  motion_fields ? "Alinhados adaptativos" : aligned_fields ? "Campos alinhados" : "Mesclar campos",
              g_current_field_forced ? "Controlada por PS2_NO_DEINTERLACE." :
+                 dual_motion_fields ? "Compara o movimento nas duas paridades (experimental)." :
                  motion_fields ? "Reduz a mistura nas regiões em movimento (experimental)." :
                  g_gpu_present ? "Campos alinhados corrige a fase vertical antes da mistura." :
                                  "Use apresentação WebGPU para selecionar Campos alinhados.",
@@ -1517,15 +1530,18 @@ void menu_command(quickmenu::Selection choice) {
     }
     case Command::fps: g_draft.fps = !g_draft.fps; break;
     case Command::current_field: {
-        const int count = motion_fields_available() ? 4 : g_gpu_present ? 3 : 2;
+        const int count = dual_motion_fields_available() ? 5 : motion_fields_available() ? 4 : g_gpu_present ? 3 : 2;
+        const bool motion_requested = g_draft.motion_fields || g_draft.dual_motion_fields;
         int mode = 0;
         if (g_draft.current_field) mode = 1;
-        else if (count == 4 && g_draft.motion_fields) mode = 3;
-        else if (g_gpu_present && (g_draft.align_fields || g_draft.motion_fields)) mode = 2;
+        else if (count == 5 && g_draft.dual_motion_fields) mode = 4;
+        else if (count >= 4 && motion_requested) mode = 3;
+        else if (g_gpu_present && (g_draft.align_fields || motion_requested)) mode = 2;
         const int next = (mode + step + count) % count;
         g_draft.current_field = next == 1;
         g_draft.align_fields = next >= 2;
-        g_draft.motion_fields = next == 3;
+        g_draft.motion_fields = next >= 3;
+        g_draft.dual_motion_fields = next == 4;
         break;
     }
     case Command::area_reduction: g_draft.area_reduction = !g_draft.area_reduction; break;

@@ -16,6 +16,9 @@ struct Blit {
     align_source: u32,
     older: u32,
     motion_history: u32,
+    oldest: u32,
+    dual_history: u32,
+    padding: vec2<u32>,
 }
 
 @group(0) @binding(0) var<storage, read> pixels: array<u32>;
@@ -78,11 +81,18 @@ fn motion_fields() -> bool {
     return (blit.options & 32u) != 0u && blit.motion_history != 0u;
 }
 
+fn dual_motion_fields() -> bool {
+    return (blit.options & 128u) != 0u && blit.dual_history != 0u;
+}
+
 // Compare equal parities to avoid treating fixed differences between field phases as motion.
 // In 8-bit colour codes, keep the original average through 6 and fade its history weight to zero at 24.
-fn motion_blend(current: vec3<f32>, previous: vec3<f32>, older: vec3<f32>) -> vec3<f32> {
-    let difference = abs(current - older);
-    let motion = max(difference.r, max(difference.g, difference.b));
+fn motion_difference(a: vec3<f32>, b: vec3<f32>) -> f32 {
+    let difference = abs(a - b);
+    return max(difference.r, max(difference.g, difference.b));
+}
+
+fn motion_blend(current: vec3<f32>, previous: vec3<f32>, motion: f32) -> vec3<f32> {
     let weight = 0.5 * (1.0 - smoothstep(6.0 / 255.0, 24.0 / 255.0, motion));
     if (weight == 0.5) { return (current + previous) * 0.5; }
     return mix(current, previous, weight);
@@ -95,7 +105,11 @@ fn scene(uv: vec2<f32>) -> vec3<f32> {
         let current = sample(blit.current, uv + offset).rgb;
         let previous = sample(blit.previous, uv - offset).rgb;
         if (motion_fields()) {
-            return motion_blend(current, previous, sample(blit.older, uv + offset).rgb);
+            var motion = motion_difference(current, sample(blit.older, uv + offset).rgb);
+            if (dual_motion_fields()) {
+                motion = max(motion, motion_difference(previous, sample(blit.oldest, uv - offset).rgb));
+            }
+            return motion_blend(current, previous, motion);
         }
         return (current + previous) * 0.5;
     }
@@ -192,7 +206,11 @@ fn scene_texel(x: i32, y: i32) -> vec3<f32> {
         let current = phase_texel(blit.current, x, y, blit.phase);
         let previous = phase_texel(blit.previous, x, y, -blit.phase);
         if (motion_fields()) {
-            return motion_blend(current, previous, phase_texel(blit.older, x, y, blit.phase));
+            var motion = motion_difference(current, phase_texel(blit.older, x, y, blit.phase));
+            if (dual_motion_fields()) {
+                motion = max(motion, motion_difference(previous, phase_texel(blit.oldest, x, y, -blit.phase)));
+            }
+            return motion_blend(current, previous, motion);
         }
         return (current + previous) * 0.5;
     }

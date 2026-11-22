@@ -14,6 +14,8 @@ inline constexpr std::uint32_t kVideoAlignedFields = 1u << 4;
 inline constexpr std::uint32_t kVideoMotionFields = 1u << 5;
 // bit 6: integrate the exact source footprint when reducing the WebGPU picture.
 inline constexpr std::uint32_t kVideoAreaReduction = 1u << 6;
+// bit 7: check motion in both parities before blending aligned fields.
+inline constexpr std::uint32_t kVideoDualMotionFields = 1u << 7;
 void set_video_options(std::uint32_t options);
 std::uint32_t video_options();
 }

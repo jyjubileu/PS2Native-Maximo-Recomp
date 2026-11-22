@@ -559,6 +559,9 @@ void render_reset() {
     g_transfer_stale = false;
 #endif
     init();
+#ifdef PS2_GPU
+    gpu::reset_display_history();
+#endif
     std::memset(&g_state, 0, sizeof g_state);
     std::memset(g_memory, 0, sizeof g_memory);
     ++g_setup_generation;
@@ -570,6 +573,9 @@ void render_reset() {
 // A reset through CSR clears the drawing environment, not just the vertex queue,
 // as PCSX2 does: Downhill Domination's movie player leaves SCANMSK set for it.
 void soft_reset() {
+#ifdef PS2_GPU
+    gpu::reset_display_history();
+#endif
     std::uint32_t clut[512];
     std::memcpy(clut, g_state.clut, sizeof clut);
     std::memset(&g_state, 0, sizeof g_state);
