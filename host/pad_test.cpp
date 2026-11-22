@@ -211,6 +211,16 @@ int settings_test(const std::string &path) {
     const auto fallback = rexsettings::load(ini);
     check(fallback.renderer == rexsettings::Renderer::automatic && !fallback.scale && !fallback.fps && !fallback.pad.deadzone &&
           fallback.pad.weapon_switch == rexsettings::WeaponSwitch::original, "invalid values recover safe defaults");
+    const auto composition_ini = path + "/composition.ini";
+    check(rexsettings::load(composition_ini).dual_motion_fields, "a new profile defaults to dual-motion fields");
+    std::ofstream(ps2::os::path(composition_ini)) << "fps = on\n";
+    check(rexsettings::load(composition_ini).dual_motion_fields, "profiles without a composition choice use the default");
+    std::ofstream(ps2::os::path(composition_ini)) << "align_fields = on\nmotion_fields = on\n";
+    const auto legacy_composition = rexsettings::load(composition_ini);
+    check(legacy_composition.align_fields && legacy_composition.motion_fields && !legacy_composition.dual_motion_fields,
+          "the saved single-pair mode survives the new default");
+    std::ofstream(ps2::os::path(composition_ini)) << "dual_motion_fields = off\n";
+    check(!rexsettings::load(composition_ini).dual_motion_fields, "an explicit opt-out overrides the default");
     const auto switch_path = path + "/weapon-switch-roundtrip.ini";
     check(rexsettings::load(switch_path).pad.weapon_switch == rexsettings::WeaponSwitch::original, "missing weapon switch preference defaults to PS2");
     std::ofstream(ps2::os::path(switch_path)) << "pad.l2_mode = radial\n";
@@ -369,7 +379,8 @@ int settings_test(const std::string &path) {
     send_key(SDL_SCANCODE_RETURN, KMOD_CTRL);
     const auto reset = rexsettings::load(ini);
     check(!reset.current_field && !reset.pad.left_reference_gain && !(ps2::video_options() & ps2::kVideoCurrentField),
-          "Defaults returns both experiments to the preserved behavior");
+          "Defaults clears the current-field override and the left-stick gain");
+    check(reset.dual_motion_fields && (ps2::video_options() & ps2::kVideoDualMotionFields), "Defaults selects dual-motion fields");
     std::ifstream file(ps2::os::path(legacy));
     check(std::string(std::istreambuf_iterator<char>(file), {}) == legacy_text, "legacy keys.ini remains unchanged");
     unplug(0);

@@ -47,7 +47,7 @@ struct Preferences {
     bool current_field = false;
     bool align_fields = false;
     bool motion_fields = false;
-    bool dual_motion_fields = false;
+    bool dual_motion_fields = true;
     bool area_reduction = false;
     bool default_keys = false;
     std::array<std::optional<std::vector<int>>, keymap::kChangeableCount> keys;

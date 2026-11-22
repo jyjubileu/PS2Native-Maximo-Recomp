@@ -154,15 +154,23 @@ Preferences load(const std::string &path) {
     }
     if (text.starts_with("\xef\xbb\xbf")) text.erase(0, 3);
     std::istringstream lines(text);
+    bool has_legacy_composition = false, has_dual_motion_setting = false;
     int line_number = 0;
     for (std::string line; std::getline(lines, line);) {
         ++line_number;
         const auto content = trim(std::string_view(line).substr(0, line.find('#')));
         if (content.empty()) continue;
         const auto delimiter = content.find('=');
-        if (delimiter == content.npos || !read_option(preferences, trim(content.substr(0, delimiter)), trim(content.substr(delimiter + 1))))
+        const auto key = trim(content.substr(0, delimiter));
+        if (delimiter == content.npos || !read_option(preferences, key, trim(content.substr(delimiter + 1)))) {
             std::fprintf(stderr, "[settings] %s:%d: ignored invalid setting\n", path.c_str(), line_number);
+            continue;
+        }
+        if (key == "dual_motion_fields") has_dual_motion_setting = true;
+        else if (key == "current_field" || key == "align_fields" || key == "motion_fields") has_legacy_composition = true;
     }
+    // Keep the selected mode in profiles saved before the dual-motion option existed.
+    if (has_legacy_composition && !has_dual_motion_setting) preferences.dual_motion_fields = false;
     auto ordered = preferences.pad.buttons;
     std::sort(ordered.begin(), ordered.end());
     if (std::adjacent_find(ordered.begin(), ordered.end()) != ordered.end()) {
