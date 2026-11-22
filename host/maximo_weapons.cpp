@@ -146,10 +146,14 @@ bool WeaponWheel::supported() const {
     return state_.supported;
 }
 
+bool WeaponWheel::has_recent_player_update() const {
+    return state_.player == update_player_ && previous_frame_ >= update_frame_ &&
+           previous_frame_ - update_frame_ <= 2;
+}
+
 bool WeaponWheel::open() {
     std::lock_guard lock(mutex_);
-    const bool updating = state_.player == update_player_ && previous_frame_ >= update_frame_ &&
-                          previous_frame_ - update_frame_ <= 2;
+    const bool updating = has_recent_player_update();
     if (phase_ != Phase::idle || !state_.can_open_wheel() || !updating) {
         if (state_.supported && phase_ == Phase::idle)
             std::fprintf(stderr, "[wheel] blocked f=%llu mode=%u step=%08x action=%u update=%d\n",
@@ -185,14 +189,40 @@ void WeaponWheel::release() {
     } else if (selected_ == state_.equipped) {
         finish("already-equipped");
     } else {
-        target_ = selected_;
-        phase_ = Phase::pending;
-        deadline_ = previous_frame_ + kEquipWaitFrames;
-        waiting_for_safe_action_ = false;
-        std::fprintf(stderr, "[wheel] queued f=%llu target=%d action=%u deadline=%llu\n",
-                     static_cast<unsigned long long>(previous_frame_), target_, state_.action,
-                     static_cast<unsigned long long>(deadline_));
+        queue_weapon(selected_);
     }
+}
+
+bool WeaponWheel::can_capture_dpad() const {
+    std::lock_guard lock(mutex_);
+    return state_.can_open_wheel() && has_recent_player_update();
+}
+
+void WeaponWheel::request_weapon(int weapon) {
+    std::lock_guard lock(mutex_);
+    if (weapon < 0 || weapon >= 4 || !state_.can_open_wheel() || !has_recent_player_update()) return;
+    if (phase_ != Phase::idle && (phase_ != Phase::pending || player_ != state_.player)) return;
+    if (!(state_.available & (1u << weapon))) {
+        std::fprintf(stderr, "[dpad] locked f=%llu weapon=%d\n", static_cast<unsigned long long>(previous_frame_), weapon);
+        return;
+    }
+    if (state_.equipped == weapon) {
+        if (phase_ == Phase::pending) finish("already-equipped");
+        return;
+    }
+    // A new direction can replace the outstanding request for this player.
+    queue_weapon(weapon);
+}
+
+void WeaponWheel::queue_weapon(int weapon) {
+    player_ = state_.player;
+    target_ = weapon;
+    phase_ = Phase::pending;
+    deadline_ = previous_frame_ + kEquipWaitFrames;
+    waiting_for_safe_action_ = false;
+    std::fprintf(stderr, "[wheel] queued f=%llu target=%d action=%u deadline=%llu\n",
+                 static_cast<unsigned long long>(previous_frame_), target_, state_.action,
+                 static_cast<unsigned long long>(deadline_));
 }
 
 void WeaponWheel::cancel() {

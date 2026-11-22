@@ -207,18 +207,22 @@ int settings_test(const std::string &path) {
     const auto ini = path + "/rex-settings.ini", legacy = path + "/keys.ini";
     const std::string legacy_text = "# Custom base layout\ncross = P\nmenu = F10\n";
     std::ofstream(ps2::os::path(legacy)) << legacy_text;
-    std::ofstream(ps2::os::path(ini)) << "renderer = nonexistent\nscale = 91\nfps = maybe\npad.deadzone = 90\npad.l2_mode = invalid\n";
+    std::ofstream(ps2::os::path(ini)) << "renderer = nonexistent\nscale = 91\nfps = maybe\npad.deadzone = 90\npad.weapon_switch = invalid\n";
     const auto fallback = rexsettings::load(ini);
     check(fallback.renderer == rexsettings::Renderer::automatic && !fallback.scale && !fallback.fps && !fallback.pad.deadzone &&
-          fallback.pad.l2_mode == rexsettings::L2Mode::original, "invalid values recover safe defaults");
-    const auto l2_path = path + "/l2-roundtrip.ini";
-    check(rexsettings::load(l2_path).pad.l2_mode == rexsettings::L2Mode::original, "missing L2 preference defaults to PS2");
-    auto radial = fallback;
-    radial.pad.l2_mode = rexsettings::L2Mode::radial;
+          fallback.pad.weapon_switch == rexsettings::WeaponSwitch::original, "invalid values recover safe defaults");
+    const auto switch_path = path + "/weapon-switch-roundtrip.ini";
+    check(rexsettings::load(switch_path).pad.weapon_switch == rexsettings::WeaponSwitch::original, "missing weapon switch preference defaults to PS2");
+    std::ofstream(ps2::os::path(switch_path)) << "pad.l2_mode = radial\n";
+    auto settings = rexsettings::load(switch_path);
+    check(settings.pad.weapon_switch == rexsettings::WeaponSwitch::radial, "a 9D profile keeps radial L2");
     std::string why;
-    check(rexsettings::save(l2_path, radial, why) && rexsettings::load(l2_path).pad.l2_mode == rexsettings::L2Mode::radial,
+    check(rexsettings::save(switch_path, settings, why) && rexsettings::load(switch_path).pad.weapon_switch == rexsettings::WeaponSwitch::radial,
           "radial L2 survives saving and loading the preferences");
-    check(rexsettings::save(l2_path, fallback, why) && rexsettings::load(l2_path).pad.l2_mode == rexsettings::L2Mode::original,
+    settings.pad.weapon_switch = rexsettings::WeaponSwitch::dpad;
+    check(rexsettings::save(switch_path, settings, why) && rexsettings::load(switch_path).pad.weapon_switch == rexsettings::WeaponSwitch::dpad,
+          "D-pad mode survives saving and loading the preferences");
+    check(rexsettings::save(switch_path, fallback, why) && rexsettings::load(switch_path).pad.weapon_switch == rexsettings::WeaponSwitch::original,
           "original L2 can be restored in the preferences");
     SDL_setenv("SDL_VIDEODRIVER", "dummy", 1);
     SDL_setenv("SDL_AUDIODRIVER", "dummy", 1);

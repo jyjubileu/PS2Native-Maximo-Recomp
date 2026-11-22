@@ -26,6 +26,8 @@ public:
     void select(int weapon);
     void stick(int x, int y);
     void release();
+    bool can_capture_dpad() const;
+    void request_weapon(int weapon);
     void cancel();
     bool can_cancel() const;
     WheelView view() const;
@@ -48,6 +50,8 @@ private:
     enum class Phase { idle, wheel, pending, switching };
 
     static State inspect();
+    bool has_recent_player_update() const;
+    void queue_weapon(int weapon);
     void finish(const char *outcome);
     void check_return(const ps2::Cpu &cpu);
 

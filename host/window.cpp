@@ -110,9 +110,9 @@ double g_mouse_vx = 0.0, g_mouse_vy = 0.0;  // counts per millisecond, smoothed
 Uint32 g_wheel_up_until = 0, g_wheel_down_until = 0;
 int g_last_dx = 0, g_last_dy = -1;  // the last direction the walk keys gave, for a roll without one
 
-using rexsettings::L2Mode;
 using rexsettings::Renderer;
 using rexsettings::Sync;
+using rexsettings::WeaponSwitch;
 rexsettings::Preferences g_settings, g_draft;
 std::string g_settings_path;
 
@@ -367,6 +367,7 @@ void close_pad(SDL_JoystickID id) {
         SDL_GameControllerClose(pad);
         pad = nullptr;
         if (port == 0) {
+            if (g_settings.pad.weapon_switch == WeaponSwitch::dpad) g_weapon_wheel.cancel();
             g_wheel_l2 = WheelL2::wait_for_release;
             g_wheel_cancel_input = -1;
             g_l2_event_time = 0;
@@ -857,6 +858,37 @@ void read_keyboard(std::uint16_t &pressed, std::uint8_t &lx, std::uint8_t &ly, s
     }
 }
 
+void filter_weapon_dpad(std::uint16_t &pressed) {
+    constexpr std::uint16_t directions = kUp | kRight | kDown | kLeft;
+    static std::uint16_t held = 0;
+    static std::uint16_t captured = 0;
+    const auto down = static_cast<std::uint16_t>(pressed & directions);
+    const auto newly_pressed = down & ~held;
+    held = down;
+    captured &= down;
+
+    if (down && g_settings.pad.weapon_switch == WeaponSwitch::dpad &&
+        !(pressed & (kSelect | kStart)) && g_weapon_wheel.can_capture_dpad()) {
+        captured |= down;
+        int weapon = -1;
+        switch (newly_pressed) {
+        case kUp: weapon = 0; break;
+        case kRight: weapon = 1; break;
+        case kDown: weapon = 3; break;
+        case kLeft: weapon = 2; break;
+        default: break;
+        }
+        if (weapon >= 0) {
+            std::fprintf(stderr, "[dpad-input] press f=%llu ms=%llu weapon=%d\n",
+                         static_cast<unsigned long long>(ps2::frames_run()),
+                         static_cast<unsigned long long>(SDL_GetTicks64()), weapon);
+            g_weapon_wheel.request_weapon(weapon);
+        }
+    }
+    // A direction consumed during gameplay must be released before the menus see it.
+    pressed &= ~captured;
+}
+
 void poll_port(int port) {
     static bool plugged[2] = {};
     SDL_GameController *pad = g_pads[port];
@@ -874,7 +906,7 @@ void poll_port(int port) {
     std::uint8_t lx = 0x80, ly = 0x80, rx = 0x80, ry = 0x80;
     if (port == 0) read_keyboard(pressed, lx, ly, rx, ry, selecting_weapon);
     const bool keyboard_right_centered = rx == 0x80 && ry == 0x80;
-    const std::uint16_t intercepted = port == 0 && g_settings.pad.l2_mode == L2Mode::radial ? kL2 : 0;
+    const std::uint16_t intercepted = port == 0 && g_settings.pad.weapon_switch == WeaponSwitch::radial ? kL2 : 0;
     pressed &= ~intercepted;
     const bool back = pad && SDL_GameControllerGetButton(pad, SDL_CONTROLLER_BUTTON_BACK);
     const bool start = pad && SDL_GameControllerGetButton(pad, SDL_CONTROLLER_BUTTON_START);
@@ -930,6 +962,7 @@ void poll_port(int port) {
         }
         rumble(port);
     }
+    if (port == 0) filter_weapon_dpad(pressed);
     // Ignore the selection deflection until the right stick returns to center.
     if (port == 0 && g_wheel_right_latched) {
         const bool centered = !pad || (std::abs(SDL_GameControllerGetAxis(pad, SDL_CONTROLLER_AXIS_RIGHTX)) <= 2048 &&
@@ -1079,7 +1112,7 @@ void cycle_renderer(int step) {
 
 bool apply_preferences() {
     const bool old_fullscreen = fullscreen();
-    const auto old_l2_mode = g_settings.pad.l2_mode;
+    const auto old_weapon_switch = g_settings.pad.weapon_switch;
     if (!set_fullscreen(g_draft.fullscreen)) {
         g_key_note = "O SDL recusou a mudança de modo da janela.";
         return false;
@@ -1092,7 +1125,7 @@ bool apply_preferences() {
     apply_video_options();
     g_keys = rexsettings::keyboard(g_settings, g_legacy_keys);
     // Clear the old pad sample while F1 still holds the game.
-    if (old_l2_mode != g_settings.pad.l2_mode) poll_port(0);
+    if (old_weapon_switch != g_settings.pad.weapon_switch) poll_port(0);
     if (!g_settings.fps) g_fps_text.clear();
     return true;
 }
@@ -1204,11 +1237,17 @@ quickmenu::View menu_view(int w, int h) {
                 const int input = g_draft.pad.weapon_wheel;
                 std::string label = input < 0 ? "Desligada" : rexsettings::pad_input_name(input);
                 if (label.empty()) label = "Botão " + std::to_string(input);
+                const bool dpad_mode = g_draft.pad.weapon_switch == WeaponSwitch::dpad;
                 v.rows.push_back({Command::wheel_pad, "Roda de armas", std::move(label),
-                                  "Defina o botão da roda. F3 funciona no teclado."});
-                v.rows.push_back({Command::l2_mode, "Troca de armas (L2)",
-                                  g_draft.pad.l2_mode == L2Mode::radial ? "HUD radial" : "Original do PS2",
-                                  "HUD radial: segure L2, escolha no analógico direito e solte. B cancela.", true});
+                                  dpad_mode ? "Disponível nos outros métodos." : "Defina o botão da roda. F3 funciona no teclado.", false, !dpad_mode});
+                static constexpr const char *kMethods[] = {"Original do PS2", "HUD radial", "D-Pad"};
+                static constexpr const char *kDetails[] = {
+                    "L2 alterna a família da arma.",
+                    "Segure L2, escolha no analógico direito e solte. B cancela.",
+                    "Troca instantânea pelo direcional no jogo. L2 mantém a função original.",
+                };
+                const auto method = static_cast<int>(g_draft.pad.weapon_switch);
+                v.rows.push_back({Command::weapon_switch, "Método de troca de armas", kMethods[method], kDetails[method], true});
             }
             for (int axis = 0; axis < 4; ++axis)
                 v.rows.push_back({Command::invert, invert[axis], flag(g_draft.pad.invert[axis]), "Inverte o eixo indicado.", true, true, axis});
@@ -1508,8 +1547,8 @@ void menu_command(quickmenu::Selection choice) {
             for (int t = 0; t < 2; ++t)
                 g_trigger_capture_ready[port][t] = g_pads[port] && trigger_value(g_pads[port], rexsettings::kLeftTrigger + t) <= kTriggerThreshold;
         break;
-    case Command::l2_mode:
-        g_draft.pad.l2_mode = g_draft.pad.l2_mode == L2Mode::original ? L2Mode::radial : L2Mode::original;
+    case Command::weapon_switch:
+        g_draft.pad.weapon_switch = static_cast<WeaponSwitch>((3 + static_cast<int>(g_draft.pad.weapon_switch) + step) % 3);
         break;
     case Command::deadzone:
         g_draft.pad.deadzone = std::clamp(g_draft.pad.deadzone + 5 * step, 0, 40);
@@ -1765,7 +1804,7 @@ struct EventTimer {
 
 void remember_l2_event(const SDL_Event &e) {
     auto *pad = g_pads[0];
-    if (!pad || g_settings.pad.l2_mode != L2Mode::radial) return;
+    if (!pad || g_settings.pad.weapon_switch != WeaponSwitch::radial) return;
     const int input = g_settings.pad.buttons[kL2Bit];
     const auto id = SDL_JoystickInstanceID(SDL_GameControllerGetJoystick(pad));
     if (e.type == SDL_CONTROLLERAXISMOTION && e.caxis.which == id &&
@@ -1786,7 +1825,7 @@ void trace_l2(const char *event, int value) {
 
 void poll_l2_wheel() {
     auto *pad = g_pads[0];
-    if (g_settings.pad.l2_mode != L2Mode::radial || g_menu.is_open() || g_focus_suspended ||
+    if (g_settings.pad.weapon_switch != WeaponSwitch::radial || g_menu.is_open() || g_focus_suspended ||
         !pad || !SDL_GameControllerGetAttached(pad)) {
         if (g_wheel_l2 == WheelL2::holding) cancel_weapon_wheel();
         g_wheel_l2 = WheelL2::wait_for_release;
@@ -1828,7 +1867,7 @@ void poll_l2_wheel() {
 }
 
 bool weapon_wheel_event(const SDL_Event &event) {
-    if (g_menu.is_open() || g_focus_suspended) return false;
+    if (g_menu.is_open() || g_focus_suspended || g_settings.pad.weapon_switch == WeaponSwitch::dpad) return false;
     const bool keyboard = event.type == SDL_KEYDOWN || event.type == SDL_KEYUP;
     const auto key = keyboard ? event.key.keysym.scancode : SDL_SCANCODE_UNKNOWN;
     if (keyboard && key == SDL_SCANCODE_F3) {

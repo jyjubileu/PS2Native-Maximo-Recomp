@@ -14,7 +14,7 @@ namespace {
 
 constexpr const char *kRenderers[] = {"auto", "dx12", "vulkan", "cpu"};
 constexpr const char *kSync[] = {"auto", "fifo", "immediate"};
-constexpr const char *kL2Modes[] = {"original", "radial"};
+constexpr const char *kWeaponSwitches[] = {"original", "radial", "dpad"};
 constexpr const char *kPadKeys[] = {"select", "l3", "r3", "start", "up", "right", "down", "left",
                                    "l2", "r2", "l1", "r1", "triangle", "circle", "cross", "square"};
 constexpr const char *kPadLabels[] = {"Select", "L3", "R3", "Start", "Direcional cima", "Direcional direita", "Direcional baixo",
@@ -95,7 +95,7 @@ bool read_key(Preferences &p, std::string_view key, std::string_view value) {
 
 bool read_pad(Pad &pad, std::string_view key, std::string_view value) {
     if (key == "weapon_wheel") return number(value, -1, SDL_CONTROLLER_BUTTON_MAX - 1, pad.weapon_wheel);
-    if (key == "l2_mode") return option(value, kL2Modes, pad.l2_mode);
+    if (key == "weapon_switch" || key == "l2_mode") return option(value, kWeaponSwitches, pad.weapon_switch);
     if (key == "deadzone") return number(value, 0, 40, pad.deadzone);
     if (key == "sensitivity") return number(value, 50, 150, pad.sensitivity);
     if (key == "left_reference_gain") return flag(value, pad.left_reference_gain);
@@ -222,7 +222,7 @@ bool save(const std::string &path, const Preferences &p, std::string &why) {
         << "pad.sensitivity = " << p.pad.sensitivity << '\n'
         << "pad.left_reference_gain = " << (p.pad.left_reference_gain ? "on" : "off") << '\n'
         << "pad.rumble = " << (p.pad.rumble ? "on" : "off") << '\n'
-        << "pad.l2_mode = " << kL2Modes[static_cast<int>(p.pad.l2_mode)] << '\n';
+        << "pad.weapon_switch = " << kWeaponSwitches[static_cast<int>(p.pad.weapon_switch)] << '\n';
     if (p.pad.weapon_wheel >= 0) out << "pad.weapon_wheel = " << p.pad.weapon_wheel << '\n';
     for (int i = 0; i < 4; ++i) out << "pad." << kAxes[i] << " = " << (p.pad.invert[i] ? "on" : "off") << '\n';
     for (int bit = 0; bit < kPadButtons; ++bit) out << "pad." << kPadKeys[bit] << " = " << pad_word(p.pad.buttons[bit]) << '\n';
