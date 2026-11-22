@@ -116,8 +116,6 @@ constexpr std::uint32_t rgba(int r, int g, int b, int a = 255) {
 constexpr auto kPanel = rgba(24, 30, 38), kEdge = rgba(69, 86, 102), kHeader = rgba(32, 42, 53), kRow = rgba(30, 38, 47),
                kSelected = rgba(40, 66, 73), kAccent = rgba(126, 228, 206), kText = rgba(237, 244, 250),
                kMuted = rgba(174, 189, 203), kDisabled = rgba(146, 161, 176), kDark = rgba(18, 33, 40);
-constexpr const char *kTabs[] = {"Gráficos", "Controles", "Sistema"};
-constexpr const char *kButtons[] = {"Padrões", "Cancelar", "Aplicar"};
 constexpr Command kActions[] = {Command::defaults, Command::cancel, Command::apply};
 
 struct Letter {
@@ -201,6 +199,7 @@ struct Canvas {
 
 void Menu::open() {
     open_ = true;
+    hover_button_ = pressed_button_ = -1;
     set_tab(Tab::graphics);
 }
 
@@ -254,6 +253,31 @@ bool Menu::select_at(int x, int y) {
     return false;
 }
 
+bool Menu::pointer_at(int x, int y, bool pressed) {
+    if (!medieval_ || !view_.settings) return false;
+    int button = -1;
+    for (int i = 0; i < 3; ++i)
+        if (buttons_[i].contains(x, y)) button = i;
+    const bool changed = hover_button_ != button || (pressed && pressed_button_ != button);
+    hover_button_ = button;
+    if (pressed) pressed_button_ = button;
+    return changed;
+}
+
+bool Menu::release_pointer() {
+    const bool pressed = pressed_button_ >= 0;
+    pressed_button_ = -1;
+    return pressed;
+}
+
+int Menu::place_rows(int maximum) {
+    const int n = static_cast<int>(view_.rows.size()), count = std::clamp(maximum, 0, n);
+    selected_ = std::clamp(selected_, 0, std::max(0, n + (view_.settings ? 2 : -1)));
+    if (count && selected_ < n) top_ = std::clamp(top_, selected_ + 1 - count, selected_);
+    top_ = std::clamp(top_, 0, n - count);
+    return count;
+}
+
 Selection Menu::click(int x, int y) {
     for (int i = 0; i < 3; ++i) {
         if (tabs_[i].contains(x, y)) {
@@ -282,6 +306,8 @@ void Menu::draw(int window_width, int window_height, View view, Picture &out, bo
     decrease_.clear();
     tabs_.fill({});
     buttons_.fill({});
+    medieval_ = draw_medieval(window_width, window_height, out, wide_canvas);
+    if (medieval_) return;
     out = {};
     if (window_width < 2 || window_height < 2) return;
     const int s = std::clamp(std::min(window_width / 464, window_height / 304), 1, 4);
@@ -322,10 +348,7 @@ void Menu::draw(int window_width, int window_height, View view, Picture &out, bo
 
     const int footer = py + ph - (view_.settings ? 49 : 28) * s;
     const int n = static_cast<int>(view_.rows.size()), rows_y = tab_y + 24 * s;
-    const int row_h = 21 * s, count = std::max(0, std::min(n, (footer - rows_y - 2 * s) / row_h));
-    selected_ = std::clamp(selected_, 0, std::max(0, n + (view_.settings ? 2 : -1)));
-    if (count && selected_ < n) top_ = std::clamp(top_, selected_ + 1 - count, selected_);
-    top_ = std::clamp(top_, 0, n - count);
+    const int row_h = 21 * s, count = place_rows((footer - rows_y - 2 * s) / row_h);
     for (int i = 0; i < count; ++i) {
         const auto &row = view_.rows[i + top_];
         const Rect r{x, rows_y + i * row_h, w - 5 * s, row_h - 2 * s};

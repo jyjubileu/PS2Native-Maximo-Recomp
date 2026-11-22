@@ -55,6 +55,8 @@ public:
     Selection side(int step);
     Selection choose() const;
     bool select_at(int x, int y);
+    bool pointer_at(int x, int y, bool pressed);
+    bool release_pointer();
     Selection click(int x, int y);
     void draw(int window_width, int window_height, View view, Picture &out, bool wide_canvas = true);
 
@@ -68,8 +70,15 @@ private:
         bool contains(int px, int py) const { return px >= x && py >= y && px < x + w && py < y + h; }
     };
     void set_tab(Tab tab);
+    int place_rows(int maximum);
+    bool draw_medieval(int window_width, int window_height, Picture &out, bool wide_canvas);
+
+    static constexpr const char *kTabs[] = {"Gráficos", "Controles", "Sistema"};
+    static constexpr const char *kButtons[] = {"Padrões", "Cancelar", "Aplicar"};
 
     bool open_ = false;
+    bool medieval_ = false;
+    int hover_button_ = -1, pressed_button_ = -1;
     Tab tab_ = Tab::graphics;
     int selected_ = 0, top_ = 0;
     View view_;

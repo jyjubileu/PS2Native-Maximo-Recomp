@@ -1741,17 +1741,19 @@ bool menu_event(const SDL_Event &e) {
     case SDL_MOUSEMOTION: {
         int x = 0, y = 0;
         menu_pointer(x, y);
+        const bool changed_button = g_menu.pointer_at(x, y, false);
         if ((e.motion.xrel || e.motion.yrel) && g_menu.select_at(x, y)) {
             g_quit_armed = false;
             g_key_note.clear();
             menu_paint();
-        }
+        } else if (changed_button) menu_paint();
         return true;
     }
     case SDL_MOUSEBUTTONDOWN:
         if (e.button.button == SDL_BUTTON_LEFT) {
             int x = 0, y = 0;
             menu_pointer(x, y);
+            g_menu.pointer_at(x, y, true);
             const auto before = g_menu.tab();
             const auto choice = g_menu.click(x, y);
             if (g_menu.tab() != before) {
@@ -1761,7 +1763,9 @@ bool menu_event(const SDL_Event &e) {
             menu_command(choice);
         } else if (e.button.button == SDL_BUTTON_RIGHT) back("right mouse button");
         return true;
-    case SDL_MOUSEBUTTONUP: return true;
+    case SDL_MOUSEBUTTONUP:
+        if (e.button.button == SDL_BUTTON_LEFT && g_menu.release_pointer()) menu_paint();
+        return true;
     case SDL_MOUSEWHEEL:
         if (e.wheel.y) move(e.wheel.y > 0 ? -1 : 1);
         return true;
@@ -1990,6 +1994,7 @@ void poll() {
             g_focus_suspended = e.window.event == SDL_WINDOWEVENT_FOCUS_LOST;
             g_block_input[0] = g_block_input[1] = true;
             if (g_focus_suspended) cancel_weapon_wheel();
+            if (g_focus_suspended && g_menu.release_pointer() && g_menu.is_open()) menu_paint();
             if (g_focus_suspended && (g_key_capture >= 0 || g_pad_capture >= 0)) cancel_capture();
             if (e.window.event == SDL_WINDOWEVENT_FOCUS_GAINED) {
                 g_focus_gained_ticks = SDL_GetTicks();

@@ -571,6 +571,22 @@ if(PS2_GENERATED)
         add_executable(ps2padtest EXCLUDE_FROM_ALL host/pad_test.cpp host/window.cpp host/keymap.cpp host/quickmenu.cpp host/settings.cpp host/stretch.cpp host/maximo_weapons.cpp)
         target_include_directories(ps2padtest PRIVATE runtime/src)
         target_link_libraries(ps2padtest PRIVATE ps2runtime SDL2::SDL2)
+        foreach(f1_target ps2run ps2padtest)
+            target_sources(${f1_target} PRIVATE host/quickmenu_medieval.cpp)
+        endforeach()
+        if(WIN32)
+            set(PS2_F1_ASSET_DIR "${CMAKE_SOURCE_DIR}/assets/ui/maximo_f1")
+            file(GLOB PS2_F1_PNG CONFIGURE_DEPENDS "${PS2_F1_ASSET_DIR}/*.png")
+            set(PS2_F1_OUTPUT "$<TARGET_FILE_DIR:ps2run>/assets/ui/maximo_f1")
+            add_custom_target(ps2f1assets
+                COMMAND ${CMAKE_COMMAND} -E make_directory "${PS2_F1_OUTPUT}"
+                COMMAND ${CMAKE_COMMAND} -E copy_if_different ${PS2_F1_PNG} "${PS2_F1_ASSET_DIR}/manifest.json" "${PS2_F1_OUTPUT}"
+                VERBATIM)
+            foreach(f1_target ps2run ps2padtest)
+                add_dependencies(${f1_target} ps2f1assets)
+                target_link_libraries(${f1_target} PRIVATE gdi32 ole32 windowscodecs uuid)
+            endforeach()
+        endif()
     endif()
 endif()
 
