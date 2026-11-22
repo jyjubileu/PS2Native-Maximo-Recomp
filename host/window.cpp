@@ -156,8 +156,18 @@ constexpr int kWheelCapture = rexsettings::kPadButtons;
 bool g_wheel_keyboard = false;
 SDL_JoystickID g_wheel_device = -1;
 int g_wheel_button = -1;
+int g_wheel_cancel_input = -1;
+bool g_wheel_right_latched = false;
+bool g_block_input[2] = {};
+Uint32 g_l2_event_time = 0;
 enum class WheelL2 { wait_for_release, ready, holding };
 WheelL2 g_wheel_l2 = WheelL2::wait_for_release;
+
+bool open_weapon_wheel() {
+    if (g_block_input[0] || !g_weapon_wheel.open()) return false;
+    g_wheel_right_latched = true;
+    return true;
+}
 
 void cancel_weapon_wheel() {
     g_weapon_wheel.cancel();
@@ -178,7 +188,6 @@ quickmenu::Picture g_menu_picture;
 SDL_Texture *g_menu_texture = nullptr;  // the panel for the SDL renderer (PS2_SDL_RENDERER=1)
 int g_menu_texture_w = 0, g_menu_texture_h = 0;
 Uint32 g_menu_opened_ticks = 0;
-bool g_block_input[2] = {};
 bool g_focus_suspended = false;
 int g_stick_step[2] = {};  // the left stick moving the highlight: -1 up, 1 down, 0 near the middle
 // Video options latched before GS initialization.
@@ -268,10 +277,16 @@ bool attach_gpu() {
 }
 
 constexpr int kTriggerThreshold = 2000;
+constexpr int kWheelPressThreshold = 8000;
 
 int trigger_value(SDL_GameController *pad, int input) {
     const auto axis = input == rexsettings::kLeftTrigger ? SDL_CONTROLLER_AXIS_TRIGGERLEFT : SDL_CONTROLLER_AXIS_TRIGGERRIGHT;
     return SDL_GameControllerGetAxis(pad, axis);
+}
+
+int pad_control_value(SDL_GameController *pad, int input) {
+    if (input >= rexsettings::kLeftTrigger) return trigger_value(pad, input);
+    return SDL_GameControllerGetButton(pad, static_cast<SDL_GameControllerButton>(input)) ? 32767 : 0;
 }
 
 struct BackGesture {
@@ -351,7 +366,11 @@ void close_pad(SDL_JoystickID id) {
         std::fprintf(stderr, "[pad] %s unplugged from port %d\n", or_unknown(SDL_GameControllerName(pad)), port + 1);
         SDL_GameControllerClose(pad);
         pad = nullptr;
-        if (port == 0) g_wheel_l2 = WheelL2::wait_for_release;
+        if (port == 0) {
+            g_wheel_l2 = WheelL2::wait_for_release;
+            g_wheel_cancel_input = -1;
+            g_l2_event_time = 0;
+        }
         g_back_gesture[port] = {};
         g_stick_step[port] = 0;
     }
@@ -773,7 +792,7 @@ void mouse_stick_value(std::uint8_t &x, std::uint8_t &y) {
 }
 
 // the keyboard and the mouse as the first controller
-void read_keyboard(std::uint16_t &pressed, std::uint8_t &lx, std::uint8_t &ly, std::uint8_t &rx, std::uint8_t &ry) {
+void read_keyboard(std::uint16_t &pressed, std::uint8_t &lx, std::uint8_t &ly, std::uint8_t &rx, std::uint8_t &ry, bool selecting_weapon) {
     static const std::uint16_t kDpad[] = {kUp, kDown, kLeft, kRight};
     const Uint8 *keys = SDL_GetKeyboardState(nullptr);
     // mouse buttons only count while the window is the one in front (a click on another window is not for the game)
@@ -782,6 +801,7 @@ void read_keyboard(std::uint16_t &pressed, std::uint8_t &lx, std::uint8_t &ly, s
     const Uint32 mouse = SDL_GetMouseState(nullptr, nullptr);
     const Uint32 now = SDL_GetTicks();
     const auto down = [&](int input) {
+        if (selecting_weapon && input >= SDL_SCANCODE_RIGHT && input <= SDL_SCANCODE_UP) return false;
         switch (input) {
         case keymap::kMouseLeft: return (mouse & SDL_BUTTON_LMASK) != 0;
         case keymap::kMouseMiddle: return (mouse & SDL_BUTTON_MMASK) != 0;
@@ -845,18 +865,15 @@ void poll_port(int port) {
         ps2::set_pad_connected(port, plugged[port]);
     }
     static std::uint64_t last[2] = {~0ull, ~0ull};
-    if (port == 0 && g_weapon_wheel.captures_pad()) {
-        last[0] = ~0ull;
-        g_block_input[0] = true;
-        g_back_gesture[0] = {};
-        g_mouse_sum_x = g_mouse_sum_y = 0;
-        g_mouse_vx = g_mouse_vy = 0.0;
-        return;
-    }
+    const bool selecting_weapon = port == 0 && g_weapon_wheel.view().open;
+    if (port == 0 && g_wheel_cancel_input >= 0 &&
+        (!pad || pad_control_value(pad, g_wheel_cancel_input) <= kTriggerThreshold))
+        g_wheel_cancel_input = -1;
     std::uint16_t pressed = 0;
     std::uint8_t l2 = 0xFF, r2 = 0xFF;
     std::uint8_t lx = 0x80, ly = 0x80, rx = 0x80, ry = 0x80;
-    if (port == 0) read_keyboard(pressed, lx, ly, rx, ry);
+    if (port == 0) read_keyboard(pressed, lx, ly, rx, ry, selecting_weapon);
+    const bool keyboard_right_centered = rx == 0x80 && ry == 0x80;
     const std::uint16_t intercepted = port == 0 && g_settings.pad.l2_mode == L2Mode::radial ? kL2 : 0;
     pressed &= ~intercepted;
     const bool back = pad && SDL_GameControllerGetButton(pad, SDL_CONTROLLER_BUTTON_BACK);
@@ -889,6 +906,7 @@ void poll_port(int port) {
                 const auto bit = static_cast<std::uint16_t>(1u << b);
                 if ((pressed | intercepted) & bit) continue;  // The keyboard takes precedence for the remaining buttons.
                 const int input = g_settings.pad.buttons[b];
+                if (port == 0 && input == g_wheel_cancel_input) continue;
                 if (input >= rexsettings::kLeftTrigger) {
                     const int raw = trigger_value(pad, input);
                     if (raw <= kTriggerThreshold) continue;
@@ -911,6 +929,17 @@ void poll_port(int port) {
             }
         }
         rumble(port);
+    }
+    // Ignore the selection deflection until the right stick returns to center.
+    if (port == 0 && g_wheel_right_latched) {
+        const bool centered = !pad || (std::abs(SDL_GameControllerGetAxis(pad, SDL_CONTROLLER_AXIS_RIGHTX)) <= 2048 &&
+                                       std::abs(SDL_GameControllerGetAxis(pad, SDL_CONTROLLER_AXIS_RIGHTY)) <= 2048);
+        if (g_keys.mouse_stick == 2) {
+            g_mouse_sum_x = g_mouse_sum_y = 0;
+            g_mouse_vx = g_mouse_vy = 0.0;
+        }
+        if (!selecting_weapon && centered && keyboard_right_centered) g_wheel_right_latched = false;
+        rx = ry = 0x80;
     }
     const std::uint64_t state = pressed | (static_cast<std::uint64_t>(rx) << 16) | (static_cast<std::uint64_t>(ry) << 24) | (static_cast<std::uint64_t>(lx) << 32) |
                                 (static_cast<std::uint64_t>(ly) << 40) | (static_cast<std::uint64_t>(l2) << 48) | (static_cast<std::uint64_t>(r2) << 56);
@@ -1734,9 +1763,25 @@ struct EventTimer {
     }
 };
 
-int pad_control_value(SDL_GameController *pad, int input) {
-    if (input >= rexsettings::kLeftTrigger) return trigger_value(pad, input);
-    return SDL_GameControllerGetButton(pad, static_cast<SDL_GameControllerButton>(input)) ? 32767 : 0;
+void remember_l2_event(const SDL_Event &e) {
+    auto *pad = g_pads[0];
+    if (!pad || g_settings.pad.l2_mode != L2Mode::radial) return;
+    const int input = g_settings.pad.buttons[kL2Bit];
+    const auto id = SDL_JoystickInstanceID(SDL_GameControllerGetJoystick(pad));
+    if (e.type == SDL_CONTROLLERAXISMOTION && e.caxis.which == id &&
+        ((input == rexsettings::kLeftTrigger && e.caxis.axis == SDL_CONTROLLER_AXIS_TRIGGERLEFT) ||
+         (input == rexsettings::kRightTrigger && e.caxis.axis == SDL_CONTROLLER_AXIS_TRIGGERRIGHT)))
+        g_l2_event_time = e.caxis.timestamp;
+    if ((e.type == SDL_CONTROLLERBUTTONDOWN || e.type == SDL_CONTROLLERBUTTONUP) &&
+        e.cbutton.which == id && e.cbutton.button == input)
+        g_l2_event_time = e.cbutton.timestamp;
+}
+
+void trace_l2(const char *event, int value) {
+    const auto elapsed = SDL_GetTicks() - g_l2_event_time;
+    std::fprintf(stderr, "[wheel-input] %s f=%llu ms=%llu event_age_ms=%d value=%d\n", event,
+                 static_cast<unsigned long long>(ps2::frames_run()), static_cast<unsigned long long>(SDL_GetTicks64()),
+                 g_l2_event_time && elapsed <= 250 ? static_cast<int>(elapsed) : -1, value);
 }
 
 void poll_l2_wheel() {
@@ -1751,13 +1796,16 @@ void poll_l2_wheel() {
     const int input = g_settings.pad.buttons[kL2Bit];
     const int value = pad_control_value(pad, input);
     // If B itself is bound to L2, the separate Circle binding can cancel the hold.
+    const int circle = g_settings.pad.buttons[kCircleBit];
     if (g_wheel_l2 == WheelL2::holding && input == SDL_CONTROLLER_BUTTON_B &&
-        pad_control_value(pad, g_settings.pad.buttons[kCircleBit]) > kTriggerThreshold) {
+        pad_control_value(pad, circle) > kTriggerThreshold) {
+        g_wheel_cancel_input = circle;
         cancel_weapon_wheel();
         return;
     }
     if (value <= kTriggerThreshold) {
         if (g_wheel_l2 == WheelL2::holding) {
+            trace_l2("release", value);
             g_wheel_device = -1;
             g_weapon_wheel.release();
         }
@@ -1765,16 +1813,16 @@ void poll_l2_wheel() {
         return;
     }
 
-    constexpr int kWheelPressThreshold = 8000;
     if (g_wheel_l2 != WheelL2::ready || value <= kWheelPressThreshold) return;
     g_wheel_l2 = WheelL2::wait_for_release;  // A blocked press stays consumed through release.
-    if (g_block_input[0] || !g_weapon_wheel.open()) return;
+    trace_l2("press", value);
+    if (!open_weapon_wheel()) return;
+    trace_l2("open", value);
 
     g_wheel_l2 = WheelL2::holding;
     g_wheel_keyboard = false;
     g_wheel_device = SDL_JoystickInstanceID(SDL_GameControllerGetJoystick(pad));
     g_wheel_button = -1;  // The mapped L2 release is sampled here.
-    g_block_input[0] = true;
     g_weapon_wheel.stick(SDL_GameControllerGetAxis(pad, SDL_CONTROLLER_AXIS_RIGHTX),
                          SDL_GameControllerGetAxis(pad, SDL_CONTROLLER_AXIS_RIGHTY));
 }
@@ -1793,10 +1841,9 @@ bool weapon_wheel_event(const SDL_Event &event) {
             return std::find(keys.begin(), keys.end(), SDL_SCANCODE_F3) != keys.end();
         });
         if (!assigned && g_weapon_wheel.supported()) {
-            if (event.type == SDL_KEYDOWN && !event.key.repeat && g_weapon_wheel.open()) {
+            if (event.type == SDL_KEYDOWN && !event.key.repeat && open_weapon_wheel()) {
                 g_wheel_keyboard = true;
                 g_wheel_device = -1;
-                g_block_input[0] = true;
             }
             return true;
         }
@@ -1814,35 +1861,41 @@ bool weapon_wheel_event(const SDL_Event &event) {
         }
         if (input == g_settings.pad.weapon_wheel && rexsettings::weapon_wheel_button(g_settings.pad, input) &&
             g_weapon_wheel.supported()) {
-            if (event.type == SDL_CONTROLLERBUTTONDOWN && g_weapon_wheel.open()) {
+            if (event.type == SDL_CONTROLLERBUTTONDOWN && open_weapon_wheel()) {
                 g_wheel_keyboard = false;
                 g_wheel_device = port_one;
                 g_wheel_button = input;
-                g_block_input[0] = true;
             }
             return true;
         }
     }
-    if (!g_weapon_wheel.captures_pad()) return false;
+    if (event.type == SDL_CONTROLLERBUTTONDOWN && event.cbutton.which == port_one &&
+        event.cbutton.button == SDL_CONTROLLER_BUTTON_B && g_weapon_wheel.can_cancel()) {
+        g_wheel_cancel_input = SDL_CONTROLLER_BUTTON_B;
+        cancel_weapon_wheel();
+        return true;
+    }
+    if (event.type == SDL_KEYDOWN && key == SDL_SCANCODE_ESCAPE && g_weapon_wheel.can_cancel()) {
+        cancel_weapon_wheel();
+        return true;
+    }
+    if (!g_weapon_wheel.view().open) return false;
     if (event.type == SDL_KEYDOWN && !event.key.repeat) {
         switch (key) {
-        case SDL_SCANCODE_UP: g_weapon_wheel.select(0); break;
-        case SDL_SCANCODE_RIGHT: g_weapon_wheel.select(1); break;
-        case SDL_SCANCODE_LEFT: g_weapon_wheel.select(2); break;
-        case SDL_SCANCODE_DOWN: g_weapon_wheel.select(3); break;
-        case SDL_SCANCODE_ESCAPE: cancel_weapon_wheel(); break;
+        case SDL_SCANCODE_UP: g_weapon_wheel.select(0); return true;
+        case SDL_SCANCODE_RIGHT: g_weapon_wheel.select(1); return true;
+        case SDL_SCANCODE_LEFT: g_weapon_wheel.select(2); return true;
+        case SDL_SCANCODE_DOWN: g_weapon_wheel.select(3); return true;
         default: break;
         }
     }
-    if (event.type == SDL_CONTROLLERBUTTONDOWN && event.cbutton.which == port_one &&
-        event.cbutton.button == SDL_CONTROLLER_BUTTON_B) cancel_weapon_wheel();
     if (pad && event.type == SDL_CONTROLLERAXISMOTION && event.caxis.which == port_one &&
         (event.caxis.axis == SDL_CONTROLLER_AXIS_RIGHTX || event.caxis.axis == SDL_CONTROLLER_AXIS_RIGHTY)) {
         g_weapon_wheel.stick(SDL_GameControllerGetAxis(pad, SDL_CONTROLLER_AXIS_RIGHTX),
                              SDL_GameControllerGetAxis(pad, SDL_CONTROLLER_AXIS_RIGHTY));
+        return true;
     }
-    return keyboard || button || event.type == SDL_CONTROLLERAXISMOTION || event.type == SDL_MOUSEMOTION ||
-           event.type == SDL_MOUSEWHEEL || event.type == SDL_MOUSEBUTTONDOWN || event.type == SDL_MOUSEBUTTONUP;
+    return false;
 }
 void poll() {
     window_stage("window thread: starting a pass of poll()");
@@ -1858,6 +1911,7 @@ void poll() {
             ps2::halt("window closed");
             close_menu("the window was closed");  // a game that waits for the menu must go on to see the halt
         }
+        remember_l2_event(e);
         if (menu_event(e) || weapon_wheel_event(e)) continue;
         if (e.type == SDL_KEYDOWN && e.key.keysym.scancode == SDL_SCANCODE_F11 && !e.key.repeat) toggle_fullscreen();
         // F1 the quick menu (menu_event), F5 quick save, F8 quick load, F9 "something is wrong here" (the game's own buttons: keys.ini,

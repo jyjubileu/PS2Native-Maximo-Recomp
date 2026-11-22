@@ -27,7 +27,7 @@ public:
     void stick(int x, int y);
     void release();
     void cancel();
-    bool captures_pad() const;
+    bool can_cancel() const;
     WheelView view() const;
     void frame();
     bool equipment_point(ps2::Cpu &cpu, std::uint32_t depth);
@@ -38,10 +38,12 @@ private:
         std::uint32_t player = 0;
         std::uint32_t mode = 0, next_mode = 0;
         std::uint32_t menu_step = 0;
-        bool idle_player = false;
+        std::uint32_t action = 0xffffffffu;
+        std::uint8_t player_type = 0xff;
         int equipped = -1;
         unsigned available = 0;
         bool gameplay() const;
+        bool can_open_wheel() const;
     };
     enum class Phase { idle, wheel, pending, switching };
 
@@ -58,6 +60,7 @@ private:
     std::uint32_t update_player_ = 0;
     std::uint32_t return_stack_ = 0;
     std::uint32_t expected_mesh_ = 0;
+    bool waiting_for_safe_action_ = false;
     std::uint64_t previous_frame_ = 0, update_frame_ = 0, deadline_ = 0;
 };
 
