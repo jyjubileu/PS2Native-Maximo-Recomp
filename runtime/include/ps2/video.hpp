@@ -19,6 +19,9 @@ inline constexpr std::uint32_t kVideoDualMotionFields = 1u << 7;
 // At most one output-resolution GPU filter is selected.
 inline constexpr std::uint32_t kVideoFXAA = 1u << 8;
 inline constexpr std::uint32_t kVideoSMAA = 1u << 9;
+// Bits 10–16 hold the effective CAS strength from 0 to 100 percent.
+inline constexpr unsigned kVideoCasShift = 10;
+inline constexpr std::uint32_t kVideoCasMask = 127u << kVideoCasShift;
 void set_video_options(std::uint32_t options);
 std::uint32_t video_options();
 }

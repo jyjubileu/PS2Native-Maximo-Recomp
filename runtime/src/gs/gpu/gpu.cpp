@@ -85,6 +85,7 @@ std::uint32_t g_frame_latency = 0;  // pictures the swap chain may keep in fligh
 std::uint32_t g_surface_width = 0, g_surface_height = 0;
 WGPURenderPipeline g_blit = nullptr;
 WGPURenderPipeline g_blit_scene = nullptr;
+WGPURenderPipeline g_blit_cas_scene = nullptr;
 WGPUBindGroup g_blit_group = nullptr;
 WGPUBuffer g_blit_params = nullptr;
 struct alignas(16) BlitParams {
@@ -2232,16 +2233,18 @@ void submit(WGPUTextureView present_view = nullptr) {
         const float vw = std::min(w, h * aspect), vh = vw / aspect;
         const auto video = ps2::video_options();
         const auto mode = video & kVideoSMAA ? aa::Mode::smaa : video & kVideoFXAA ? aa::Mode::fxaa : aa::Mode::off;
+        const auto cas_strength = std::min((video & kVideoCasMask) >> kVideoCasShift, 100u);
         const auto dw = static_cast<std::uint32_t>(vw), dh = static_cast<std::uint32_t>(vh);
-        const bool filtered = g_blit_scene && aa::prepare(g_device, g_queue, g_surface_format, dw, dh, mode);
+        const auto compose_scene = mode == aa::Mode::off ? g_blit_cas_scene : g_blit_scene;
+        const bool filtered = compose_scene && aa::prepare(g_device, g_queue, g_surface_format, dw, dh, mode, cas_strength);
         if (filtered) {
             color.view = aa::scene();
             rd.label = view("AA scene");
             const auto scene_pass = wgpuCommandEncoderBeginRenderPass(enc, &rd);
-            draw_blit(scene_pass, g_blit_scene);
+            draw_blit(scene_pass, compose_scene);
             wgpuRenderPassEncoderEnd(scene_pass);
             wgpuRenderPassEncoderRelease(scene_pass);
-            aa::weights(enc);
+            aa::process(enc);
         }
         color.view = present_view;
         rd.label = view("Present");
@@ -4284,6 +4287,7 @@ bool attach_surface(const SurfaceTarget &target) {
     rd.fragment = &fragment;
     g_blit = wgpuDeviceCreateRenderPipeline(g_device, &rd);
     color.format = WGPUTextureFormat_RGBA8Unorm;
+    g_blit_cas_scene = g_surface_format == color.format ? g_blit : wgpuDeviceCreateRenderPipeline(g_device, &rd);
     fragment.entryPoint = view("fs_scene");
     g_blit_scene = wgpuDeviceCreateRenderPipeline(g_device, &rd);
     wgpuShaderModuleRelease(module);

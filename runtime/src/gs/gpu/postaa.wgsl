@@ -6,6 +6,8 @@
 @group(0) @binding(4) var search_tex: texture_2d<f32>;
 @group(0) @binding(5) var weights_tex: texture_2d<f32>;
 @group(0) @binding(6) var scene_linear: texture_2d<f32>;
+@group(0) @binding(7) var cas_source_linear: texture_2d<f32>;
+@group(0) @binding(8) var<uniform> cas_constants: vec4<f32>;
 
 struct Vertex {
     @builtin(position) position: vec4<f32>,
@@ -267,4 +269,37 @@ fn smaa_neighborhood(in: Vertex) -> @location(0) vec4<f32> {
     let a = textureSampleLevel(scene_linear, bilinear, uv + axis*weights.x, 0.0).rgb;
     let b = textureSampleLevel(scene_linear, bilinear, uv - axis*weights.y, 0.0).rgb;
     return vec4<f32>(encode_srgb((a*weights.x + b*weights.y) / total), 1.0);
+}
+
+// AMD FidelityFX CAS, CasFilter(noScaling=true), with CAS_SLOW, CAS_GO_SLOWER
+// and CAS_BETTER_DIAGONALS. Copyright (c) 2017-2019 Advanced Micro Devices, Inc.
+// See cas/LICENSE.txt. Loads use the sRGB view and return linear values.
+fn cas_load(p: vec2<i32>, size: vec2<u32>) -> vec3<f32> {
+    return textureLoad(cas_source_linear, clamp_pixel(p, size), 0).rgb;
+}
+
+@fragment
+fn cas_sharpen(in: Vertex) -> @location(0) vec4<f32> {
+    let size = textureDimensions(cas_source_linear);
+    let p = vec2<i32>(in.uv * vec2<f32>(size));
+    let a = cas_load(p + vec2<i32>(-1, -1), size);
+    let b = cas_load(p + vec2<i32>( 0, -1), size);
+    let c = cas_load(p + vec2<i32>( 1, -1), size);
+    let d = cas_load(p + vec2<i32>(-1,  0), size);
+    let e = cas_load(p, size);
+    let f = cas_load(p + vec2<i32>( 1,  0), size);
+    let g = cas_load(p + vec2<i32>(-1,  1), size);
+    let h = cas_load(p + vec2<i32>( 0,  1), size);
+    let i = cas_load(p + vec2<i32>( 1,  1), size);
+
+    // AMD's soft extrema add the cross to the whole neighborhood.
+    let cross_min = min(e, min(min(b,h), min(d,f)));
+    let cross_max = max(e, max(max(b,h), max(d,f)));
+    let mn = cross_min + min(cross_min, min(min(a,c), min(g,i)));
+    let mx = cross_max + max(cross_max, max(max(a,c), max(g,i)));
+    let divisor = select(mx, vec3<f32>(1.0), mx == vec3<f32>(0.0));
+    let amplitude = sqrt(clamp(min(mn, 2.0 - mx) / divisor, vec3<f32>(0.0), vec3<f32>(1.0)));
+    let weight = cas_constants.x * amplitude;
+    let sharpened = (e + (b + d + f + h) * weight) / (1.0 + 4.0 * weight);
+    return vec4<f32>(encode_srgb(clamp(sharpened, vec3<f32>(0.0), vec3<f32>(1.0))), 1.0);
 }

@@ -50,6 +50,8 @@ struct Preferences {
     bool motion_fields = false;
     bool dual_motion_fields = true;
     AntiAliasing anti_aliasing = AntiAliasing::off;
+    bool cas = false;
+    int cas_strength = 30;
     bool area_reduction = false;
     bool default_keys = false;
     std::array<std::optional<std::vector<int>>, keymap::kChangeableCount> keys;

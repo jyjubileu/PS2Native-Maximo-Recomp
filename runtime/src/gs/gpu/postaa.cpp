@@ -25,15 +25,20 @@ struct Image {
     }
 };
 
-Image g_scene, g_edges, g_weights, g_area, g_search;
+Image g_scene, g_edges, g_weights, g_area, g_search, g_aa_result;
 WGPUTextureView g_scene_linear = nullptr;
+WGPUTextureView g_aa_result_linear = nullptr;
 WGPUSampler g_bilinear = nullptr;
 WGPUShaderModule g_shader = nullptr;
-WGPURenderPipeline g_fxaa = nullptr, g_find_edges = nullptr, g_find_weights = nullptr, g_smaa = nullptr;
-WGPUBindGroup g_edge_inputs = nullptr, g_weight_inputs = nullptr, g_final_inputs = nullptr;
+WGPURenderPipeline g_fxaa[2]{}, g_smaa[2]{};
+WGPURenderPipeline g_find_edges = nullptr, g_find_weights = nullptr, g_aa = nullptr, g_cas = nullptr;
+WGPUBindGroup g_edge_inputs = nullptr, g_weight_inputs = nullptr, g_aa_inputs = nullptr, g_cas_inputs = nullptr;
+WGPUBuffer g_cas_params = nullptr;
 Mode g_mode = Mode::off;
 std::uint32_t g_width = 0, g_height = 0;
-bool g_ready = false;
+unsigned g_cas_strength = 0;
+bool g_cas_active = false, g_ready = false;
+constexpr auto kTargetUsage = WGPUTextureUsage_RenderAttachment | WGPUTextureUsage_TextureBinding;
 
 Image make_image(WGPUDevice device, WGPUTextureFormat format, WGPUTextureUsage usage,
                  std::uint32_t width, std::uint32_t height, const char *label, bool srgb_view = false) {
@@ -102,57 +107,109 @@ WGPUBindGroup bind(WGPUDevice device, WGPURenderPipeline pass, std::initializer_
 }
 
 void reset_images() {
-    for (auto *group : {&g_edge_inputs, &g_weight_inputs, &g_final_inputs}) {
+    for (auto *group : {&g_edge_inputs, &g_weight_inputs, &g_aa_inputs, &g_cas_inputs}) {
         if (*group) wgpuBindGroupRelease(*group);
         *group = nullptr;
     }
-    if (g_scene_linear) wgpuTextureViewRelease(g_scene_linear);
-    g_scene_linear = nullptr;
+    for (auto *linear : {&g_scene_linear, &g_aa_result_linear}) {
+        if (*linear) wgpuTextureViewRelease(*linear);
+        *linear = nullptr;
+    }
     g_edges.release();
     g_weights.release();
     g_scene.release();
+    g_aa_result.release();
 }
 
-bool build(WGPUDevice device, WGPUQueue queue, WGPUTextureFormat output) {
-    constexpr auto usage = WGPUTextureUsage_RenderAttachment | WGPUTextureUsage_TextureBinding;
-    const bool smaa = g_mode == Mode::smaa;
-    if (!g_shader) {
-        WGPUShaderSourceWGSL source = WGPU_SHADER_SOURCE_WGSL_INIT;
-        source.code = view(kPostAAShader);
-        WGPUShaderModuleDescriptor md = WGPU_SHADER_MODULE_DESCRIPTOR_INIT;
-        md.nextInChain = &source.chain;
-        md.label = view("output anti-aliasing");
-        g_shader = wgpuDeviceCreateShaderModule(device, &md);
-    }
+WGPUTextureView linear_view(WGPUTexture texture) {
+    WGPUTextureViewDescriptor desc = WGPU_TEXTURE_VIEW_DESCRIPTOR_INIT;
+    desc.format = WGPUTextureFormat_RGBA8UnormSrgb;
+    return texture ? wgpuTextureCreateView(texture, &desc) : nullptr;
+}
+
+bool build_aa(WGPUDevice device, WGPUQueue queue, WGPUTextureFormat output) {
     if (!g_bilinear) {
         WGPUSamplerDescriptor d = WGPU_SAMPLER_DESCRIPTOR_INIT;
         d.minFilter = d.magFilter = WGPUFilterMode_Linear;
         g_bilinear = wgpuDeviceCreateSampler(device, &d);
     }
-    g_scene = make_image(device, WGPUTextureFormat_RGBA8Unorm, usage, g_width, g_height, "AA scene", smaa);
-    if (!g_scene.view) return false;
     WGPUBindGroupEntry sampler = WGPU_BIND_GROUP_ENTRY_INIT;
     sampler.sampler = g_bilinear;
-    if (!smaa) {
-        if (!g_fxaa) g_fxaa = pipeline(device, output, "fxaa");
-        g_final_inputs = bind(device, g_fxaa, {sampler, texture(1, g_scene.view)});
-        return g_final_inputs != nullptr;
+    // AA writes directly to the surface, or to CAS's RGBA8 input when CAS is enabled.
+    const auto target = g_cas_active ? WGPUTextureFormat_RGBA8Unorm : output;
+    if (g_mode == Mode::fxaa) {
+        auto &fxaa = g_fxaa[g_cas_active];
+        if (!fxaa) fxaa = pipeline(device, target, "fxaa");
+        g_aa = fxaa;
+        g_aa_inputs = bind(device, g_aa, {sampler, texture(1, g_scene.view)});
+        return g_aa_inputs != nullptr;
     }
 
     if (!g_find_edges) g_find_edges = pipeline(device, WGPUTextureFormat_RG8Unorm, "smaa_edges");
     if (!g_find_weights) g_find_weights = pipeline(device, WGPUTextureFormat_RGBA8Unorm, "smaa_weights");
-    if (!g_smaa) g_smaa = pipeline(device, output, "smaa_neighborhood");
+    auto &smaa = g_smaa[g_cas_active];
+    if (!smaa) smaa = pipeline(device, target, "smaa_neighborhood");
+    g_aa = smaa;
     if (!g_area.view) g_area = upload_table(device, queue, WGPUTextureFormat_RG8Unorm, kSmaaArea, 160, 80, 2, "SMAA area");
     if (!g_search.view) g_search = upload_table(device, queue, WGPUTextureFormat_R8Unorm, kSmaaSearch, 64, 16, 1, "SMAA search");
-    g_edges = make_image(device, WGPUTextureFormat_RG8Unorm, usage, g_width, g_height, "SMAA edges");
-    g_weights = make_image(device, WGPUTextureFormat_RGBA8Unorm, usage, g_width, g_height, "SMAA weights");
-    WGPUTextureViewDescriptor linear = WGPU_TEXTURE_VIEW_DESCRIPTOR_INIT;
-    linear.format = WGPUTextureFormat_RGBA8UnormSrgb;
-    g_scene_linear = wgpuTextureCreateView(g_scene.texture, &linear);
+    g_edges = make_image(device, WGPUTextureFormat_RG8Unorm, kTargetUsage, g_width, g_height, "SMAA edges");
+    g_weights = make_image(device, WGPUTextureFormat_RGBA8Unorm, kTargetUsage, g_width, g_height, "SMAA weights");
     g_edge_inputs = bind(device, g_find_edges, {texture(1, g_scene.view)});
     g_weight_inputs = bind(device, g_find_weights, {sampler, texture(2, g_edges.view), texture(3, g_area.view), texture(4, g_search.view)});
-    g_final_inputs = bind(device, g_smaa, {sampler, texture(1, g_scene.view), texture(5, g_weights.view), texture(6, g_scene_linear)});
-    return g_edge_inputs && g_weight_inputs && g_final_inputs;
+    g_aa_inputs = bind(device, g_aa, {sampler, texture(1, g_scene.view), texture(5, g_weights.view), texture(6, g_scene_linear)});
+    return g_edge_inputs && g_weight_inputs && g_aa_inputs;
+}
+
+bool build(WGPUDevice device, WGPUQueue queue, WGPUTextureFormat output) {
+    if (!g_shader) {
+        WGPUShaderSourceWGSL source = WGPU_SHADER_SOURCE_WGSL_INIT;
+        source.code = view(kPostAAShader);
+        WGPUShaderModuleDescriptor md = WGPU_SHADER_MODULE_DESCRIPTOR_INIT;
+        md.nextInChain = &source.chain;
+        md.label = view("output AA and CAS");
+        g_shader = wgpuDeviceCreateShaderModule(device, &md);
+    }
+    const bool reads_scene_linear = g_mode == Mode::smaa || (g_mode == Mode::off && g_cas_active);
+    g_scene = make_image(device, WGPUTextureFormat_RGBA8Unorm, kTargetUsage, g_width, g_height, "Presentation input", reads_scene_linear);
+    if (!g_scene.view) return false;
+    if (reads_scene_linear) {
+        g_scene_linear = linear_view(g_scene.texture);
+        if (!g_scene_linear) return false;
+    }
+    if (g_mode != Mode::off && !build_aa(device, queue, output)) return false;
+    if (!g_cas_active) return true;
+
+    auto input = g_scene_linear;
+    if (g_mode != Mode::off) {
+        g_aa_result = make_image(device, WGPUTextureFormat_RGBA8Unorm, kTargetUsage, g_width, g_height, "CAS input after AA", true);
+        g_aa_result_linear = linear_view(g_aa_result.texture);
+        input = g_aa_result_linear;
+        if (!g_aa_result.view || !input) return false;
+    }
+    if (!g_cas) g_cas = pipeline(device, output, "cas_sharpen");
+    if (!g_cas_params) {
+        WGPUBufferDescriptor desc = WGPU_BUFFER_DESCRIPTOR_INIT;
+        desc.label = view("CAS constants");
+        desc.size = 16;
+        desc.usage = WGPUBufferUsage_Uniform | WGPUBufferUsage_CopyDst;
+        g_cas_params = wgpuDeviceCreateBuffer(device, &desc);
+    }
+    if (!g_cas_params) return false;
+    WGPUBindGroupEntry constants = WGPU_BIND_GROUP_ENTRY_INIT;
+    constants.binding = 8;
+    constants.buffer = g_cas_params;
+    constants.size = 16;
+    g_cas_inputs = bind(device, g_cas, {texture(7, input), constants});
+    return g_cas_inputs != nullptr;
+}
+
+void set_cas_strength(WGPUQueue queue, unsigned percent) {
+    if (g_cas_strength == percent) return;
+    g_cas_strength = percent;
+    // CasSetup const1[0]. At 1:1, CasFilter does not use the scaling constants.
+    const float strength = static_cast<float>(percent) / 100.0f;
+    const float constants[4] = {-1.0f / (8.0f - 3.0f * strength), 0.0f, 0.0f, 0.0f};
+    wgpuQueueWriteBuffer(queue, g_cas_params, 0, constants, sizeof constants);
 }
 
 void fullscreen(WGPURenderPassEncoder pass, WGPURenderPipeline pipeline, WGPUBindGroup inputs) {
@@ -179,29 +236,43 @@ void render(WGPUCommandEncoder encoder, Image output, WGPURenderPipeline pipelin
 }  // namespace
 
 bool prepare(WGPUDevice device, WGPUQueue queue, WGPUTextureFormat output,
-             std::uint32_t width, std::uint32_t height, Mode mode) {
-    if (!width || !height) mode = Mode::off;
-    if (mode == g_mode && (mode == Mode::off || (g_width == width && g_height == height))) return g_ready;
-    reset_images();
-    g_mode = mode;
-    g_width = width;
-    g_height = height;
-    g_ready = mode != Mode::off && build(device, queue, output);
-    if (mode != Mode::off && !g_ready)
-        std::fprintf(stderr, "[gpu] output anti-aliasing unavailable; using the original presentation\n");
+             std::uint32_t width, std::uint32_t height, Mode mode, unsigned cas_strength) {
+    if (!width || !height) {
+        mode = Mode::off;
+        cas_strength = 0;
+    }
+    const bool cas = cas_strength > 0;
+    const bool filtering = mode != Mode::off || cas;
+    if (mode != g_mode || cas != g_cas_active || (filtering && (width != g_width || height != g_height))) {
+        reset_images();
+        g_mode = mode;
+        g_cas_active = cas;
+        g_width = width;
+        g_height = height;
+        g_ready = filtering && build(device, queue, output);
+        if (filtering && !g_ready) {
+            reset_images();
+            std::fprintf(stderr, "[gpu] output AA/CAS unavailable; using the original presentation\n");
+        }
+    }
+    if (g_ready && cas) set_cas_strength(queue, cas_strength);
     return g_ready;
 }
 
 WGPUTextureView scene() { return g_scene.view; }
 
-void weights(WGPUCommandEncoder encoder) {
-    if (g_mode != Mode::smaa) return;
-    render(encoder, g_edges, g_find_edges, g_edge_inputs, "SMAA edges");
-    render(encoder, g_weights, g_find_weights, g_weight_inputs, "SMAA weights");
+void process(WGPUCommandEncoder encoder) {
+    if (g_mode == Mode::smaa) {
+        render(encoder, g_edges, g_find_edges, g_edge_inputs, "SMAA edges");
+        render(encoder, g_weights, g_find_weights, g_weight_inputs, "SMAA weights");
+    }
+    if (g_cas_active && g_mode != Mode::off)
+        render(encoder, g_aa_result, g_aa, g_aa_inputs, "AA before CAS");
 }
 
 void draw(WGPURenderPassEncoder pass) {
-    fullscreen(pass, g_mode == Mode::fxaa ? g_fxaa : g_smaa, g_final_inputs);
+    if (g_cas_active) fullscreen(pass, g_cas, g_cas_inputs);
+    else fullscreen(pass, g_aa, g_aa_inputs);
 }
 
 }  // namespace ps2::gs::gpu::aa

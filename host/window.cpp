@@ -134,6 +134,7 @@ void apply_video_options() {
     using rexsettings::AntiAliasing;
     if (g_settings.anti_aliasing == AntiAliasing::fxaa) options |= ps2::kVideoFXAA;
     if (g_settings.anti_aliasing == AntiAliasing::smaa) options |= ps2::kVideoSMAA;
+    if (g_settings.cas) options |= static_cast<std::uint32_t>(g_settings.cas_strength) << ps2::kVideoCasShift;
     ps2::set_video_options(options);
 }
 
@@ -1221,6 +1222,11 @@ quickmenu::View menu_view(int w, int h) {
             {Command::anti_aliasing, "Anti-aliasing", kAntiAliasing[static_cast<int>(g_draft.anti_aliasing)],
              g_gpu_present ? "FXAA e SMAA substituem o tratamento de contornos na saída. Aplicação imediata."
                            : "Disponível com apresentação WebGPU.", true, g_gpu_present},
+            {Command::cas, "Nitidez adaptativa (CAS)", g_draft.cas ? "Ligado" : "Desligado",
+             g_gpu_present ? "AMD FidelityFX CAS aplica nitidez após o anti-aliasing. Aplicação imediata."
+                           : "Disponível com apresentação WebGPU.", true, g_gpu_present},
+            {Command::cas_strength, "Intensidade do CAS", std::to_string(g_draft.cas_strength) + "%",
+             "Ajuste em passos de 5%. 0% equivale a CAS desligado.", true, g_gpu_present && g_draft.cas},
             {Command::area_reduction, "Redução da janela",
              g_gpu_present && g_draft.area_reduction ? "Por área" : "Suave",
              "Por área usa a cobertura dos texels quando os dois eixos são reduzidos (experimental).",
@@ -1555,6 +1561,8 @@ void menu_command(quickmenu::Selection choice) {
     case Command::anti_aliasing:
         g_draft.anti_aliasing = static_cast<rexsettings::AntiAliasing>((static_cast<int>(g_draft.anti_aliasing) + step + 3) % 3);
         break;
+    case Command::cas: g_draft.cas = !g_draft.cas; break;
+    case Command::cas_strength: g_draft.cas_strength = std::clamp(g_draft.cas_strength + 5 * step, 0, 100); break;
     case Command::keyboard:
     case Command::gamepad:
         g_controls_page = choice.command == Command::keyboard ? ControlsPage::keyboard : ControlsPage::gamepad;
