@@ -170,14 +170,58 @@ void report() {
     g_state.last_widgets = g_state.widgets;
 }
 
-void apply(const ps2::Cpu &cpu) {
-    if (!g_state.moved.empty()) restore();  // a restore that never came (a state was loaded in between)
-    if (!enabled() || !ps2::widescreen() || cpu.r[19].w[0] != kInterface) return;
+// The move of one anchor unit, in HUD world units (before B), or 0 when the HUD is not in the anchored 16:9 layout.
+float anchor_unit(const ps2::Cpu &cpu) {
+    if (!enabled() || !ps2::widescreen() || cpu.r[19].w[0] != kInterface) return 0.0f;
     const float scale = f32(kViewMatrix);
     const float pixels_per_unit = f32(kScreenMatrix);
-    if (std::fabs(scale - kLayout.scale_x) > 1e-6f || !(pixels_per_unit > 0.0f) || !ram_pointer(ps2::ld32(kSceneRoot))) return;
+    if (std::fabs(scale - kLayout.scale_x) > 1e-6f || !(pixels_per_unit > 0.0f) || !ram_pointer(ps2::ld32(kSceneRoot))) return 0.0f;
     // Screen move anchor * half width * (1 - scale), taken back through B's scale: the world matrices are before B.
-    const float unit = (kHalfWidthPixels / pixels_per_unit) * (1.0f - scale) / scale;
+    return (kHalfWidthPixels / pixels_per_unit) * (1.0f - scale) / scale;
+}
+
+// The ring of the charged ability (HUD-FIX-06): 40 sprites around the emblem, an effect of its own (class 0x002b6d10, render
+// layer 3) that HudFx keeps at widget+0x20. It is not a SceneNode of the HUD scene: Interface::Render draws it after the HUD
+// flush, with 0x001bba10 (layer 3) and then 0x001869a0 (layer 3), which loads its model matrix (node+0x40, identity, never
+// recomposed). Its points are fixed around the emblem's 4:3 place, so in 16:9 it is moved with the emblem, around that draw only.
+constexpr std::uint32_t kRingApply = 0x00147008, kRingRestore = 0x00147030;  // after 0x001bba10 / where both paths meet again
+constexpr std::uint32_t kHudFx = 0x22c, kHudFxRing = 0x20, kRingVtable = 0x002b6d10, kRingLayer = 0xd4;
+struct Ring {
+    bool moved = false;
+    std::uint32_t address = 0, original = 0, written = 0;
+    unsigned frames = 0;  // frames the ring was moved since the last trace line
+} g_ring;
+
+void ring_restore() {
+    if (!g_ring.moved) return;
+    if (ps2::ld32(g_ring.address) == g_ring.written) ps2::st32(g_ring.address, g_ring.original);
+    g_ring.moved = false;
+}
+
+void ring_apply(const ps2::Cpu &cpu) {
+    ring_restore();  // a restore that never came (a state was loaded in between)
+    const float unit = anchor_unit(cpu);
+    if (unit == 0.0f) return;
+    const std::uint32_t node = ps2::ld32(kInterface + kHudFx + kHudFxRing);
+    if (!ram_pointer(node) || ps2::ld32(node) != kRingVtable || ps2::ld32(node + kRingLayer) != 3) return;
+    float anchor = 0.0f;
+    for (const Widget &w : kWidgets)
+        if (w.offset == kHudFx) anchor = anchor_value(w.anchor);  // the ring goes where the emblem goes
+    if (anchor == 0.0f) return;
+    g_ring.address = node + kWorldX;
+    g_ring.original = ps2::ld32(g_ring.address);
+    g_ring.written = std::bit_cast<std::uint32_t>(std::bit_cast<float>(g_ring.original) + anchor * unit);
+    ps2::st32(g_ring.address, g_ring.written);
+    g_ring.moved = true;
+    if (trace_level() > 0 && ++g_ring.frames <= 4)
+        std::fprintf(stderr, "[hud] f=%llu ring %08x x %g -> %g\n", static_cast<unsigned long long>(ps2::frame_count()), node,
+                     std::bit_cast<float>(g_ring.original), std::bit_cast<float>(g_ring.written));
+}
+
+void apply(const ps2::Cpu &cpu) {
+    if (!g_state.moved.empty()) restore();  // a restore that never came (a state was loaded in between)
+    const float unit = anchor_unit(cpu);
+    if (unit == 0.0f) return;
 
     g_state.visited.clear();
     g_state.widgets = g_state.shared = 0;
@@ -211,6 +255,8 @@ void apply(const ps2::Cpu &cpu) {
 bool anchor_point(ps2::Cpu &cpu, std::uint32_t, std::uint32_t site) {
     if (site == kApply) apply(cpu);
     else if (site == kRestore && !g_state.moved.empty()) restore();
+    else if (site == kRingApply) ring_apply(cpu);
+    else if (site == kRingRestore) ring_restore();
     return false;
 }
 

@@ -1,8 +1,9 @@
 # 16:9 HUD anchored to the screen edges (SLES_517.59 PAL, ReverseEngineering/HUD/HUD-IMPLEMENTACAO-05.md): calls
 # maximo::hud::anchor_point in Interface::Render (0x00146D00) at 0x00146F00, just before the HUD scene root is rendered, and at
-# 0x00146F28, where the paths with and without that render meet again; in a private copy of the generated unit. The hook does
+# 0x00146F28, where the paths with and without that render meet again, and around the draw of the charged-ability ring
+# (0x00147008 / 0x00147030, HUD-FIX-06); in a private copy of the generated unit. The hook does
 # nothing unless the screen is 16:9 (host/maximo_hud.cpp). It calls no guest code, so the sites need not be entries.
-set(maximo_hud_sites 00146F00 00146F28)
+set(maximo_hud_sites 00146F00 00146F28 00147008 00147030)
 
 set(maximo_hud_unit "")
 foreach(unit IN LISTS PS2_UNITS)
