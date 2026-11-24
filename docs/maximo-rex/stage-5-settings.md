@@ -37,6 +37,7 @@ F2 percorre os presets de apresentação da sessão. F5 salva no slot rápido, F
 | Apresentação | Presets do F2 para ampliação e contornos. Aplicação imediata. |
 | Filtro de texto e arte 2D | Suave, Nítido ou Mais nítido. Atua sobre arte 2D ampliada pelo GPU. Requer reinício. |
 | FPS e tempo por quadro | Mostra a cadência de apresentação medida pelo host. Aplicação imediata. |
+| Proporção | 4:3 ou 16:9, só na build unificada (`aspecto-runtime.md`). Entra em vigor no próximo quadro após Aplicar e é salva em `aspect`. Nas builds de perfil fixo, ou com `--aspect`/`--widescreen`, a linha é só leitura. |
 
 `PS2_GS`, `PS2_GPU_BACKEND`, `PS2_SCALE`, `PS2_SHARP_2D`, `PS2_PRESENT_MODE` e `PS2_LOOK` definidos pelo ambiente mantêm precedência na inicialização. Use uma sessão PowerShell sem esses overrides para testar as escolhas persistentes do menu. A interface não muda `PS2_PACE` nem oferece limitação independente ou desbloqueio de quadros. O limite de escala da implementação é 4×.
 

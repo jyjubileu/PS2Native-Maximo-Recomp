@@ -234,6 +234,17 @@ int settings_test(const std::string &path) {
           "D-pad mode survives saving and loading the preferences");
     check(rexsettings::save(switch_path, fallback, why) && rexsettings::load(switch_path).pad.weapon_switch == rexsettings::WeaponSwitch::original,
           "original L2 can be restored in the preferences");
+    {
+        const auto aspect_path = path + "/aspect-roundtrip.ini";
+        check(rexsettings::load(aspect_path).aspect == -1, "a profile without a shape choice leaves it undefined");
+        auto wide = rexsettings::Preferences{};
+        wide.aspect = 1;
+        check(rexsettings::save(aspect_path, wide, why) && rexsettings::load(aspect_path).aspect == 1, "aspect = 16:9 survives saving and loading");
+        wide.aspect = 0;
+        check(rexsettings::save(aspect_path, wide, why) && rexsettings::load(aspect_path).aspect == 0, "aspect = 4:3 survives saving and loading");
+        std::ofstream(ps2::os::path(aspect_path)) << "aspect = 21:9\n";
+        check(rexsettings::load(aspect_path).aspect == -1, "an invalid aspect value is ignored");
+    }
     SDL_setenv("SDL_VIDEODRIVER", "dummy", 1);
     SDL_setenv("SDL_AUDIODRIVER", "dummy", 1);
     SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");
@@ -383,6 +394,21 @@ int settings_test(const std::string &path) {
     check(reset.dual_motion_fields && (ps2::video_options() & ps2::kVideoDualMotionFields), "Defaults selects dual-motion fields");
     std::ifstream file(ps2::os::path(legacy));
     check(std::string(std::istreambuf_iterator<char>(file), {}) == legacy_text, "legacy keys.ini remains unchanged");
+
+    // The unified build (a place-3 patch is loaded): the F1 menu changes the shape. Row 13 of Graphics is "Proporção" (navigation by index).
+    check(!ps2::aspect_switchable(), "without place-2/3 patches the shape cannot be switched");
+    ps2::g_options.patches.push_back({3, 4, 0x313854u, (std::uint64_t{0x3F100000u} << 32) | 0x3F800000u});
+    check(ps2::aspect_switchable(), "a place-3 patch makes the build switchable");
+    send_key(SDL_SCANCODE_F1);
+    for (int i = 0; i < 13; ++i) send_key(SDL_SCANCODE_DOWN);
+    send_key(SDL_SCANCODE_RIGHT);  // 16:9 in the draft
+    send_key(SDL_SCANCODE_F1);     // cancel
+    check(rexsettings::load(ini).aspect == -1 && ps2::aspect_requested() < 0, "F1 discards an unapplied shape choice");
+    send_key(SDL_SCANCODE_F1);
+    for (int i = 0; i < 13; ++i) send_key(SDL_SCANCODE_DOWN);
+    send_key(SDL_SCANCODE_RIGHT);
+    send_key(SDL_SCANCODE_RETURN, KMOD_CTRL);  // Apply
+    check(rexsettings::load(ini).aspect == 1 && ps2::aspect_requested() == 1, "Apply saves aspect = 16:9 and asks for the change");
     unplug(0);
     pump();
     SDL_Quit();

@@ -53,6 +53,7 @@ struct Preferences {
     bool cas = false;
     int cas_strength = 30;
     bool area_reduction = false;
+    int aspect = -1;  // -1 not chosen (4:3), 0 4:3, 1 16:9: only a build that can change the shape in play uses it
     bool default_keys = false;
     std::array<std::optional<std::vector<int>>, keymap::kChangeableCount> keys;
     Pad pad;

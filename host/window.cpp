@@ -1115,6 +1115,21 @@ void cycle_renderer(int step) {
 #endif
 }
 
+// The shape of the picture changes at the next frame boundary; a window that is not full screen follows it (height kept).
+void apply_aspect() {
+    if (!ps2::aspect_switchable() || ps2::g_options.aspect_forced) return;
+    const bool wide = g_settings.aspect == 1;
+    if (wide == ps2::widescreen() && ps2::aspect_requested() < 0) return;
+    ps2::request_widescreen(wide);
+    if (fullscreen() || (SDL_GetWindowFlags(g_window) & (SDL_WINDOW_MAXIMIZED | SDL_WINDOW_MINIMIZED))) return;
+    int x = 0, y = 0, w = 0, h = 0;
+    SDL_GetWindowPosition(g_window, &x, &y);
+    SDL_GetWindowSize(g_window, &w, &h);
+    const int nw = wide ? h * 16 / 9 : h * 4 / 3;
+    SDL_SetWindowSize(g_window, nw, h);
+    SDL_SetWindowPosition(g_window, x + (w - nw) / 2, y);
+}
+
 bool apply_preferences() {
     const bool old_fullscreen = fullscreen();
     const auto old_weapon_switch = g_settings.pad.weapon_switch;
@@ -1128,6 +1143,7 @@ bool apply_preferences() {
     }
     if (!g_look_forced) g_look = picture_look(g_settings);
     apply_video_options();
+    apply_aspect();
     g_keys = rexsettings::keyboard(g_settings, g_legacy_keys);
     // Clear the old pad sample while F1 still holds the game.
     if (old_weapon_switch != g_settings.pad.weapon_switch) poll_port(0);
@@ -1157,11 +1173,23 @@ bool dual_motion_fields_available() {
 #endif
 }
 
+quickmenu::Row aspect_row() {
+    using quickmenu::Command;
+    if (!ps2::aspect_switchable())
+        return {Command::none, "Proporção", ps2::widescreen() ? "16:9" : "4:3",
+                "Esta build tem proporção fixa; use a build unificada para alternar no jogo.", false, false};
+    if (ps2::g_options.aspect_forced)
+        return {Command::none, "Proporção", ps2::widescreen() ? "16:9" : "4:3", "Definida pela linha de comando (--aspect).", false, false};
+    return {Command::aspect, "Proporção", g_draft.aspect == 1 ? "16:9" : "4:3",
+            "Aplicar troca no próximo quadro: câmera, HUD e imagem. Também salva para o próximo início.", true, true};
+}
+
 quickmenu::View menu_view(int w, int h) {
     using quickmenu::Command;
     using quickmenu::Tab;
     quickmenu::View v;
-    v.profile = ps2::g_options.widescreen ? "Perfil 16:9 widescreen" : "Perfil 4:3 original";
+    v.profile = ps2::aspect_switchable() ? (ps2::widescreen() ? "Proporção 16:9" : "Proporção 4:3")
+                                         : ps2::g_options.widescreen ? "Perfil 16:9 widescreen" : "Perfil 4:3 original";
     const auto render_now = std::string_view(renderer_name());
     v.profile += "  |  " + std::string(render_now) + "  " + std::to_string(render_now == "CPU" ? 1 : g_scale_now) + "x";
     v.settings = true;
@@ -1232,8 +1260,7 @@ quickmenu::View menu_view(int w, int h) {
              "Por área usa a cobertura dos texels quando os dois eixos são reduzidos (experimental).",
              true, g_gpu_present},
             {Command::none, "Saída", std::to_string(w) + " x " + std::to_string(h), "Redimensione a janela para ajustar a saída.", false, false},
-            {Command::none, "Proporção", ps2::g_options.widescreen ? "16:9" : "4:3",
-             "Escolha o outro perfil no launcher e reinicie.", false, false},
+            aspect_row(),
         };
         break;
     }
@@ -1380,6 +1407,7 @@ void open_menu(const char *why) {
     g_key_note.clear();
     g_draft = g_settings;
     g_draft.fullscreen = fullscreen();
+    if (g_draft.aspect < 0 && ps2::widescreen()) g_draft.aspect = 1;  // the shape of this run, when it was not saved
     g_menu.open();
     g_controls_page = ControlsPage::overview;
     g_quit_armed = false;
@@ -1562,6 +1590,7 @@ void menu_command(quickmenu::Selection choice) {
         g_draft.anti_aliasing = static_cast<rexsettings::AntiAliasing>((static_cast<int>(g_draft.anti_aliasing) + step + 3) % 3);
         break;
     case Command::cas: g_draft.cas = !g_draft.cas; break;
+    case Command::aspect: g_draft.aspect = g_draft.aspect == 1 ? 0 : 1; break;
     case Command::cas_strength: g_draft.cas_strength = std::clamp(g_draft.cas_strength + 5 * step, 0, 100); break;
     case Command::keyboard:
     case Command::gamepad:
@@ -2058,12 +2087,19 @@ void poll() {
 }
 
 void show_pixels(const std::uint32_t *rgba, std::uint32_t w, std::uint32_t h) {
+    static std::uint32_t seen_epoch = 0;
+    const std::uint32_t epoch = ps2::aspect_epoch();
+    const bool wide = ps2::widescreen();
     if (w != g_tex_w || h != g_tex_h) {
         if (g_texture) SDL_DestroyTexture(g_texture);
         g_texture = SDL_CreateTexture(g_renderer, SDL_PIXELFORMAT_ABGR8888, SDL_TEXTUREACCESS_STREAMING, static_cast<int>(w), static_cast<int>(h));
-        SDL_RenderSetLogicalSize(g_renderer, static_cast<int>(w), static_cast<int>(w) * (ps2::g_options.widescreen ? 9 : 3) / (ps2::g_options.widescreen ? 16 : 4));
         g_tex_w = w;
         g_tex_h = h;
+        seen_epoch = epoch - 1;  // the logical size follows below
+    }
+    if (epoch != seen_epoch) {  // the texture changed, or the screen shape did (ps2::request_widescreen)
+        SDL_RenderSetLogicalSize(g_renderer, static_cast<int>(w), static_cast<int>(w) * (wide ? 9 : 3) / (wide ? 16 : 4));
+        seen_epoch = epoch;
     }
     SDL_UpdateTexture(g_texture, nullptr, rgba, static_cast<int>(w * 4));
     SDL_RenderClear(g_renderer);
@@ -2563,6 +2599,7 @@ bool open_window(bool fullscreen) {
         ps2::os::set_env("PS2_PACE", g_keys.pace);
         ps2::os::set_env("PS2_PACE_FROM", g_keys_path);
     }
+    if (ps2::aspect_switchable() && !ps2::g_options.aspect_forced && g_settings.aspect >= 0) ps2::g_options.widescreen = g_settings.aspect == 1;
     fullscreen = fullscreen || g_settings.fullscreen;
     Uint32 flags = SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI | (fullscreen ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0u);
 #ifdef __APPLE__
@@ -2570,7 +2607,7 @@ bool open_window(bool fullscreen) {
 #endif
     g_game_title = ps2::os::env("PS2_WINDOW_TITLE");
     const std::string initial_title = g_game_title.empty() ? g_speed_title : g_game_title + "   |   " + g_speed_title;
-    g_window = SDL_CreateWindow(initial_title.c_str(), SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, ps2::g_options.widescreen ? 1280 : 960, 720, flags);
+    g_window = SDL_CreateWindow(initial_title.c_str(), SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, ps2::widescreen() ? 1280 : 960, 720, flags);
     if (!g_window) {
         std::fprintf(stderr, "SDL: %s\n", SDL_GetError());
         return false;

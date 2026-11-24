@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <functional>
 #include <string>
+#include <utility>
 #include <span>
 #include <vector>
 
@@ -42,7 +43,9 @@ struct Options {
     bool trace_io = false;
     bool trace_threads = false;
     bool pal = true;
-    bool widescreen = false;
+    bool aspect_forced = false;  // --aspect or --widescreen was given: the menu and rex-settings.ini leave the shape alone
+    bool widescreen = false;  // only where the run starts (--aspect, --widescreen); afterwards ps2::widescreen() says what the shape is
+    std::vector<std::pair<std::uint64_t, bool>> aspect_at;  // --aspect-at frame:shape (true = 16:9): request_widescreen at that frame
     unsigned language = 0;  // --language: the console's language the game reads (1 English ... 7 Portuguese); 0 leaves PS2_LANGUAGE in charge
     bool rate_forced = false;
     std::uint64_t max_frames = 0;
@@ -185,6 +188,18 @@ bool memory_card_image(std::vector<std::uint8_t> &out, bool wait);
 // Returns 0 when the card had not changed since it was last written, 1 when the copy was written (`where`, if not null, names it),
 // 2 when the card was busy, 3 when the copy could not be written. It prints nothing.
 int save_memory_card_after_crash(const char **where);
+
+// --- The screen shape: 4:3 or 16:9 (runtime/src/system.cpp) ---
+// Can change while the game runs. widescreen() is the shape now (any thread). request_widescreen asks for a shape; any thread may call it,
+// the emulation takes it over at the next frame boundary (code and values of the game are changed there, see the places of patches.txt).
+// aspect_epoch grows with every change, so a window can notice it and fit itself to the new shape.
+bool widescreen();
+void request_widescreen(bool on);
+std::uint32_t aspect_epoch();
+// True when a patch of place 2 or 3 is loaded (the unified build): only then does a change of shape alter the game's camera and HUD.
+bool aspect_switchable();
+// The shape asked for by request_widescreen and not yet taken over: -1 none, 0 4:3, 1 16:9.
+int aspect_requested();
 
 // --- Keys of a window run (docs/play-keys.md): F5 quick save, F8 quick load, F9 problem report ---
 enum class QuickKey { save, load, report };

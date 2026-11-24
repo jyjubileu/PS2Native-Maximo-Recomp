@@ -60,6 +60,7 @@ namespace ps2 {
 
 Cpu g_cpu;
 Options g_options;
+std::uint8_t g_host_switch[8] = {};  // ps2/generated.hpp
 
 bool frame_capture_requested(std::uint64_t frame) {
     if (g_options.frame_every && frame % g_options.frame_every == 0) return true;
@@ -238,16 +239,111 @@ void time_frames() {
     }
 }
 
+// --- The screen shape (4:3 or 16:9) can change while the game runs (ps2/system.hpp: widescreen, request_widescreen). ---
+// The translation reads it as ps2::host_switch(0) where the pnach changes code (eerecomp --toggles "ADDRESS WORD host 0"); the patch list
+// does the rest. Places of a patch line: 0 once at boot, 1 at every frame, 2 at every frame while the picture is 16:9 (the value that was
+// there before is kept and comes back when the picture goes to 4:3), 3 "fix-up" of a value the game copied into memory once (done when the
+// shape changes, at boot and after a state is loaded): the 64-bit value is (value for 16:9 << 32) | value for 4:3.
+std::atomic<int> g_wide{-1};          // -1: nothing decided yet, g_options.widescreen (the command line) is in charge
+std::atomic<int> g_wide_request{-1};  // -1: none; 0 or 1: the shape asked for, taken over at the next frame boundary
+std::atomic<std::uint32_t> g_aspect_epoch{0};
+struct Captured {
+    bool have = false;
+    std::uint64_t value = 0;
+};
+std::vector<Captured> g_captured;  // per entry of g_options.patches: what the game had at a place-2 patch's address before it was patched
+
+std::uint64_t patch_mask(const Patch &p) { return p.bytes >= 8 ? ~0ull : (1ull << (8 * p.bytes)) - 1; }
+
+std::uint64_t patch_read(const Patch &p) {
+    switch (p.bytes) {
+    case 1: return ld8(p.address);
+    case 2: return ld16(p.address);
+    case 4: return ld32(p.address);
+    default: return ld64(p.address);
+    }
+}
+
+void patch_write(const Patch &p, std::uint64_t value) {
+    switch (p.bytes) {
+    case 1: st8(p.address, static_cast<std::uint8_t>(value)); break;
+    case 2: st16(p.address, static_cast<std::uint16_t>(value)); break;
+    case 4: st32(p.address, static_cast<std::uint32_t>(value)); break;
+    default: st64(p.address, value); break;
+    }
+}
+
 void apply_patches(bool boot) {
+    const bool wide = widescreen();
+    g_captured.resize(g_options.patches.size());
+    for (std::size_t i = 0; i < g_options.patches.size(); ++i) {
+        const Patch &p = g_options.patches[i];
+        if (p.place == 3) continue;
+        if (p.place == 2) {
+            if (boot || !wide) continue;
+            const std::uint64_t now_value = patch_read(p);
+            if (now_value != (p.value & patch_mask(p))) g_captured[i] = {true, now_value};
+        } else if (boot ? p.place == 1 : p.place == 0) {
+            continue;
+        }
+        patch_write(p, p.value);
+    }
+}
+
+// Place 3: a value the game keeps in memory is turned to what the shape needs only if it is exactly what the other shape left there.
+unsigned apply_fixups(bool wide) {
+    unsigned done = 0;
     for (const Patch &p : g_options.patches) {
-        if (boot ? p.place == 1 : p.place == 0) continue;
-        switch (p.bytes) {
-        case 1: st8(p.address, static_cast<std::uint8_t>(p.value)); break;
-        case 2: st16(p.address, static_cast<std::uint16_t>(p.value)); break;
-        case 4: st32(p.address, static_cast<std::uint32_t>(p.value)); break;
-        default: st64(p.address, p.value); break;
+        if (p.place != 3 || p.bytes != 4) continue;
+        const auto for_wide = static_cast<std::uint32_t>(p.value >> 32), for_narrow = static_cast<std::uint32_t>(p.value);
+        const std::uint32_t from = wide ? for_narrow : for_wide, to = wide ? for_wide : for_narrow;
+        if (ld32(p.address) != from) continue;
+        st32(p.address, to);
+        ++done;
+    }
+    return done;
+}
+
+// Everything the shape touches besides the picture itself, for the shape `wide` (a change, or a state that was saved in the other shape).
+unsigned aspect_enter(bool wide) {
+    g_host_switch[0] = wide ? 1 : 0;
+    kernel::set_screen_type(wide);
+    return apply_fixups(wide);
+}
+
+void aspect_switch(bool wide) {
+    if (!wide) {  // the values the 16:9 patches overwrote go back, unless the game wrote something else there since
+        g_captured.resize(g_options.patches.size());
+        for (std::size_t i = 0; i < g_options.patches.size(); ++i) {
+            const Patch &p = g_options.patches[i];
+            if (p.place == 2 && g_captured[i].have && patch_read(p) == (p.value & patch_mask(p))) patch_write(p, g_captured[i].value);
+            g_captured[i].have = false;
         }
     }
+    g_wide.store(wide ? 1 : 0);
+    const unsigned fixups = aspect_enter(wide);
+    g_aspect_epoch.fetch_add(1);
+    std::fprintf(stderr, "[aspect] %s no quadro %llu (fixups: %u)\n", wide ? "16:9" : "4:3", static_cast<unsigned long long>(g_frames), fixups);
+}
+
+// Every frame boundary, before the patches: --aspect-at and what request_widescreen asked for.
+void aspect_frame() {
+    for (const auto &at : g_options.aspect_at)
+        if (at.first == g_frames) g_wide_request.store(at.second ? 1 : 0);
+    const int request = g_wide_request.exchange(-1);
+    if (request < 0) return;
+    if (request == (widescreen() ? 1 : 0)) {
+        g_wide.store(request);
+        return;
+    }
+    aspect_switch(request != 0);
+}
+
+// A state was loaded: it may have been saved in the other shape. What the game keeps is turned to the shape of this run.
+void aspect_after_load() {
+    g_captured.assign(g_options.patches.size(), Captured{});
+    const unsigned fixups = aspect_enter(widescreen());
+    std::fprintf(stderr, "[aspect] %s depois de carregar o estado (fixups: %u)\n", widescreen() ? "16:9" : "4:3", fixups);
 }
 
 // PS2_TRACK=address,length (hex, bytes of main memory): at every frame print the words of that range that changed since the
@@ -390,6 +486,7 @@ void vblank() {
     apply_presses();
     latch_pads();
     quick::frame_check();
+    aspect_frame();
     apply_patches(false);
     track_words();
     ee::live::frame_tick();   // code windows that settled are translated in the background, finished libraries come in here (docs/gvz.md)
@@ -585,6 +682,7 @@ bool load_state(const std::uint8_t *data, std::size_t size) {
         state::Reader r(data, size);
         machine_state(r);
         g_resumed = true;
+        aspect_after_load();
         std::fprintf(stderr, "[state] loaded frame %llu\n", static_cast<unsigned long long>(g_frames));
         return true;
     } catch (const std::exception &e) {
@@ -629,6 +727,19 @@ std::string quick_newest_state() { return {}; }
 #endif
 
 std::uint64_t frame_count() { return g_frames; }
+
+bool widescreen() {
+    const int wide = g_wide.load(std::memory_order_relaxed);
+    return wide < 0 ? g_options.widescreen : wide != 0;
+}
+void request_widescreen(bool on) { g_wide_request.store(on ? 1 : 0); }
+std::uint32_t aspect_epoch() { return g_aspect_epoch.load(); }
+bool aspect_switchable() {
+    for (const Patch &p : g_options.patches)
+        if (p.place == 2 || p.place == 3) return true;
+    return false;
+}
+int aspect_requested() { return g_wide_request.load(); }
 
 bool load_elf(const std::string &path, std::uint32_t &entry) {
     std::ifstream file(os::path(path), std::ios::binary);
@@ -754,7 +865,9 @@ void boot(std::uint32_t entry, const std::vector<std::string> &args) {
     store<std::uint32_t>(g_ram + argv + 4 * guest_args.size(), 0);
     kernel::start_main_thread(entry, 0, static_cast<std::uint32_t>(guest_args.size()), argv);
     setup_pace();
+    g_host_switch[0] = widescreen() ? 1 : 0;
     apply_patches(true);
+    apply_fixups(widescreen());
     schedule(hw::kEventVblank, frame_cycles(), vblank);
 }
 

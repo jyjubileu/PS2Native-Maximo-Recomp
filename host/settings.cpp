@@ -134,6 +134,11 @@ bool read_option(Preferences &p, std::string_view key, std::string_view value) {
         return true;
     }
     if (key == "area_reduction") return flag(value, p.area_reduction);
+    if (key == "aspect") {
+        if (value != "4:3" && value != "16:9") return false;
+        p.aspect = value == "16:9" ? 1 : 0;
+        return true;
+    }
     if (key == "default_keys") return flag(value, p.default_keys);
     if (key.starts_with("key.")) return read_key(p, key.substr(4), value);
     if (key.starts_with("pad.")) return read_pad(p.pad, key.substr(4), value);
@@ -227,6 +232,7 @@ bool save(const std::string &path, const Preferences &p, std::string &why) {
         << "cas_strength = " << p.cas_strength << '\n'
         << "area_reduction = " << (p.area_reduction ? "on" : "off") << '\n'
         << "default_keys = " << (p.default_keys ? "on" : "off") << '\n';
+    if (p.aspect >= 0) out << "aspect = " << (p.aspect ? "16:9" : "4:3") << '\n';
     if (std::any_of(p.keys.begin(), p.keys.end(), [](const auto &keys) { return keys.has_value(); })) {
         out << "\n# Keyboard overrides (SDL scancodes and mouse codes)\n";
         for (int action = 0; action < keymap::kChangeableCount; ++action) {
