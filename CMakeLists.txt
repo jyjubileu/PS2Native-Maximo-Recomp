@@ -21,6 +21,12 @@ if(PS2_MAXIMO_STYLE_SWITCH AND (NOT WIN32 OR NOT PS2_GENERATED))
     message(FATAL_ERROR "The Style Switch needs a Windows build with generated Maximo PAL EE units")
 endif()
 
+# OFF for other games; scripts/build_maximo.py turns it on for every Maximo ReX build (docs/maximo-rex/boot-moderno.md).
+option(PS2_MAXIMO_MODERN_BOOT "Maximo ReX boot of SLES_517.59 PAL: no language or video mode screen, configured language, NTSC 60 Hz" OFF)
+if(PS2_MAXIMO_MODERN_BOOT AND NOT PS2_GENERATED)
+    message(FATAL_ERROR "The modern boot needs generated Maximo PAL EE units")
+endif()
+
 # ps2run.exe with no DLL next to it (SDL2 and winpthread linked in): the single-file pack (scripts/extract_disc.py bundle). The normal Windows build
 # keeps SDL2.dll beside the program.
 option(PS2_WIN_STATIC "Link ps2run.exe fully static, for the single-file pack" OFF)
@@ -496,7 +502,14 @@ if(PS2_GENERATED)
     if(PS2_MAXIMO_STYLE_SWITCH)
         include(cmake/maximo-style-switch.cmake)
     endif()
+    if(PS2_MAXIMO_MODERN_BOOT)
+        include(cmake/maximo-modern-boot.cmake)
+    endif()
     add_library(ps2game STATIC ${PS2_UNITS})
+    if(PS2_MAXIMO_MODERN_BOOT)
+        target_sources(ps2game PRIVATE host/maximo_boot.cpp)
+        target_include_directories(ps2game PRIVATE host)
+    endif()
     if(PS2_MAXIMO_STYLE_SWITCH)
         target_include_directories(ps2game PRIVATE host)
     endif()

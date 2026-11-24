@@ -253,7 +253,8 @@ def main():
             run([tools / ("vurecomp" + EXE), vu1 if vu1.is_dir() else empty, generated,
                  "--vu0-dir", vu0 if vu0.is_dir() else empty])
 
-    run([*config, "-B", native, f"-DPS2_GENERATED={generated.as_posix()}"])
+    # The Maximo ReX boot (docs/maximo-rex/boot-moderno.md): no language screen and no 50/60 Hz screen, NTSC 60 Hz always.
+    run([*config, "-B", native, f"-DPS2_GENERATED={generated.as_posix()}", "-DPS2_MAXIMO_MODERN_BOOT=ON"])
     run([args.cmake, "--build", native, "--parallel", args.jobs, "--target", "ps2run"])
     command = [str(native / ("ps2run" + EXE)), str(elf), "--disc", str(iso),
                "--game-dir", str(game), *run_options]

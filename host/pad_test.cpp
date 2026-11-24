@@ -245,6 +245,19 @@ int settings_test(const std::string &path) {
         std::ofstream(ps2::os::path(aspect_path)) << "aspect = 21:9\n";
         check(rexsettings::load(aspect_path).aspect == -1, "an invalid aspect value is ignored");
     }
+    {
+        // The launcher writes `language = ...` before starting the game (docs/maximo-rex/boot-moderno.md).
+        const auto language_path = path + "/language-roundtrip.ini";
+        check(rexsettings::load(language_path).language.empty(), "a profile without a language leaves it to the default (English)");
+        std::ofstream(ps2::os::path(language_path)) << "fps = on\nlanguage = german\n";
+        auto chosen = rexsettings::load(language_path);
+        check(chosen.language == "german" && chosen.fps, "language = german is read next to other settings");
+        chosen.fps = false;
+        check(rexsettings::save(language_path, chosen, why) && rexsettings::load(language_path).language == "german",
+              "saving other preferences keeps the language line");
+        std::ofstream(ps2::os::path(language_path)) << "language = klingon\n";
+        check(rexsettings::load(language_path).language.empty(), "an unknown language is ignored");
+    }
     SDL_setenv("SDL_VIDEODRIVER", "dummy", 1);
     SDL_setenv("SDL_AUDIODRIVER", "dummy", 1);
     SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");

@@ -2573,6 +2573,8 @@ bool open_window(bool fullscreen) {
     if (g_keys_path.empty()) g_keys_path = ps2::quick_folder("keys.ini");  // next to the memory card, like the quick saves
     g_settings_path = ps2::quick_folder("rex-settings.ini");
     g_settings = rexsettings::load(g_settings_path);
+    // The language of a modern boot build (host/maximo_boot.cpp): PS2_MAXIMO_LANGUAGE wins over rex-settings.ini.
+    if (!g_settings.language.empty() && ps2::os::env("PS2_MAXIMO_LANGUAGE").empty()) ps2::os::set_env("PS2_MAXIMO_LANGUAGE", g_settings.language);
     g_current_field_forced = std::getenv("PS2_NO_DEINTERLACE") != nullptr;
     if (const std::string word = ps2::os::env("PS2_LOOK"); !word.empty()) {
         for (int i = 0; i < keymap::kLookCount; ++i)
