@@ -27,7 +27,8 @@ if(PS2_MAXIMO_MODERN_BOOT AND NOT PS2_GENERATED)
     message(FATAL_ERROR "The modern boot needs generated Maximo PAL EE units")
 endif()
 
-option(PS2_MAXIMO_HUD_ANCHOR "Anchor the SLES_517.59 PAL HUD to the screen edges in 16:9 (experimental)" OFF)
+# OFF for other games; scripts/build_maximo.py turns it on for every Maximo ReX build (docs/maximo-rex/hud-ancorada.md).
+option(PS2_MAXIMO_HUD_ANCHOR "Maximo ReX HUD of SLES_517.59 PAL anchored to the real screen edges in 16:9" OFF)
 if(PS2_MAXIMO_HUD_ANCHOR AND NOT PS2_GENERATED)
     message(FATAL_ERROR "The HUD anchor needs generated Maximo PAL EE units")
 endif()
