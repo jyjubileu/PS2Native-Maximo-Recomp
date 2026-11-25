@@ -21,7 +21,8 @@ from pathlib import Path
 
 AQUI = Path(__file__).resolve().parent
 FERRAMENTAS = ("python", "llvm-mingw", "cmake", "ninja")
-IGNORAR_LAUNCHER = shutil.ignore_patterns("data", "__pycache__", "empacotar.py", "testes", "*.pyc")
+IGNORAR_LAUNCHER = shutil.ignore_patterns("data", "__pycache__", "empacotar.py", "testes", "nativo", "*.pyc")
+WEBVIEW2_SDK = "toolchain/webview2-sdk/1.0.4370.26/pacote"  # Microsoft.Web.WebView2 do nuget.org (REX-LAUNCHER-NATIVE-01)
 
 
 def tipo_arquivo(p: Path) -> str:
@@ -79,8 +80,17 @@ def main() -> int:
     log("launcher")
     shutil.copytree(AQUI, saida / "launcher", ignore=IGNORAR_LAUNCHER)
     shutil.copy2(AQUI / "LEIA-ME.md", saida / "LEIA-ME.md")
-    (saida / "MaximoReX-Launcher.cmd").write_text(
-        "@echo off\r\nrem Maximo ReX Launcher: usa apenas o Python que vem nesta pasta.\r\n"
+
+    log("janela própria: compila MaximoReX-Launcher.exe (llvm-mingw + SDK do WebView2)")
+    compilado = AQUI / "nativo" / "saida"  # fora do Git (.gitignore); recompilado a cada distribuição
+    subprocess.run([sys.executable, "-X", "utf8", "-I", str(AQUI / "nativo" / "build_nativo.py"),
+                    "--sdk", str(bancada / WEBVIEW2_SDK), "--llvm", str(bancada / "toolchain" / "llvm-mingw"),
+                    "--saida", str(compilado)], check=True)
+    for nome in ("MaximoReX-Launcher.exe", "WebView2Loader.dll", "WebView2-LICENSE.txt"):
+        shutil.copy2(compilado / nome, saida / nome)
+    # Modo compatível (janela do Edge, como na v0.2.1): para quando o WebView2 Runtime não estiver disponível.
+    (saida / "MaximoReX-Launcher (modo compatível).cmd").write_text(
+        "@echo off\r\nrem Maximo ReX Launcher no modo compativel (janela do Microsoft Edge). Use o MaximoReX-Launcher.exe.\r\n"
         'start "" "%~dp0ferramentas\\python\\pythonw.exe" "%~dp0launcher\\launcher.py" %*\r\n', encoding="ascii")
 
     # O manifesto é sempre o ÚLTIMO passo: qualquer arquivo copiado para a distribuição depois dele a deixa inconsistente

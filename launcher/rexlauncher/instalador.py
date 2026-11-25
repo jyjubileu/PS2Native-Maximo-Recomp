@@ -73,8 +73,10 @@ class Trabalho:
     def _executar(self, cmd: list, env: dict, cwd: Path, fase=None) -> None:
         """Roda um processo, grava a saída inteira no log e atualiza a etapa/progresso pelas linhas."""
         self._escrever(f"$ {subprocess.list2cmdline([str(c) for c in cmd])}")
-        self.proc = subprocess.Popen([str(c) for c in cmd], env=env, cwd=str(cwd), stdout=subprocess.PIPE,
-                                     stderr=subprocess.STDOUT, creationflags=subprocess.CREATE_NO_WINDOW)
+        # stdin=DEVNULL: nenhum processo da instalação herda o stdin do launcher (REX-LAUNCHER-NATIVE-01)
+        self.proc = subprocess.Popen([str(c) for c in cmd], env=env, cwd=str(cwd), stdin=subprocess.DEVNULL,
+                                     stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                     creationflags=subprocess.CREATE_NO_WINDOW)
         with self.log.open("ab") as f:
             for linha in self.proc.stdout:
                 f.write(linha)
@@ -159,7 +161,11 @@ class Trabalho:
                 if self.modo == "reinstalar" and build.exists():
                     _descartar(d / "build.antigo")
                     build.rename(d / "build.antigo")
-                    shutil.copy2(d / ESTADO_ARQ, d / "instalacao.antigo.json") if (d / ESTADO_ARQ).is_file() else None
+                    # O estado ANTERIOR (lido no início): instalacao.json já foi regravado como "em_andamento" aqui.
+                    # Copiar o arquivo restaurava "em_andamento" ao cancelar (REX-LAUNCHER-NATIVE-01).
+                    if anterior.get("estado") == "instalada":
+                        (d / "instalacao.antigo.json").write_text(json.dumps(anterior, ensure_ascii=False, indent=2),
+                                                                   encoding="utf-8")
                     reinstalando, pronto_bm = True, False
                     estado["etapas_ok"] = []
                 elif self.modo in ("retomar", "reparar") and pronto_bm and (build / "native" / "build.ninja").is_file():
@@ -244,7 +250,7 @@ _lock = threading.Lock()
 
 
 def _matar_arvore(pid: int) -> None:
-    subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"], capture_output=True,
+    subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"], stdin=subprocess.DEVNULL, capture_output=True,
                    creationflags=subprocess.CREATE_NO_WINDOW)
 
 
@@ -302,7 +308,7 @@ def _conferir_dependencias(t: Trabalho) -> dict:
         raise RuntimeError(f"A distribuição do launcher está danificada: {len(v['faltando'])} arquivos essenciais faltando e "
                            f"{len(v['alterados'])} alterados (por exemplo {exemplos}). Extraia a distribuição de novo.")
     for nome in ("clang", "cmake", "ninja"):
-        r = subprocess.run([str(rec[nome]), "--version"], capture_output=True, timeout=60,
+        r = subprocess.run([str(rec[nome]), "--version"], stdin=subprocess.DEVNULL, capture_output=True, timeout=60,
                            creationflags=subprocess.CREATE_NO_WINDOW, env=_ambiente_build(rec))
         primeira = r.stdout.decode("utf-8", "replace").strip().splitlines()[:1]
         t._escrever(f"{nome}: {primeira[0] if primeira else '?'} (código {r.returncode})")
@@ -384,7 +390,8 @@ def verificar_instalacao(d: Path) -> dict:
         if anterior and anterior != elf_sha:
             problemas.append("o executável do jogo extraído foi alterado")
         try:
-            r = subprocess.run([str(b / "native" / "ps2run.exe"), "--help"], capture_output=True, timeout=30,
+            r = subprocess.run([str(b / "native" / "ps2run.exe"), "--help"], stdin=subprocess.DEVNULL,
+                               capture_output=True, timeout=30,
                                creationflags=subprocess.CREATE_NO_WINDOW)
             if r.returncode in (0xC0000135, -1073741515, 0xC000007B, -1073741701):
                 problemas.append("o executável não abre: DLL ausente ou incompatível")

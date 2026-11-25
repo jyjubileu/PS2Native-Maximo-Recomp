@@ -1,2 +1,6 @@
 data/
 __pycache__/
+nativo/saida/
+# O .gitignore da raiz ignora *.png (quadros e capturas do jogo). Os PNGs do kit do launcher fazem parte da interface
+# aprovada e precisam estar no Git (REX-LAUNCHER-NATIVE-01).
+!ui/assets/*.png

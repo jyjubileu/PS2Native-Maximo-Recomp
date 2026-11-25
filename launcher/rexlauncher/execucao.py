@@ -21,7 +21,8 @@ def jogo_aberto() -> bool:
     try:  # o jogo também pode ter sido aberto fora do launcher
         # bytes: a saída do tasklist vem na página de código do console (cp850 em pt-BR), não em UTF-8
         saida = subprocess.run(["tasklist", "/FI", "IMAGENAME eq ps2run.exe", "/NH"],
-                               capture_output=True, timeout=5, creationflags=subprocess.CREATE_NO_WINDOW).stdout
+                               stdin=subprocess.DEVNULL, capture_output=True, timeout=5,
+                               creationflags=subprocess.CREATE_NO_WINDOW).stdout
         return b"ps2run.exe" in (saida or b"")
     except (OSError, subprocess.SubprocessError):
         return False
@@ -65,7 +66,7 @@ def iniciar(simular: bool = False) -> dict:
     with _log.open("w", encoding="utf-8") as f:
         f.write("# comando: " + subprocess.list2cmdline(cmd) + "\n")
     saida = _log.open("a", encoding="utf-8")
-    _proc = subprocess.Popen(cmd, env=env, cwd=str(Path(cmd[0]).parent), stdout=saida,
+    _proc = subprocess.Popen(cmd, env=env, cwd=str(Path(cmd[0]).parent), stdin=subprocess.DEVNULL, stdout=saida,
                              stderr=subprocess.STDOUT, creationflags=subprocess.CREATE_NO_WINDOW)
     return {"iniciado": True, "pid": _proc.pid, "log": str(_log)}
 

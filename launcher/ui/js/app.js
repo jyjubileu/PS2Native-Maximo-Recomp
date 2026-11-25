@@ -7,14 +7,51 @@ const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 let E = null;            // último estado recebido do backend
 let timerEstado = null;
 
-// ---------- escala do canvas 1670×894 ----------
+// ---------- janela própria (MaximoReX-Launcher.exe, WebView2) ----------
+const HOST = window.chrome && window.chrome.webview ? window.chrome.webview : null;
+if (HOST) {
+  document.body.classList.add("nativo");
+  $("#barra-titulo").hidden = false;
+  $("#jan-minimizar").onclick = () => HOST.postMessage("minimizar");
+  $("#jan-maximizar").onclick = () => HOST.postMessage("maximizar");
+  $("#jan-fechar").onclick = () => pedirFechar();
+  HOST.addEventListener("message", (e) => {
+    const m = String(e.data);
+    if (m === "pedido-fechar") pedirFechar();
+    else if (m === "janela:maximizada" || m === "janela:normal") {
+      document.body.classList.toggle("maximizada", m === "janela:maximizada");
+      $("#jan-maximizar").setAttribute("aria-label", m === "janela:maximizada" ? "Restaurar" : "Maximizar");
+    }
+  });
+}
+
+// Fechar a janela: com instalação em andamento, pergunta e cancela de forma limpa (pode ser retomada). O jogo continua.
+async function pedirFechar() {
+  HOST.postMessage("fechar-aguardando");
+  const inst = E && E.instalacao && E.instalacao.instalacao;
+  if (inst && inst.situacao === "em_andamento") {
+    if (!confirm("Uma instalação está em andamento. Fechar o launcher agora interrompe a instalação; ela poderá ser " +
+                 "retomada depois. Fechar mesmo assim?")) {
+      HOST.postMessage("fechar-cancelado");
+      return;
+    }
+    try { await api("/api/instalacao/cancelar", {}); } catch { /* o backend cancela de novo ao sair */ }
+  }
+  HOST.postMessage("fechar");
+}
+
+// ---------- escala do canvas 1670×894 (na janela própria, 1670×942 com a barra de título do kit) ----------
 function ajustarEscala() {
-  const s = Math.min(innerWidth / 1670, innerHeight / 894);
+  const alturaBase = HOST ? 942 : 894;
+  const s = Math.min(innerWidth / 1670, innerHeight / alturaBase);
+  document.documentElement.style.setProperty("--s", s);
+  const barra = HOST ? 48 * s : 0;
   const tela = $("#tela");
-  tela.style.transform = `translate(${(innerWidth - 1670 * s) / 2}px, ${(innerHeight - 894 * s) / 2}px) scale(${s})`;
+  tela.style.transform = `translate(${(innerWidth - 1670 * s) / 2}px, ${barra + (innerHeight - alturaBase * s) / 2}px) scale(${s})`;
 }
 addEventListener("resize", ajustarEscala);
 ajustarEscala();
+if (HOST) HOST.postMessage("pronto");
 
 // ---------- API ----------
 async function api(rota, corpo) {
@@ -184,7 +221,7 @@ function renderInstalador(inst) {
   if (["interrompida", "falhou"].includes(inst.situacao) && inst.rotulo) msg += ` Etapa: ${inst.rotulo}.`;
   if (inst.erro && !ok) msg += " " + inst.erro;
   if (inst.aviso) msg += " " + inst.aviso;
-  if (!inst.disponivel) msg = "Instalação disponível só na distribuição do launcher (MaximoReX-Launcher.cmd da pasta do programa).";
+  if (!inst.disponivel) msg = "Instalação disponível só na distribuição do launcher (MaximoReX-Launcher.exe da pasta do programa).";
   const el = $("#j-inst-estado");
   el.className = "iso-estado " + cls;
   el.textContent = msg;

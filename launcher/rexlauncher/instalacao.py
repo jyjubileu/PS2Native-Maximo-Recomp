@@ -23,7 +23,7 @@ def estado() -> dict:
 
     pendencias = []
     if not inst["disponivel"]:
-        pendencias.append("Abra o launcher pela distribuição (MaximoReX-Launcher.cmd da pasta do programa).")
+        pendencias.append("Abra o launcher pela distribuição (MaximoReX-Launcher.exe da pasta do programa).")
     if st_iso.get("estado") != "verificada":
         pendencias.append("Selecione e verifique a ISO PAL SLES_517.59.")
     if inst["situacao"] == "em_andamento":

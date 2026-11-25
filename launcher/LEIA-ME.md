@@ -1,4 +1,4 @@
-# Maximo ReX Launcher (v0.2.0, experimental)
+# Maximo ReX Launcher (v0.3.0, experimental)
 
 Launcher do Maximo ReX com o visual aprovado (kit V1 da Duda). Instala o jogo a partir da **sua** ISO PAL
 (SLES_517.59): a fonte da Base 3 é compilada nesta máquina. A distribuição não contém a ISO, arquivos extraídos do disco
@@ -6,14 +6,18 @@ nem gravações de memória do jogo.
 
 ## Requisitos
 
-Windows 10/11 64 bits com o Microsoft Edge (já vem no Windows) e ~1,5 GB livres (1 GB do programa + ~130 MB do jogo
-instalado + margem). Não precisa instalar Python, Git, compilador nem SDK: tudo vem na pasta.
+Windows 10/11 64 bits com o Microsoft Edge WebView2 Runtime (já vem no Windows 11 e nos Windows 10 atualizados) e
+~1,5 GB livres (1 GB do programa + ~130 MB do jogo instalado + margem). Não precisa instalar Python, Git, compilador nem
+SDK: tudo vem na pasta. Funciona offline.
 
 ## Como abrir
 
-Dê dois cliques em `MaximoReX-Launcher.cmd` na pasta da distribuição. Ele usa o Python que vem em `ferramentas\python`
-e abre a interface numa janela do Microsoft Edge em modo app. Preferências e logs do launcher ficam em
-`%LOCALAPPDATA%\MaximoReX\Launcher`.
+Dê dois cliques em **`MaximoReX-Launcher.exe`** na pasta da distribuição. A janela é própria: barra de título do kit,
+minimizar, maximizar/restaurar, fechar, arrastar e redimensionar, sem abrir o navegador. Preferências e logs do launcher
+ficam em `%LOCALAPPDATA%\MaximoReX\Launcher`.
+
+Sem o WebView2 Runtime, o exe oferece a página oficial de download da Microsoft ou o **modo compatível** (janela do
+Microsoft Edge, como na v0.2.1), que também pode ser aberto por `MaximoReX-Launcher (modo compatível).cmd`.
 
 ## Instalar
 
@@ -27,8 +31,8 @@ interrompida (ou com o launcher fechado no meio); **Reinstalar** recompila do ze
 nova termina. A pasta `saves\` (Memory Card e `rex-settings.ini`) nunca é alterada pelo instalador. Nada é apagado: builds
 incompletas ou substituídas vão para `<pasta>\descartadas\`, que você pode apagar quando quiser.
 
-O servidor do launcher fecha sozinho uns 3 minutos depois que a janela é fechada. Se o jogo estiver aberto, ele continua
-rodando.
+Fechar o launcher não fecha o jogo. Se houver uma instalação em andamento, o launcher pergunta antes; ela é interrompida de
+forma limpa e pode ser retomada.
 
 ## O que funciona
 
@@ -63,12 +67,15 @@ Esses itens aparecem na interface como **EM DESENVOLVIMENTO** e não fazem nada:
 ## Arquivos
 
 ```
-MaximoReX-0.2.0\           distribuição (gerada por launcher\empacotar.py na bancada)
-  MaximoReX-Launcher.cmd   atalho de abertura
+MaximoReX-0.3.0\           distribuição (gerada por launcher\empacotar.py na bancada)
+  MaximoReX-Launcher.exe   janela própria (Win32 + WebView2)
+  WebView2Loader.dll       carregador do WebView2 (SDK da Microsoft; licença em WebView2-LICENSE.txt)
+  MaximoReX-Launcher (modo compatível).cmd   janela do Edge, sem WebView2
   ferramentas\             python, llvm-mingw (clang), cmake, ninja
   runtime\                 fonte da tag maximo-rex-base-3 + third_party, PNACH 16:9, entries.txt, manifesto.json
   launcher\
-    launcher.py            entrada: servidor local + janela do Edge
+    launcher.py            entrada: servidor local (--nativo: chamado pelo exe; sem opção: modo compatível)
+    nativo\                (só no Git) host.cpp, recursos, ícone e build_nativo.py do exe
     rexlauncher\           backend (só biblioteca padrão do Python)
     ambiente.py            caminhos da distribuição, hash da ISO
     preferencias.py        %LOCALAPPDATA%\MaximoReX\Launcher\launcher-settings.json

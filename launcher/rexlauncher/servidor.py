@@ -44,7 +44,7 @@ if ($d.ShowDialog($dono) -eq 'OK') { [Console]::OutputEncoding=[Text.Encoding]::
 
 
 def _dialogo(script: str) -> str:
-    r = subprocess.run(["powershell", "-NoProfile", "-STA", "-Command", script],
+    r = subprocess.run(["powershell", "-NoProfile", "-STA", "-Command", script], stdin=subprocess.DEVNULL,
                        capture_output=True, timeout=600, creationflags=subprocess.CREATE_NO_WINDOW)
     return r.stdout.decode("utf-8", "replace").strip().lstrip("﻿")
 

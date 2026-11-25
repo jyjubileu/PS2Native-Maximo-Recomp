@@ -38,8 +38,12 @@ def achar_edge() -> str | None:
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--sem-janela", action="store_true")
+    ap.add_argument("--nativo", action="store_true",
+                    help="chamado pelo MaximoReX-Launcher.exe: imprime a URL e encerra quando o stdin fecha")
     ap.add_argument("--porta", type=int, default=0)
     args = ap.parse_args()
+    if args.nativo:
+        return nativo(args.porta)
 
     ambiente.LOG_DIR.mkdir(parents=True, exist_ok=True)
     logging.basicConfig(filename=ambiente.LOG_DIR / time.strftime("launcher-%Y%m%d-%H%M%S.log"),
@@ -66,6 +70,51 @@ def main() -> int:
     except KeyboardInterrupt:
         pass
     logging.info("encerrando (janela fechada)")
+    srv.shutdown()
+    return 0
+
+
+def nativo(porta: int) -> int:
+    """Backend da janela própria (REX-LAUNCHER-NATIVE-01). O exe lê a 1ª linha (a URL) do stdout e, ao fechar, fecha o
+    stdin. Sem tempo ocioso: o fim do stdin é o único sinal de saída (também acontece se o exe for encerrado à força)."""
+    import threading
+    from rexlauncher import instalador
+
+    ambiente.LOG_DIR.mkdir(parents=True, exist_ok=True)
+    logging.basicConfig(filename=ambiente.LOG_DIR / time.strftime("launcher-%Y%m%d-%H%M%S-nativo.log"),
+                        level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s", encoding="utf-8")
+    srv = servidor.iniciar(porta)
+    url = f"http://127.0.0.1:{srv.server_address[1]}/?t={servidor.TOKEN}"
+    logging.info("launcher %s (janela própria) em %s", ambiente.LAUNCHER_VERSAO, url.split("?")[0])
+    fim = threading.Event()
+
+    # O pipe do stdin fica só com a thread de vigia; o stdin do processo passa a ser NUL. No Windows, com uma leitura
+    # síncrona pendente num pipe, outro processo que herde o mesmo pipe trava ao consultá-lo (o Python filho faz isso ao
+    # iniciar): foi o que travou o build_maximo.py no 1º teste da janela própria (REX-LAUNCHER-NATIVE-01).
+    import ctypes
+    import msvcrt
+    fd_vigia = os.dup(0)
+    nul = os.open(os.devnull, os.O_RDONLY)
+    os.dup2(nul, 0)
+    ctypes.WinDLL("kernel32").SetStdHandle(-10, msvcrt.get_osfhandle(0))  # STD_INPUT_HANDLE
+
+    def vigiar_stdin():
+        try:
+            while os.read(fd_vigia, 4096):
+                pass
+        except OSError:
+            pass
+        fim.set()
+
+    threading.Thread(target=vigiar_stdin, daemon=True).start()
+    print(url, flush=True)
+    fim.wait()
+    if instalador.em_andamento():
+        # Normalmente a interface já cancelou (pediu confirmação ao jogador). Aqui é a garantia: o estado fica
+        # "interrompida" e a instalação pode ser retomada; nada fica pela metade sem registro.
+        logging.info("janela fechada com instalação em andamento: cancelando de forma limpa")
+        instalador.cancelar()
+    logging.info("encerrando (janela fechada); o jogo, se aberto, continua")
     srv.shutdown()
     return 0
 
