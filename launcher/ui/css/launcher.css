@@ -20,30 +20,48 @@ svg { width: 1em; height: 1em; flex: none; }
 
 /* ---------- cena ---------- */
 .cena > * { position: absolute; pointer-events: none; user-select: none; }
-/* fundo subido 57 px: a lua fica onde está na referência aprovada (atrás do recorte dos inimigos) */
-.cena-fundo { inset: 0; background: var(--fundo) url(../assets/fundo_atmosferico_recriado_sem_ui.png) 0 -105px / 1670px 942px no-repeat; }
+/* O fundo recriado do kit tem uma lua lisa (disco com anel). Ele é deslocado (+320, −40) para essa lua ficar atrás da parte
+   opaca do recorte dos inimigos; a lua visível é a original (.cena-lua). À esquerda, a cor de base e as luzes do .cena-brilho. */
+.cena-fundo { inset: 0; background: #140910 url(../assets/fundo_atmosferico_recriado_sem_ui.png) 320px -40px / 1670px 942px no-repeat; }
+/* Iluminação da referência (REX-LAUNCHER-VISUAL-02): nuvens vermelhas atrás dos personagens, céu azul à direita,
+   brilho vermelho no chão e vinheta. Só luz por CSS; nenhuma arte nova. */
 .cena-brilho { inset: 0;
-  background: radial-gradient(ellipse 520px 300px at 120px 330px, #b3121f55, transparent 70%),
-              radial-gradient(ellipse 700px 120px at 835px 800px, #c0142a40, transparent 70%); }
-.cena-inimigos { left: 1085px; top: 64px; width: 585px; height: 408px; object-fit: cover; object-position: right top;
-  /* a borda esquerda do recorte traz a lua e restos do logo achatado ("ReX", "N"): some na máscara */
-  -webkit-mask-image: linear-gradient(to right, transparent 0, transparent 13%, #000 31%), linear-gradient(to bottom, #000 80%, transparent);
-  -webkit-mask-composite: source-in; mask-image: linear-gradient(to right, transparent 0, transparent 13%, #000 31%), linear-gradient(to bottom, #000 80%, transparent);
-  mask-composite: intersect; }
-.cena-duo { left: 8px; top: 36px; height: 720px; filter: drop-shadow(0 0 18px #0009); }
-.cena-logo { left: 512px; top: 60px; width: 620px; filter: drop-shadow(0 6px 18px #000c); }
-.cena-chao { left: 0; right: 0; bottom: 75px; height: 90px; background: linear-gradient(to top, #e3263f33, transparent); }
+  background: radial-gradient(ellipse 430px 330px at 90px 190px, #c8121c8c, transparent 70%),
+              radial-gradient(ellipse 360px 200px at 330px 40px, #a50f1a66, transparent 72%),
+              radial-gradient(ellipse 300px 260px at 470px 330px, #7a0b1440, transparent 70%),
+              radial-gradient(ellipse 640px 360px at 1270px 110px, #1f3f9a47, transparent 72%),
+              radial-gradient(ellipse 900px 150px at 835px 800px, #c0142a59, transparent 70%),
+              radial-gradient(ellipse 1100px 700px at 835px 420px, transparent 60%, #0000005c 100%); }
+/* Lua e castelo ORIGINAIS: a região x 960–1200, y 105–270 da faixa_hero_completa.png (recorte do kit = linhas 103–520 da
+   referência, em escala 1:1), com borda esfumada. Fica atrás do logo e dos inimigos e longe do escudo achatado da referência.
+   Provisório até existir um fundo de cenário em camadas (pedido à Duda, REX-LAUNCHER-VISUAL-02). */
+.cena-lua { left: 960px; top: 57px; width: 320px; height: 175px;
+  background: url(../assets/faixa_hero_completa.png) -960px -2px / 1670px 418px no-repeat;
+  mask-image: radial-gradient(ellipse 170px 110px at 150px 60px, #000 60%, transparent 100%); }
+/* Recorte dos inimigos (arte aprovada com fundo embutido): a borda esquerda, com restos do logo achatado ("ReX", "N"), some
+   na máscara; o topo é esfumado para tirar a linha clara da 1ª fileira do recorte. */
+.cena-inimigos-caixa { left: 1085px; top: 64px; width: 585px; height: 408px;
+  mask-image: linear-gradient(to bottom, transparent 0, #000 2.5%, #000 80%, transparent); }
+.cena-inimigos { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: right top;
+  mask-image: linear-gradient(to right, transparent 0, transparent 13%, #000 31%); }
+.cena-duo { left: 32px; top: 36px; height: 683px; filter: drop-shadow(0 0 22px #e3263f38) drop-shadow(0 0 10px #0009) saturate(1.06) contrast(1.04); }
+.cena-logo { left: 510px; top: 85px; width: 610px; filter: drop-shadow(0 6px 18px #000c) drop-shadow(0 0 26px #ff3b2a33); }
+.cena-chao { left: 0; right: 0; bottom: 75px; height: 110px; background: linear-gradient(to top, #e3263f47, transparent); }
 .cena > * { transition: opacity .35s ease, transform .35s ease; }
 #tela:not(.pagina-inicio) .cena-logo { opacity: 0; transform: translateY(-14px) scale(.97); }
-#tela:not(.pagina-inicio) .cena-duo, #tela:not(.pagina-inicio) .cena-inimigos { opacity: .22; }
+#tela:not(.pagina-inicio) .cena-duo, #tela:not(.pagina-inicio) .cena-inimigos-caixa, #tela:not(.pagina-inicio) .cena-lua { opacity: .22; }
 
 /* ---------- navegação ---------- */
-.nav { position: absolute; left: 0; top: 0; width: 100%; height: 57px; z-index: 10; display: flex; justify-content: center;
-  gap: 2px; padding-left: 190px; background: linear-gradient(#07080ef2, #07080ee0); border-bottom: 1px solid #7d1529;
-  box-shadow: 0 1px 0 #e3263f33, 0 6px 18px #0008; }
-.aba { position: relative; width: 196px; height: 57px; border: 0; background: none; cursor: pointer; font-size: 21px;
-  display: flex; align-items: center; justify-content: center; gap: 12px; color: #e9e4e6; isolation: isolate; }
-.aba svg { width: 24px; height: 24px; }
+/* Abas como na referência: o grupo começa em x=393, ícone 28 px + texto 23 px, divisórias inclinadas entre as abas. */
+.nav { position: absolute; left: 0; top: 0; width: 100%; height: 57px; z-index: 10; display: flex; justify-content: flex-start;
+  align-items: stretch; padding-left: 399px; background: linear-gradient(#0b0a0bf7, #09090cee);
+  border-bottom: 1px solid #1c1a20; box-shadow: 0 1px 0 #e3263f40, 0 6px 18px #0009; }
+.aba { position: relative; height: 57px; padding: 0 43px; border: 0; background: none; cursor: pointer; font-size: 23px;
+  display: flex; align-items: center; justify-content: center; gap: 14px; color: #ece8ea; isolation: isolate; white-space: nowrap; }
+.aba svg { width: 28px; height: 28px; }
+.aba[data-pagina="jogar"] svg { width: 22px; height: 22px; }
+.sep { flex: none; align-self: center; width: 1.5px; height: 26px; background: #ffffff33; transform: skewX(-28deg); }
+.sep:has(+ .aba[aria-current="page"]), .aba[aria-current="page"] + .sep { opacity: 0; }
 .aba::before, .aba::after { content: ""; position: absolute; inset: 2px -6px 0; z-index: -1; background: center / 100% 100% no-repeat;
   transition: opacity var(--dur) ease; }
 .aba::before { background-image: url(../assets/tab_inactive_430x108.png); opacity: 0; }
@@ -72,30 +90,35 @@ svg { width: 1em; height: 1em; flex: none; }
 .colunas { display: grid; grid-template-columns: 1fr 1fr; gap: 34px; }
 
 /* ---------- botão JOGAR ---------- */
-.botao-jogar { position: absolute; left: 612px; top: 529px; width: 421px; height: 112px; border: 0; cursor: pointer;
+/* Posição da referência: x 622–1048, centro do botão em y 640 (y − 48 no canvas). Brilho neon vermelho por drop-shadow. */
+.botao-jogar { position: absolute; left: 622px; top: 535px; width: 426px; height: 114px; border: 0; cursor: pointer;
   background: url(../assets/btn_play_normal_870x232.png) center / 100% 100% no-repeat;
   /* o triângulo faz parte do PNG do botão; o texto começa depois dele */
-  display: flex; align-items: center; justify-content: flex-start; padding: 0 0 4px 178px;
-  font: bold 50px var(--serif); letter-spacing: 1px; color: #fff; text-shadow: 0 3px 6px #000c;
+  display: flex; align-items: center; justify-content: flex-start; padding: 0 0 4px 182px;
+  font: bold 54px var(--serif); letter-spacing: 1px; color: #fff; text-shadow: 0 3px 6px #000c, 0 0 18px #ff9aa455;
+  filter: drop-shadow(0 0 10px #ff1e3c99) drop-shadow(0 0 26px #e3263f55);
   transition: transform var(--dur) ease, filter var(--dur) ease; }
-.botao-jogar:hover { background-image: url(../assets/btn_play_hover_870x232.png); transform: scale(1.025); filter: drop-shadow(0 0 14px #ff2d4a66); }
+.botao-jogar:hover { background-image: url(../assets/btn_play_hover_870x232.png); transform: scale(1.025);
+  filter: drop-shadow(0 0 14px #ff2d4acc) drop-shadow(0 0 34px #e3263f77); }
 .botao-jogar:active { background-image: url(../assets/btn_play_pressed_870x232.png); transform: scale(.985); }
 .botao-jogar:focus-visible { outline: 2px solid #ffd1d7; outline-offset: -14px; }
-.botao-jogar[aria-disabled="true"] { filter: grayscale(.55) brightness(.8); }
+.botao-jogar[aria-disabled="true"] { filter: saturate(.6) brightness(.72); }
 .botao-jogar[aria-disabled="true"]:hover { transform: none; }
 .botao-jogar-p { position: static; width: 300px; height: 80px; font-size: 34px; padding-left: 127px; margin-top: 10px; }
-.estado-jogar { position: absolute; left: 560px; top: 639px; width: 525px; text-align: center; font-size: 14px; color: var(--apagado);
-  text-shadow: 0 1px 3px #000; }
+/* Linha de situação (função do launcher, não está na referência): uma linha discreta entre o botão e o lema. */
+.estado-jogar { position: absolute; left: 572px; top: 644px; width: 526px; text-align: center; font-size: 13px; color: var(--apagado);
+  text-shadow: 0 1px 3px #000; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .estado-jogar.ok { color: #8fe3a5; } .estado-jogar.alerta { color: #ffc874; }
-.lema { position: absolute; left: 560px; top: 672px; width: 525px; text-align: center; font-family: var(--serif); color: #f3e6dc;
+.lema { position: absolute; left: 572px; top: 685px; width: 526px; text-align: center; font-family: var(--serif); color: #f3e6dc;
   text-shadow: 0 3px 9px #000; }
-.lema-1 { font-size: 21px; letter-spacing: 4.2px; padding-bottom: 12px; border-bottom: 1px solid; border-image: linear-gradient(90deg, transparent, #e3263f, transparent) 1; }
-.lema-2 { font-size: 16px; letter-spacing: 3.4px; margin-top: 14px; }
+.lema-1 { font-size: 21px; letter-spacing: 3.6px; padding-bottom: 10px; border-bottom: 2px solid;
+  border-image: linear-gradient(90deg, transparent 0, #c8102a 12%, #ff3348 50%, #c8102a 88%, transparent) 1; }
+.lema-2 { font-size: 16px; letter-spacing: 3.4px; margin-top: 3px; }
 .lema-2 i { font-style: normal; margin: 0 18px; } .lema-2 b { font-weight: normal; font-size: 23px; letter-spacing: 1px; }
 
 /* ---------- cartão da versão ---------- */
-.cartao-versao { position: absolute; left: 25px; top: 642px; width: 527px; height: 154px; display: flex; gap: 18px; padding: 15px 18px 15px 17px;
-  background: url(../assets/card_update_1060x312.png) center / 100% 100% no-repeat; }
+.cartao-versao { position: absolute; left: 28px; top: 652px; width: 529px; height: 155px; display: flex; gap: 18px; padding: 15px 18px 15px 15px;
+  background: url(../assets/card_update_1060x312.png) center / 100% 100% no-repeat; filter: drop-shadow(0 0 10px #e3263f40); }
 .cartao-miniatura { width: 212px; height: 126px; flex: none; border-radius: 6px; border: 1px solid #ffffff22;
   background: url(../assets/cartao_atualizacao_referencia.png) -19px -22px / 530px 158px no-repeat; }
 .cartao-texto { min-width: 0; }
@@ -106,17 +129,23 @@ svg { width: 1em; height: 1em; flex: none; }
 .link-vermelho:hover { color: #ff7a88; text-decoration: underline; }
 
 /* ---------- painel de configurações ---------- */
-.painel-config { position: absolute; left: 1090px; top: 468px; width: 536px; height: 328px; padding: 14px 22px 0 24px;
-  background: url(../assets/panel_settings_1080x656.png) center / 100% 100% no-repeat; }
-.painel-config h2 { display: flex; align-items: center; gap: 12px; margin: 0 0 6px; font-size: 21px; font-weight: 500;
-  padding-bottom: 9px; border-bottom: 1px solid #ffffff1c; }
-.painel-config h2 svg { width: 24px; height: 24px; }
+/* Medidas da referência: moldura x 1107–1647, y 526–853; linhas a cada 44 px a partir de y 601; ícones em x 1140,
+   rótulos em x 1195; seletores 277×34 e chaves 56×30 alinhados em x 1625. */
+.painel-config { position: absolute; left: 1107px; top: 478px; width: 540px; height: 328px; padding: 0 22px 0 33px;
+  background: url(../assets/panel_settings_1080x656.png) center / 100% 100% no-repeat; filter: drop-shadow(0 0 10px #e3263f59); }
+.painel-config h2 { display: flex; align-items: center; gap: 14px; height: 53px; margin: 0 0 0 -8px; font-size: 23px; font-weight: 500;
+  border-bottom: 1px solid #ffffff14; }
+.painel-config h2 svg { width: 26px; height: 26px; }
 .linha { display: flex; align-items: center; gap: 0; height: 44px; border-bottom: 1px solid #ffffff12; font-size: 16.5px; }
 .linha > svg { width: 24px; height: 24px; margin: 0 22px 0 6px; color: #e8e3e5; }
 .linha > :is(label, span) { flex: 1; }
+.painel-config .linha { font-size: 18px; }
+.painel-config .linha > svg { width: 28px; height: 28px; margin: 0 27px 0 0; }
+.painel-config select { width: 277px; height: 34px; font-size: 18px; border-radius: 8px; background-color: #1b1c24; border-color: #6c6a72; }
+.painel-config .chave { width: 56px; height: 30px; border-radius: 15px; }
 .linha-saves { border-bottom: 0; height: 40px; }
-.caminho-saves { display: flex; margin-left: 58px; height: 34px; border: 1px solid #6a6670; border-radius: 6px; background: #12131bcc; }
-.caminho-saves span { flex: 1; padding: 6px 12px; font-size: 14.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.caminho-saves { display: flex; margin-left: 55px; height: 37px; border: 1px solid #6a6670; border-radius: 7px; background: #12131bcc; }
+.caminho-saves span { flex: 1; padding: 7px 12px; font-size: 17px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .caminho-saves button { width: 46px; border: 0; border-left: 1px solid #6a6670; background: none; cursor: pointer; font-size: 20px; }
 .caminho-saves button:hover { background: #ffffff14; }
 select { height: 32px; width: 272px; padding: 0 34px 0 14px; border: 1px solid #77737b; border-radius: 6px; cursor: pointer;
@@ -176,8 +205,8 @@ select:disabled { opacity: .5; cursor: not-allowed; }
 
 /* ---------- rodapé ---------- */
 .rodape { position: absolute; left: 0; bottom: 0; width: 100%; height: 75px; z-index: 10; display: flex; align-items: center;
-  justify-content: space-between; padding: 0 30px; background: #0a0910f5; border-top: 1px solid #b51a2c; color: #d8d0d4; font-size: 18px;
-  box-shadow: 0 -1px 0 #e3263f40, 0 -8px 24px #e3263f22; }
+  justify-content: space-between; padding: 0 30px; background: linear-gradient(#0c0809f7, #0a0708fa); border-top: 2px solid #d2101e;
+  color: #d8d0d4; font-size: 18px; box-shadow: 0 -2px 6px #e3263fb3, 0 -10px 28px #e3263f4d; }
 .links { display: flex; gap: 22px; }
 .links button { display: flex; align-items: center; gap: 12px; border: 0; background: none; cursor: pointer; font-size: 18px; padding: 6px 8px;
   border-radius: 6px; transition: color var(--dur), background var(--dur); }
@@ -200,15 +229,16 @@ select:disabled { opacity: .5; cursor: not-allowed; }
 /* ---------- barra de título (janela própria, REX-LAUNCHER-NATIVE-01) ---------- */
 /* Altura e conteúdo acompanham a escala do canvas (--s), como o resto da referência 1670x942. */
 .barra-titulo { position: fixed; left: 0; top: 0; right: 0; z-index: 50; height: calc(48px * var(--s, 1)); display: flex;
-  align-items: center; background: #0b0c12; border-bottom: 1px solid #4c2630; user-select: none;
-  app-region: drag; -webkit-app-region: drag; }
+  align-items: center; background: linear-gradient(90deg, #090909, #111113 50%, #0d0d0f); border-bottom: 1px solid #1f1d22;
+  user-select: none; app-region: drag; -webkit-app-region: drag; }
 .barra-titulo[hidden] { display: none; }
-.barra-titulo > img { width: calc(34px * var(--s, 1)); height: calc(34px * var(--s, 1)); margin: 0 calc(12px * var(--s, 1)) 0 calc(16px * var(--s, 1)); }
-.barra-titulo-texto { flex: 1; font-size: calc(21px * var(--s, 1)); color: #f2eeee; letter-spacing: .2px; white-space: nowrap; }
+/* Elmo recortado da referência aprovada (52x48, com o fundo da barra). Provisório até a Duda entregar o ícone em RGBA. */
+.barra-titulo > img { width: calc(52px * var(--s, 1)); height: calc(48px * var(--s, 1)); margin: 0 calc(15px * var(--s, 1)) 0 calc(18px * var(--s, 1)); }
+.barra-titulo-texto { flex: 1; font-size: calc(22px * var(--s, 1)); color: #f4f1f1; letter-spacing: .2px; white-space: nowrap; }
 .controles-janela { display: flex; height: 100%; app-region: no-drag; -webkit-app-region: no-drag; }
 .controles-janela button { width: calc(58px * var(--s, 1)); height: 100%; border: 0; background: none; color: #e8e4e6;
   display: grid; place-items: center; transition: background var(--dur); }
-.controles-janela svg { width: calc(12px * var(--s, 1)); height: calc(12px * var(--s, 1)); }
+.controles-janela svg { width: calc(17px * var(--s, 1)); height: calc(17px * var(--s, 1)); stroke-width: 1.1; }
 .controles-janela button:hover { background: #ffffff18; }
 .controles-janela .fechar:hover { background: #c42b1c; color: #fff; }
 .controles-janela button:focus-visible { outline: 1px solid #ffd1d7; outline-offset: -3px; }

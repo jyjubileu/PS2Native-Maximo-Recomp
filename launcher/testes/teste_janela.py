@@ -40,9 +40,14 @@ def sha(p):
     return hashlib.sha256(Path(p).read_bytes()).hexdigest()
 
 
+LANCADOS = set()  # PIDs do exe do launcher e dos processos dele vistos no teste (evidência para a origem do Edge)
+
+
 def abrir():
     p = subprocess.Popen([str(EXE)], env=ENV, cwd=str(BASE))
+    LANCADOS.add(p.pid)
     h = J.janela()
+    LANCADOS.update(J.descendentes(p.pid))
     c = J.CDP(PORTA)
     c.cmd("Page.enable")  # sem isso os diálogos (confirm) não chegam ao teste
     esperar(c, "typeof E !== 'undefined' && E !== null && !!E.instalacao", 30)
@@ -91,6 +96,28 @@ def edge_convencional():
     return {pid for pid, v in J.processos().items() if v[0].lower() == "msedge.exe"}
 
 
+def origem_edge(pid, procs, antes):
+    """Sobe a árvore de processos de um msedge.exe novo. 'launcher' se a cadeia passa por um processo do launcher
+    (PID registrado no teste ou linha de comando com a pasta da distribuição); 'usuario' se a cadeia chega a um
+    Edge que já existia antes do teste ou a um processo vivo alheio ao launcher (ex.: explorer.exe); 'indeterminado'
+    se a cadeia se perde num pai que já terminou e não é do launcher (conta como falha)."""
+    cadeia, atual, visto = [], pid, set()
+    while atual in procs and atual not in visto:
+        visto.add(atual)
+        nome, ppid, cmd = procs[atual]
+        cadeia.append(f"{nome}:{atual}")
+        if atual in LANCADOS or str(DIST).lower() in cmd.lower():
+            return "launcher", cadeia
+        if atual != pid and nome.lower() == "msedge.exe" and atual in antes:
+            return "usuario", cadeia
+        if nome.lower() != "msedge.exe":
+            return "usuario", cadeia
+        atual = ppid
+    if atual in LANCADOS:
+        return "launcher", cadeia + [f"(pai {atual} do launcher, já encerrado)"]
+    return "indeterminado", cadeia + [f"(pai {atual} encerrado)"]
+
+
 edge_antes = edge_convencional()
 t0 = time.time()
 
@@ -98,7 +125,7 @@ t0 = time.time()
 p, h, c = abrir()
 ok(h and J.titulo(h) == "Maximo ReX Launcher", f"janela própria aberta pelo exe em {time.time() - t0:.1f} s")
 ok(c.js("document.body.classList.contains('nativo') && !$('#barra-titulo').hidden"), "barra de título do kit visível")
-ok("v0.3.0" in c.js("$('#rodape-versao').textContent"), "versão 0.3.0 no rodapé")
+ok("v0.3.1" in c.js("$('#rodape-versao').textContent"), "versão 0.3.1 no rodapé")
 filhos = J.descendentes(p.pid)
 nomes = sorted({v[0].lower() for v in filhos.values()})
 ok("python.exe" in nomes and "msedgewebview2.exe" in nomes and "msedge.exe" not in nomes,
@@ -257,7 +284,14 @@ time.sleep(2)
 ok(not (set(filhos) & set(J.processos())), "nenhum processo do launcher ficou para trás")
 
 # ---------- 15. navegador convencional e logs ----------
-ok(not (edge_convencional() - edge_antes), "o Microsoft Edge convencional não foi aberto em nenhum momento")
+_procs = J.processos()
+_novos = {pid: origem_edge(pid, _procs, edge_antes) for pid, v in _procs.items()
+          if v[0].lower() == "msedge.exe" and pid not in edge_antes}
+_suspeitos = {pid: o for pid, o in _novos.items() if o[0] != "usuario"}
+_do_usuario = sum(1 for o in _novos.values() if o[0] == "usuario")
+ok(not _suspeitos, "o Microsoft Edge convencional não foi aberto pelo launcher"
+   + (f" ({_do_usuario} processo(s) msedge.exe novos são do Edge do usuário)" if _do_usuario else "")
+   + (f": {_suspeitos}" if _suspeitos else ""))
 logs = list((BASE / "dados" / "logs").glob("launcher-*-nativo.log"))
 ok(len(logs) >= 3, f"logs do backend gravados ({len(logs)} sessões)")
 

@@ -11,7 +11,7 @@ from pathlib import Path
 LAUNCHER_DIR = Path(__file__).resolve().parent.parent  # .../launcher
 UI_DIR = LAUNCHER_DIR / "ui"
 
-LAUNCHER_VERSAO = "0.3.0"
+LAUNCHER_VERSAO = "0.3.1"
 LAUNCHER_CANAL = "experimental"
 
 # ISO PAL SLES_517.59 (CRC 86E533E0), registrada em reference\expected.json da bancada.
