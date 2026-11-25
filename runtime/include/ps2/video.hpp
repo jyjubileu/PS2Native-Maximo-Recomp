@@ -19,9 +19,12 @@ inline constexpr std::uint32_t kVideoDualMotionFields = 1u << 7;
 // At most one output-resolution GPU filter is selected.
 inline constexpr std::uint32_t kVideoFXAA = 1u << 8;
 inline constexpr std::uint32_t kVideoSMAA = 1u << 9;
+// bit 17: after a reduction (the internal picture bigger than the window), sharpen the reduced picture the way the sharp look
+// sharpens an enlargement. Only acts with the sharp look (bit 2) and when no CAS is chosen; the picture is the same without it.
 // Bits 10–16 hold the effective CAS strength from 0 to 100 percent.
 inline constexpr unsigned kVideoCasShift = 10;
 inline constexpr std::uint32_t kVideoCasMask = 127u << kVideoCasShift;
+inline constexpr std::uint32_t kVideoSharpReduction = 1u << 17;
 void set_video_options(std::uint32_t options);
 std::uint32_t video_options();
 }

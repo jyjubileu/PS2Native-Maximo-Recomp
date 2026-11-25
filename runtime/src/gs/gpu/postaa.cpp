@@ -1,6 +1,7 @@
 #include "postaa.hpp"
 
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <initializer_list>
 
@@ -31,13 +32,26 @@ WGPUTextureView g_aa_result_linear = nullptr;
 WGPUSampler g_bilinear = nullptr;
 WGPUShaderModule g_shader = nullptr;
 WGPURenderPipeline g_fxaa[2]{}, g_smaa[2]{};
-WGPURenderPipeline g_find_edges = nullptr, g_find_weights = nullptr, g_aa = nullptr, g_cas = nullptr;
+WGPURenderPipeline g_find_edges = nullptr, g_find_weights = nullptr, g_aa = nullptr, g_cas = nullptr, g_reduce_sharpen = nullptr;
 WGPUBindGroup g_edge_inputs = nullptr, g_weight_inputs = nullptr, g_aa_inputs = nullptr, g_cas_inputs = nullptr;
 WGPUBuffer g_cas_params = nullptr;
 Mode g_mode = Mode::off;
 std::uint32_t g_width = 0, g_height = 0;
 unsigned g_cas_strength = 0;
 bool g_cas_active = false, g_ready = false;
+// Second pass after a reduction (stage 11B): the contrast-adaptive sharpening of the sharp look, applied to the reduced picture.
+// It takes the place of CAS (`g_cas_active` is true for either); prepare() chooses, `g_sharp_reduce` marks which one runs.
+bool g_sharp_reduce = false;
+constexpr float kReduceSharpness = 0.14f;  // same as SHARPNESS in blit.wgsl (sharp_scene)
+
+float reduce_sharpness() {
+    static const float value = [] {  // PS2_SHARP_REDUCTION_AMOUNT=<percent> tunes it for a test (default 14, at most 24: at 25 the divisor can reach zero)
+        const char *v = std::getenv("PS2_SHARP_REDUCTION_AMOUNT");
+        const float percent = v ? static_cast<float>(std::atof(v)) : kReduceSharpness * 100.0f;
+        return percent < 0.0f ? 0.0f : percent > 24.0f ? 0.24f : percent / 100.0f;
+    }();
+    return value;
+}
 constexpr auto kTargetUsage = WGPUTextureUsage_RenderAttachment | WGPUTextureUsage_TextureBinding;
 
 Image make_image(WGPUDevice device, WGPUTextureFormat format, WGPUTextureUsage usage,
@@ -186,7 +200,12 @@ bool build(WGPUDevice device, WGPUQueue queue, WGPUTextureFormat output) {
         input = g_aa_result_linear;
         if (!g_aa_result.view || !input) return false;
     }
-    if (!g_cas) g_cas = pipeline(device, output, "cas_sharpen");
+    if (g_sharp_reduce) {
+        if (!g_reduce_sharpen) g_reduce_sharpen = pipeline(device, output, "reduce_sharpen");
+    } else if (!g_cas) {
+        g_cas = pipeline(device, output, "cas_sharpen");
+    }
+    const auto second = g_sharp_reduce ? g_reduce_sharpen : g_cas;
     if (!g_cas_params) {
         WGPUBufferDescriptor desc = WGPU_BUFFER_DESCRIPTOR_INIT;
         desc.label = view("CAS constants");
@@ -199,11 +218,21 @@ bool build(WGPUDevice device, WGPUQueue queue, WGPUTextureFormat output) {
     constants.binding = 8;
     constants.buffer = g_cas_params;
     constants.size = 16;
-    g_cas_inputs = bind(device, g_cas, {texture(7, input), constants});
+    // the sharpening reads the picture's own codes (the blit works on them); CAS reads linear light through the sRGB view
+    if (g_sharp_reduce) input = g_mode == Mode::off ? g_scene.view : g_aa_result.view;
+    g_cas_inputs = bind(device, second, {texture(7, input), constants});
     return g_cas_inputs != nullptr;
 }
 
 void set_cas_strength(WGPUQueue queue, unsigned percent) {
+    if (g_sharp_reduce) {
+        percent = 1000;  // not a CAS strength: the amount written is the sharpening's
+        if (g_cas_strength == percent) return;
+        g_cas_strength = percent;
+        const float constants[4] = {-reduce_sharpness(), 0.0f, 0.0f, 0.0f};
+        wgpuQueueWriteBuffer(queue, g_cas_params, 0, constants, sizeof constants);
+        return;
+    }
     if (g_cas_strength == percent) return;
     g_cas_strength = percent;
     // CasSetup const1[0]. At 1:1, CasFilter does not use the scaling constants.
@@ -236,17 +265,21 @@ void render(WGPUCommandEncoder encoder, Image output, WGPURenderPipeline pipelin
 }  // namespace
 
 bool prepare(WGPUDevice device, WGPUQueue queue, WGPUTextureFormat output,
-             std::uint32_t width, std::uint32_t height, Mode mode, unsigned cas_strength) {
+             std::uint32_t width, std::uint32_t height, Mode mode, unsigned cas_strength, bool sharp_reduce) {
     if (!width || !height) {
         mode = Mode::off;
         cas_strength = 0;
+        sharp_reduce = false;
     }
-    const bool cas = cas_strength > 0;
+    if (cas_strength > 0) sharp_reduce = false;  // a CAS the user chose wins over the automatic sharpening
+    const bool cas = cas_strength > 0 || sharp_reduce;
     const bool filtering = mode != Mode::off || cas;
-    if (mode != g_mode || cas != g_cas_active || (filtering && (width != g_width || height != g_height))) {
+    if (mode != g_mode || cas != g_cas_active || sharp_reduce != g_sharp_reduce || (filtering && (width != g_width || height != g_height))) {
         reset_images();
         g_mode = mode;
         g_cas_active = cas;
+        g_sharp_reduce = sharp_reduce;
+        g_cas_strength = 0;
         g_width = width;
         g_height = height;
         g_ready = filtering && build(device, queue, output);
@@ -271,7 +304,7 @@ void process(WGPUCommandEncoder encoder) {
 }
 
 void draw(WGPURenderPassEncoder pass) {
-    if (g_cas_active) fullscreen(pass, g_cas, g_cas_inputs);
+    if (g_cas_active) fullscreen(pass, g_sharp_reduce ? g_reduce_sharpen : g_cas, g_cas_inputs);
     else fullscreen(pass, g_aa, g_aa_inputs);
 }
 

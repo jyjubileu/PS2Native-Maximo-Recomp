@@ -53,6 +53,7 @@ struct Preferences {
     bool cas = false;
     int cas_strength = 30;
     bool area_reduction = false;
+    bool sharp_reduction = true;  // stage 11B: sharpen a reduced picture with the sharp look (F1: "Nitidez na redução")
     int aspect = -1;  // -1 not chosen (4:3), 0 4:3, 1 16:9: only a build that can change the shape in play uses it
     std::string language;  // empty: not chosen; english, french, spanish, german or italian (only a modern boot build uses it)
     bool default_keys = false;

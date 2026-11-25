@@ -122,6 +122,13 @@ int g_look = keymap::kDefaultLook;
 bool g_look_forced = false;
 bool g_current_field_forced = false;
 
+// Stage 11B: sharpening after a reduction. PS2_SHARP_REDUCTION=0|1 wins over `sharp_reduction` in rex-settings.ini (and locks the F1 entry).
+bool sharp_reduction_locked() { return !ps2::os::env("PS2_SHARP_REDUCTION").empty(); }
+bool sharp_reduction_on(const rexsettings::Preferences &p) {
+    const std::string env = ps2::os::env("PS2_SHARP_REDUCTION");
+    return env.empty() ? p.sharp_reduction : env != "0";
+}
+
 void apply_video_options() {
     auto options = static_cast<std::uint32_t>(g_look);
     if (g_settings.current_field) options |= ps2::kVideoCurrentField;
@@ -131,6 +138,7 @@ void apply_video_options() {
         if (g_settings.dual_motion_fields) options |= ps2::kVideoDualMotionFields;
     }
     if (g_settings.area_reduction) options |= ps2::kVideoAreaReduction;
+    if (sharp_reduction_on(g_settings)) options |= ps2::kVideoSharpReduction;
     using rexsettings::AntiAliasing;
     if (g_settings.anti_aliasing == AntiAliasing::fxaa) options |= ps2::kVideoFXAA;
     if (g_settings.anti_aliasing == AntiAliasing::smaa) options |= ps2::kVideoSMAA;
@@ -1255,6 +1263,13 @@ quickmenu::View menu_view(int w, int h) {
                            : "Disponível com apresentação WebGPU.", true, g_gpu_present},
             {Command::cas_strength, "Intensidade do CAS", std::to_string(g_draft.cas_strength) + "%",
              "Ajuste em passos de 5%. 0% equivale a CAS desligado.", true, g_gpu_present && g_draft.cas},
+            {Command::sharp_reduction, "Nitidez na redução", sharp_reduction_locked() ? (sharp_reduction_on(g_draft) ? "Ligado" : "Desligado")
+                                                                                   : g_draft.sharp_reduction ? "Ligado" : "Desligado",
+             sharp_reduction_locked() ? "Controlada por PS2_SHARP_REDUCTION." :
+                 !g_gpu_present ? "Disponível com apresentação WebGPU." :
+                 g_draft.cas ? "Com o CAS ligado, só o CAS aplica nitidez." :
+                 "Realce após reduzir a escala interna para a janela (aspecto nítido). Aplicação imediata.",
+             true, g_gpu_present && !sharp_reduction_locked()},
             {Command::area_reduction, "Redução da janela",
              g_gpu_present && g_draft.area_reduction ? "Por área" : "Suave",
              "Por área usa a cobertura dos texels quando os dois eixos são reduzidos (experimental).",
@@ -1590,6 +1605,7 @@ void menu_command(quickmenu::Selection choice) {
         g_draft.anti_aliasing = static_cast<rexsettings::AntiAliasing>((static_cast<int>(g_draft.anti_aliasing) + step + 3) % 3);
         break;
     case Command::cas: g_draft.cas = !g_draft.cas; break;
+    case Command::sharp_reduction: g_draft.sharp_reduction = !g_draft.sharp_reduction; break;
     case Command::aspect: g_draft.aspect = g_draft.aspect == 1 ? 0 : 1; break;
     case Command::cas_strength: g_draft.cas_strength = std::clamp(g_draft.cas_strength + 5 * step, 0, 100); break;
     case Command::keyboard:

@@ -303,3 +303,25 @@ fn cas_sharpen(in: Vertex) -> @location(0) vec4<f32> {
     let sharpened = (e + (b + d + f + h) * weight) / (1.0 + 4.0 * weight);
     return vec4<f32>(encode_srgb(clamp(sharpened, vec3<f32>(0.0), vec3<f32>(1.0))), 1.0);
 }
+
+// Sharp look after a reduction (stage 11B): the same contrast-adaptive sharpening as sharp_scene in blit.wgsl, on the reduced
+// picture. The source here is bound without the sRGB view, so the loads return the picture's own codes, which are what blit.wgsl
+// works on, and the result goes out unchanged. The neighbours are the screen pixels next to this one; the pixel is pushed away
+// from their average, less where the neighbourhood is already near black or white (so edges do not get halos).
+// cas_constants.x is minus the amount (0.14 as in sharp_scene).
+@fragment
+fn reduce_sharpen(in: Vertex) -> @location(0) vec4<f32> {
+    let size = textureDimensions(cas_source_linear);
+    let p = vec2<i32>(in.uv * vec2<f32>(size));
+    let n = cas_load(p + vec2<i32>( 0, -1), size);
+    let w = cas_load(p + vec2<i32>(-1,  0), size);
+    let c = cas_load(p, size);
+    let e = cas_load(p + vec2<i32>( 1,  0), size);
+    let s = cas_load(p + vec2<i32>( 0,  1), size);
+    let mn = min(min(min(n, s), min(w, e)), c);
+    let mx = max(max(max(n, s), max(w, e)), c);
+    let amp = sqrt(clamp(min(mn, 1.0 - mx) / max(mx, vec3<f32>(0.0001)), vec3<f32>(0.0), vec3<f32>(1.0)));
+    let k = cas_constants.x * amp;
+    let sharpened = (c + (n + s + w + e) * k) / (1.0 + 4.0 * k);
+    return vec4<f32>(clamp(sharpened, vec3<f32>(0.0), vec3<f32>(1.0)), 1.0);
+}

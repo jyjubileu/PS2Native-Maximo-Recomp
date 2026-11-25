@@ -2236,7 +2236,11 @@ void submit(WGPUTextureView present_view = nullptr) {
         const auto cas_strength = std::min((video & kVideoCasMask) >> kVideoCasShift, 100u);
         const auto dw = static_cast<std::uint32_t>(vw), dh = static_cast<std::uint32_t>(vh);
         const auto compose_scene = mode == aa::Mode::off ? g_blit_cas_scene : g_blit_scene;
-        const bool filtered = compose_scene && aa::prepare(g_device, g_queue, g_surface_format, dw, dh, mode, cas_strength);
+        // Sharp look and a reduction (the same test as compose() in blit.wgsl): sharpen the reduced picture in the second pass.
+        const bool reduced = post::g_blit.width > post::g_blit.out_width + post::g_blit.out_width / 16u ||
+                             post::g_blit.height > post::g_blit.out_height + post::g_blit.out_height / 16u;
+        const bool sharp_reduce = (video & kVideoSharpReduction) && (video & 4u) && reduced;
+        const bool filtered = compose_scene && aa::prepare(g_device, g_queue, g_surface_format, dw, dh, mode, cas_strength, sharp_reduce);
         if (filtered) {
             color.view = aa::scene();
             rd.label = view("AA scene");

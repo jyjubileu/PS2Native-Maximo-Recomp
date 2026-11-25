@@ -134,6 +134,7 @@ bool read_option(Preferences &p, std::string_view key, std::string_view value) {
         return true;
     }
     if (key == "area_reduction") return flag(value, p.area_reduction);
+    if (key == "sharp_reduction") return flag(value, p.sharp_reduction);
     if (key == "language") {
         static constexpr const char *kLanguages[] = {"english", "french", "spanish", "german", "italian"};
         if (std::find(std::begin(kLanguages), std::end(kLanguages), value) == std::end(kLanguages)) return false;
@@ -237,6 +238,7 @@ bool save(const std::string &path, const Preferences &p, std::string &why) {
         << "cas = " << (p.cas ? "on" : "off") << '\n'
         << "cas_strength = " << p.cas_strength << '\n'
         << "area_reduction = " << (p.area_reduction ? "on" : "off") << '\n'
+        << "sharp_reduction = " << (p.sharp_reduction ? "on" : "off") << '\n'
         << "default_keys = " << (p.default_keys ? "on" : "off") << '\n';
     if (p.aspect >= 0) out << "aspect = " << (p.aspect ? "16:9" : "4:3") << '\n';
     if (!p.language.empty()) out << "language = " << p.language << '\n';
