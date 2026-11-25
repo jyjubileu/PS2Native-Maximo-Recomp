@@ -98,9 +98,9 @@ img { image-color: #ffffff; }
 /* ---------- páginas ---------- */
 .pagina { position: absolute; left: 0; top: 0; width: 1670dp; height: 894dp; display: none; }
 /* camadas: cena < barra de navegação e rodapé (10) < duo (11) < conteúdo da página (12) */
-.botao-jogar, .estado-jogar, .lema, .cartao-versao, .painel-config, #pg-outras, #pg-jogar { z-index: 12; }
+.botao-jogar, .estado-jogar, .lema, .cartao-versao, .painel-config, .pagina-cheia { z-index: 12; }
 #tela.pagina-inicio #pg-inicio { display: block; }
-#tela.pagina-jogar #pg-jogar, #tela.pagina-graficos #pg-outras, #tela.pagina-controles #pg-outras, #tela.pagina-mods #pg-outras {
+#tela.pagina-jogar #pg-jogar, #tela.pagina-graficos #pg-graficos, #tela.pagina-controles #pg-controles, #tela.pagina-mods #pg-mods {
 	display: block; }
 .pagina-cheia { left: 150dp; top: 82dp; width: 1370dp; height: 714dp; padding: 30dp 44dp;
 	decorator: ninepatch(painel-moldura, painel-centro, 1.0); }
@@ -289,6 +289,37 @@ input.text.desabilitado { opacity: 0.5; }
 .dialogo-canto.c2 { right: -6dp; top: -6dp; border-right-width: 2dp; border-top-width: 2dp; }
 .dialogo-canto.c3 { left: -6dp; bottom: -6dp; border-left-width: 2dp; border-bottom-width: 2dp; }
 .dialogo-canto.c4 { right: -6dp; bottom: -6dp; border-right-width: 2dp; border-bottom-width: 2dp; }
+
+/* ---------- abas Gráficos, Controles e Mods (REX-NATIVE-03, B3; launcher.css da v0.3.2) ---------- */
+.intro { margin: 0 0 16dp; }
+.grade-opcoes { display: flex; flex-wrap: wrap; justify-content: space-between; }
+.grade-opcoes .linha { width: 621dp; height: 46dp; }
+.grade-opcoes .linha .rotulo { flex: 1; }
+.grade-opcoes select, .grade-opcoes select selectbox { width: 230dp; }
+.somente-leitura .linha { color: #bbb6bc; }
+.somente-leitura .valor { color: #e9e4e6; font-size: 15dp; }
+.tabela { font-size: 14.5dp; }
+.tr { display: flex; border-bottom: 1dp #ffffff10; padding: 4dp 8dp; }
+.tr .td { flex: 1; }
+.tr.th { color: #bbb6bc; border-bottom: 1dp #413740; padding: 6dp 8dp; }
+#c-ajustes .dado .dt { width: 200dp; }
+.futuro-grande { margin: 0; padding: 26dp; font-size: 15dp; }
+.futuro-grande strong { font-size: 20dp; margin-bottom: 8dp; }
+
+/* ---------- navegação por controle e teclado (B3): o destaque só aparece com body.navegando (o mouse o desliga) ---------- */
+.aba, select, .chave, .link, .link-vermelho, .abrir, .botao-jogar, input.text { tab-index: auto; }
+select selectbox option.realce { background-color: #e3263f99; }
+body.navegando .aba:focus { color: #ffffff; }
+body.navegando .aba:focus .aba-fundo.inativa { opacity: 1; }
+body.navegando .aba:focus .aba-fundo { box-shadow: #ff3d52 0 0 0 2dp; }
+body.navegando select:focus, body.navegando input.text:focus { border-color: #f3dca0; box-shadow: #e3263fcc 0 0 16dp 2dp; }
+body.navegando .btn:focus { border-color: #f3dca0; background-color: #2a1c22; box-shadow: #e3263fcc 0 0 16dp 2dp; }
+body.navegando .btn-primario:focus { background-color: #c20d2a; }
+body.navegando .chave:focus { border-radius: 15dp; box-shadow: #f3dca0 0 0 0 2dp, #e3263fcc 0 0 16dp 2dp; }
+body.navegando .link:focus, body.navegando .abrir:focus, body.navegando .link-vermelho:focus { color: #ff7f8e; background-color: #ffffff14; }
+body.navegando .link:focus img { image-color: #ff7f8e; }
+body.navegando .botao-jogar:focus { decorator: image(../ui/assets/btn_play_hover_870x232.png fill); transform: scale(1.025);
+	filter: drop-shadow(#ff2d4acc 0 0 14dp) drop-shadow(#f3dca0aa 0 0 30dp); }
 
 /* .oculto vence as regras de display dos componentes (vem por último) */
 .btn.oculto, .barra.oculto, .inst-progresso.oculto, div.oculto { display: none; }

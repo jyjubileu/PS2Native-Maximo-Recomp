@@ -10,6 +10,8 @@
 //   --python exe, --launcher pasta   backend (padrão: ferramentas\python e launcher\ ao lado do exe, como na distribuição)
 //   --sem-backend      só a parte gráfica (como o protótipo 02)
 //   --clicar id        teste: clica no elemento quando o 1º estado chega (diálogos, modal)
+//   --roteiro-controle a,b,...  teste (B3): joystick virtual do SDL; passos cima baixo esq dir a b lb rb eixo-dir conectar
+//                      desconectar jogo1 jogo0; cada passo escreve "[controle] ..." (foco, aba, lista, diálogo) no stdout
 // A linha "[native] primeira imagem em N ms" vai para o stdout (tempo de abertura).
 #define NOMINMAX
 #define WIN32_LEAN_AND_MEAN
@@ -28,6 +30,7 @@
 #include <functional>
 #include <map>
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <string>
@@ -133,6 +136,8 @@ std::string situacao_texto(const std::string& s) {
 }
 
 void render_jogar();
+void render_config();
+void sincronizar_pads();
 
 void render() {
     if (!g_estado || !g.doc) return;
@@ -155,27 +160,9 @@ void render() {
     const std::string base = inst["base"].str();
     texto("rodape-versao", "Launcher v" + E["launcher"]["versao"].str() + " (" + E["launcher"]["canal"].str() + ")" +
                                (base.empty() ? "" : " · " + base));
-    // painel de configurações (mesmas regras da v0.3.2: travado com o jogo aberto)
-    g_render = true;
-    const json::Valor& v = E["config"]["valores"];
-    for (const char* id : {"sel-aspect", "sel-idioma"})
-        if (auto* s = dynamic_cast<Rml::ElementFormControlSelect*>(el(id))) {
-            const std::string k = s->GetAttribute<Rml::String>("data-chave", "");
-            std::string val = v[k].str();
-            if (val.empty()) val = k == "language" ? "english" : s->GetOption(0) ? s->GetOption(0)->GetAttribute<Rml::String>("value", "") : "";
-            s->SetValue(val);
-            s->SetClass("desabilitado", rodando);
-            if (rodando) s->SetAttribute("disabled", "");
-            else s->RemoveAttribute("disabled");
-        }
-    for (const char* id : {"chave-fullscreen", "chave-sync"})
-        if (auto* c = el(id)) {
-            const std::string k = c->GetAttribute<Rml::String>("data-chave", ""), val = v[k].str();
-            c->SetClass("ligada", k == "sync" ? val != "immediate" : val == c->GetAttribute<Rml::String>("data-on", ""));
-            c->SetClass("desabilitada", rodando);
-        }
-    g_render = false;
+    render_config();  // painel do Início e abas Gráficos, Controles e Mods (B3)
     render_jogar();
+    sincronizar_pads();  // com o jogo aberto, o launcher solta o controle
 }
 
 void atualizar_estado() {
@@ -210,6 +197,12 @@ void jogar() {
     }
     g_back.pedir("/api/jogo/iniciar", "{}", [](bool ok, const json::Valor& d, const std::string& erro) {
         aviso(ok ? "Jogo iniciado (PID " + d["pid"].str() + ")." : erro);
+        if (ok) {
+            json::Valor v;
+            v.tipo = json::Valor::Tipo::booleano, v.b = true;
+            g_E.o["jogo"].o["rodando"] = v;
+            sincronizar_pads();
+        }
         atualizar_estado();
     });
 }
@@ -436,8 +429,404 @@ const char* const kNotas =
     "<li>• Menu F1 com tema medieval; FXAA, SMAA 1x e FidelityFX CAS.</li>"
     "<p>Atualizações automáticas ainda não existem no launcher.</p>";
 
+// ---------- abas Gráficos, Controles e Mods (REX-NATIVE-03, B3; renderConfig do app.js da v0.3.2) ----------
+const std::map<std::string, std::pair<std::string, std::map<std::string, std::string>>> ROTULOS = {
+    {"aspect", {"Proporção", {{"16:9", "16:9 (widescreen)"}, {"4:3", "4:3 (original)"}}}},
+    {"fullscreen", {"Tela cheia", {}}},
+    {"sync", {"Sincronização vertical", {{"auto", "Automática"}, {"fifo", "Ligada (FIFO)"}, {"immediate", "Desligada"}}}},
+    {"language", {"Idioma do jogo", {{"english", "English"}, {"french", "Français"}, {"spanish", "Español"}, {"german", "Deutsch"}, {"italian", "Italiano"}}}},
+    {"renderer", {"Renderizador", {{"auto", "Automático"}, {"dx12", "DirectX 12"}, {"vulkan", "Vulkan"}, {"cpu", "CPU (software)"}}}},
+    {"anti_aliasing", {"Anti-serrilhado", {{"off", "Desligado"}, {"fxaa", "FXAA"}, {"smaa", "SMAA 1x"}}}},
+    {"cas", {"Nitidez FidelityFX CAS", {}}}, {"sharp_reduction", {"Nitidez na redução", {}}}, {"fps", {"Contador de FPS", {}}},
+    {"scale", {"Escala interna", {}}}, {"cas_strength", {"Força do CAS (%)", {}}}, {"look", {"Aparência (look)", {}}},
+    {"sharp_2d", {"Nitidez 2D", {}}}, {"area_reduction", {"Redução por área", {}}},
+};
+const char* const GRAFICOS[] = {"aspect", "fullscreen", "sync", "renderer", "anti_aliasing", "cas", "sharp_reduction", "fps"};
+const char* const SO_F1[] = {"scale", "cas_strength", "look", "sharp_2d", "area_reduction"};  // ordem do ESQUEMA
+const std::pair<const char*, const char*> PAD[] = {
+    {"cross", "✕ Cross"}, {"circle", "○ Circle"}, {"square", "□ Square"}, {"triangle", "△ Triangle"}, {"l1", "L1"}, {"r1", "R1"},
+    {"l2", "L2"}, {"r2", "R2"}, {"l3", "L3"}, {"r3", "R3"}, {"start", "Start"}, {"select", "Select"}, {"up", "Direcional ↑"},
+    {"down", "Direcional ↓"}, {"left", "Direcional ←"}, {"right", "Direcional →"}};
+const std::pair<const char*, const char*> PAD_AJUSTES[] = {
+    {"deadzone", "Zona morta"}, {"sensitivity", "Sensibilidade"}, {"rumble", "Vibração"}, {"weapon_switch", "Troca de arma"},
+    {"left_reference_gain", "Ganho do analógico esq."}, {"invert_lx", "Inverter LX"}, {"invert_ly", "Inverter LY"},
+    {"invert_rx", "Inverter RX"}, {"invert_ry", "Inverter RY"}};
+bool g_config_montada = false;
+
+void html_se_mudou(const char* id, const std::string& rml) {  // não refaz o layout (nem perde o foco) sem mudança
+    if (auto* e = el(id)) if (e->GetInnerRML() != rml) e->SetInnerRML(rml);
+}
+std::string ou_traco(const json::Valor& v) { return v.str().empty() ? "—" : v.str(); }
+
+void render_config() {
+    const json::Valor &c = g_E["config"], &v = c["valores"], &esq = c["esquema"];
+    const bool rodando = g_E["jogo"]["rodando"].verdade();
+    g_render = true;  // as mudanças feitas aqui não gravam nada
+    if (!g_config_montada && !esq.nulo()) {  // linhas editáveis montadas uma vez: o seletor aberto sobrevive às atualizações
+        std::string r;
+        for (const char* k : GRAFICOS) {
+            const auto& rot = ROTULOS.at(k);
+            r += "<div class=\"linha\"><div class=\"rotulo\">" + esc(rot.first) + "</div>";
+            if (esq[k]["tipo"].str() == "flag") {
+                r += "<div class=\"chave\" data-chave=\"" + std::string(k) + "\" data-on=\"on\" data-off=\"off\"/></div>";
+                continue;
+            }
+            r += "<select data-chave=\"" + std::string(k) + "\">";
+            for (const auto& o : esq[k]["valores"].l) {
+                auto it = rot.second.find(o.str());
+                r += "<option value=\"" + esc(o.str()) + "\">" + esc(it == rot.second.end() ? o.str() : it->second) + "</option>";
+            }
+            r += "</select></div>";
+        }
+        if (auto* e = el("g-editaveis")) e->SetInnerRML(r), g_config_montada = true;
+    }
+    // valores de todos os controles (painel do Início e Gráficos), como o renderConfig da v0.3.2; travados com o jogo aberto
+    Rml::ElementList cs;
+    g.doc->QuerySelectorAll(cs, "[data-chave]");
+    for (auto* e : cs) {
+        const std::string k = e->GetAttribute<Rml::String>("data-chave", ""), val = v[k].str();
+        if (auto* s = dynamic_cast<Rml::ElementFormControlSelect*>(e)) {
+            std::string x = val;
+            if (x.empty()) x = k == "language" ? "english" : s->GetOption(0) ? s->GetOption(0)->GetAttribute<Rml::String>("value", "") : "";
+            if (!s->IsSelectBoxVisible() && s->GetValue() != x) s->SetValue(x);
+            s->SetClass("desabilitado", rodando);
+            if (rodando) s->SetAttribute("disabled", "");
+            else s->RemoveAttribute("disabled");
+        } else if (e->IsClassSet("chave")) {
+            e->SetClass("ligada", k == "sync" ? val != "immediate" : val == e->GetAttribute<Rml::String>("data-on", ""));
+            e->SetClass("desabilitada", rodando);
+        }
+    }
+    g_render = false;
+    texto("g-ini", c["arquivo"].str().empty() ? "rex-settings.ini" : c["arquivo"].str());
+    std::string r;
+    for (const char* k : SO_F1)
+        if (!esq[k].nulo() && !esq[k]["editavel"].verdade())
+            r += "<div class=\"linha\"><div class=\"rotulo\">" + esc(ROTULOS.at(k).first) + "</div><div class=\"valor\">" + esc(ou_traco(v[k])) + "</div></div>";
+    html_se_mudou("g-leitura", r);
+    const json::Valor& p = c["controle"];
+    r.clear();
+    for (const auto& [k, nome] : PAD)
+        r += "<div class=\"tr\"><div class=\"td\">" + esc(nome) + "</div><div class=\"td\">" + esc(ou_traco(p[k])) + "</div></div>";
+    html_se_mudou("c-botoes", r);
+    r.clear();
+    for (const auto& [k, nome] : PAD_AJUSTES)
+        r += "<div class=\"dado\"><div class=\"dt\">" + esc(nome) + "</div><div class=\"dd\">" + esc(ou_traco(p[k])) + "</div></div>";
+    html_se_mudou("c-ajustes", r);
+    for (const char* f : {"mods", "atualizacoes"}) {
+        const json::Valor& x = g_E["futuros"][f];
+        html_se_mudou(("futuro-" + std::string(f)).c_str(), x.nulo() ? "" : corpo_futuro(x));
+    }
+}
+
+// ---------- navegação por controle (SDL3 gamepad) e pelas setas (B3) ----------
+// Navegação espacial própria: o nav: auto do RmlUi não entra nas páginas com rolagem. O destaque só aparece com
+// body.navegando, que o mouse desliga. Com o jogo aberto, o launcher fecha os controles e ignora os eventos deles.
+std::vector<SDL_Gamepad*> g_pads;
+bool g_pad_iniciado = false, g_forcar_jogo = false;
+Uint64 g_pad_t0 = 0;
+struct { int dir = -1; Uint64 prox = 0; } g_rep;  // direção mantida (0 cima, 1 baixo, 2 esquerda, 3 direita)
+int g_eixo = -1;
+struct { Rml::ElementFormControlSelect* sel = nullptr; int realce = -1; } g_lista;  // seletor aberto pelo controle
+
+bool jogo_rodando() { return g_forcar_jogo || (g_estado && g_E["jogo"]["rodando"].verdade()); }
+void navegando(bool on) {
+    if (g.doc && g.doc->IsClassSet("navegando") != on) g.doc->SetClass("navegando", on);
+}
+void marcar_realce() {
+    for (int i = 0; g_lista.sel && i < g_lista.sel->GetNumOptions(); ++i)
+        if (auto* o = g_lista.sel->GetOption(i)) o->SetClass("realce", i == g_lista.realce);
+}
+void fechar_lista(bool aplicar) {
+    auto* s = g_lista.sel;
+    if (!s) return;
+    const int i = g_lista.realce;
+    g_lista.realce = -1;
+    marcar_realce();
+    g_lista = {};
+    if (aplicar && i >= 0 && i != s->GetSelection()) {
+        s->SetSelection(i);  // dispara o change: grava no rex-settings.ini como o mouse
+        s->HideSelectBox();
+    } else {
+        s->CancelSelectBox();
+    }
+}
+void sincronizar_pads() {
+    if (!g_pad_iniciado) return;
+    if (jogo_rodando()) {
+        for (auto* p : g_pads) SDL_CloseGamepad(p);
+        g_pads.clear(), g_rep.dir = -1, g_eixo = -1;
+        fechar_lista(false);
+        return;
+    }
+    int n = 0;
+    SDL_JoystickID* ids = SDL_GetGamepads(&n);
+    for (int i = 0; ids && i < n; ++i)
+        if (!SDL_GetGamepadFromID(ids[i]))
+            if (auto* p = SDL_OpenGamepad(ids[i])) {
+                g_pads.push_back(p);
+                // analógico já inclinado ao abrir (ex.: ao fechar o jogo) só conta depois de voltar ao centro
+                const float x = SDL_GetGamepadAxis(p, SDL_GAMEPAD_AXIS_LEFTX) / 32767.f, y = SDL_GetGamepadAxis(p, SDL_GAMEPAD_AXIS_LEFTY) / 32767.f;
+                if (std::max(std::fabs(x), std::fabs(y)) > 0.6f) g_eixo = std::fabs(x) > std::fabs(y) ? (x < 0 ? 2 : 3) : (y < 0 ? 0 : 1);
+            }
+    SDL_free(ids);
+}
+void pad_conectado(SDL_JoystickID id) {
+    if (jogo_rodando()) return;
+    const bool ja = SDL_GetGamepadFromID(id) != nullptr;
+    sincronizar_pads();
+    SDL_Gamepad* p = SDL_GetGamepadFromID(id);
+    if (!ja && p && SDL_GetTicks() - g_pad_t0 > 1500) aviso(std::string("Controle conectado: ") + (SDL_GetGamepadName(p) ? SDL_GetGamepadName(p) : "?"));
+}
+void pad_removido(SDL_JoystickID id) {
+    SDL_Gamepad* p = SDL_GetGamepadFromID(id);
+    if (!p) return;
+    g_pads.erase(std::remove(g_pads.begin(), g_pads.end(), p), g_pads.end());
+    SDL_CloseGamepad(p);
+    g_rep.dir = -1, g_eixo = -1;
+    fechar_lista(false);
+    aviso("Controle desconectado.");
+}
+
+Rml::Element* foco_atual() {
+    auto* f = g.ctx->GetFocusElement();
+    return f && f != g.doc ? f : nullptr;
+}
+Rml::Element* aba_atual() {
+    Rml::ElementList abas;
+    g.doc->GetElementsByClassName(abas, "aba");
+    for (auto* a : abas) if (a->IsClassSet("atual")) return a;
+    return abas.empty() ? nullptr : abas[0];
+}
+Rml::Element* foco_padrao() { return g_dlg.aberto ? el("dialogo-nao") : modal_aberto() ? el("modal-fechar") : aba_atual(); }
+void candidatos(Rml::ElementList& out) {  // só a camada de cima: diálogo, modal ou a tela
+    Rml::Element* raiz = el(g_dlg.aberto ? "dialogo" : modal_aberto() ? "modal" : "tela");
+    if (!raiz) return;
+    Rml::ElementList todos;
+    raiz->QuerySelectorAll(todos, ".aba, .btn, select, .chave, input, .link, .link-vermelho, .abrir, .botao-jogar");
+    for (auto* e : todos) {
+        if (!e->IsVisible(true) || e->IsClassSet("desabilitado") || e->IsClassSet("desabilitada") || e->HasAttribute("disabled")) continue;
+        const auto t = e->GetBox().GetSize(Rml::BoxArea::Border);
+        if (t.x > 0 && t.y > 0) out.push_back(e);
+    }
+}
+void focar(Rml::Element* e) {
+    if (!e) return;
+    e->Focus();
+    e->ScrollIntoView(false);
+    if (e->IsClassSet("aba")) selecionar_aba(e->GetAttribute<Rml::String>("data-pagina", "inicio"));  // como as setas da v0.3.2
+}
+void mover(int dir) {
+    navegando(true);
+    if (g_lista.sel && !g_lista.sel->IsSelectBoxVisible()) g_lista = {};  // o mouse fechou a lista
+    if (g_lista.sel) {
+        if (dir > 1) return;
+        g_lista.realce = std::clamp(g_lista.realce + (dir == 0 ? -1 : 1), 0, g_lista.sel->GetNumOptions() - 1);
+        marcar_realce();
+        if (auto* o = g_lista.sel->GetOption(g_lista.realce)) o->ScrollIntoView(false);
+        return;
+    }
+    Rml::ElementList c;
+    candidatos(c);
+    Rml::Element* f = foco_atual();
+    if (!f || std::find(c.begin(), c.end(), f) == c.end()) return focar(foco_padrao());
+    if (f->IsClassSet("aba") && dir >= 2) {  // na barra de abas, esquerda e direita só andam entre as abas
+        Rml::ElementList abas;
+        g.doc->GetElementsByClassName(abas, "aba");
+        const int i = int(std::find(abas.begin(), abas.end(), f) - abas.begin()) + (dir == 2 ? -1 : 1);
+        if (i >= 0 && i < int(abas.size())) focar(abas[i]);
+        return;
+    }
+    const auto pf = f->GetAbsoluteOffset(Rml::BoxArea::Border), tf = f->GetBox().GetSize(Rml::BoxArea::Border);
+    const bool vert = dir < 2;
+    const float sinal = dir == 0 || dir == 2 ? -1.f : 1.f, minimo = 4.f * g.escala;
+    Rml::Element* melhor = nullptr;
+    float nota = 1e30f;
+    for (auto* e : c) {
+        if (e == f) continue;
+        const auto pe = e->GetAbsoluteOffset(Rml::BoxArea::Border), te = e->GetBox().GetSize(Rml::BoxArea::Border);
+        const float dx = (pe.x + te.x / 2) - (pf.x + tf.x / 2), dy = (pe.y + te.y / 2) - (pf.y + tf.y / 2);
+        const float prim = sinal * (vert ? dy : dx);
+        if (prim <= minimo) continue;
+        // o alvo tem de começar além da borda do atual (sem isso, a chave da linha de baixo ganhava do vizinho da direita)
+        const float borda = dir == 0 ? pf.y - (pe.y + te.y) : dir == 1 ? pe.y - (pf.y + tf.y) : dir == 2 ? pf.x - (pe.x + te.x)
+                                                                                                    : pe.x - (pf.x + tf.x);
+        if (borda < -minimo) continue;
+        // distância lateral: zero quando as faixas se sobrepõem (mesma linha ou coluna)
+        const float a0 = vert ? pf.x : pf.y, a1 = a0 + (vert ? tf.x : tf.y), b0 = vert ? pe.x : pe.y, b1 = b0 + (vert ? te.x : te.y);
+        const float lat = std::max(0.f, std::max(a0 - b1, b0 - a1));
+        const float n = prim + 3.f * lat + (lat > 0 ? 400.f * g.escala : 0.f);  // mesma linha ou coluna primeiro
+        if (n < nota) nota = n, melhor = e;
+    }
+    if (melhor) focar(melhor);
+}
+void abrir_lista(Rml::ElementFormControlSelect* s) {
+    s->ShowSelectBox();
+    g_lista.sel = s, g_lista.realce = std::max(0, s->GetSelection());
+    marcar_realce();
+}
+void pad_confirmar() {
+    navegando(true);
+    if (g_lista.sel && !g_lista.sel->IsSelectBoxVisible()) g_lista = {};
+    if (g_lista.sel) return fechar_lista(true);
+    Rml::Element* f = foco_atual();
+    Rml::ElementList c;
+    candidatos(c);
+    if (!f || std::find(c.begin(), c.end(), f) == c.end()) return focar(foco_padrao());
+    if (auto* s = dynamic_cast<Rml::ElementFormControlSelect*>(f)) return abrir_lista(s);
+    if (f->GetId() == "j-iso") return procurar_iso();  // sem teclado: o seletor nativo
+    if (f->GetId() == "j-destino") return escolher_pasta();
+    f->Click();  // mesmo caminho do mouse (diálogo, modal, abas, botões, chaves)
+}
+void pad_voltar() {
+    navegando(true);
+    if (g_lista.sel && !g_lista.sel->IsSelectBoxVisible()) g_lista = {};
+    if (g_lista.sel) return fechar_lista(false);
+    if (g_dlg.aberto) return fechar_dialogo(false);
+    if (modal_aberto()) {
+        classe("modal", "visivel", false);
+        return focar(aba_atual());
+    }
+    Rml::Element* f = foco_atual();
+    if (f && !f->IsClassSet("aba")) return focar(aba_atual());
+    if (g.pagina != "inicio") {
+        selecionar_aba("inicio");
+        focar(aba_atual());
+    }
+}
+void pad_trocar_aba(int passo) {
+    if (g_lista.sel || g_dlg.aberto || modal_aberto()) return;
+    navegando(true);
+    Rml::ElementList abas;
+    g.doc->GetElementsByClassName(abas, "aba");
+    const auto it = std::find(abas.begin(), abas.end(), aba_atual());
+    if (abas.empty() || it == abas.end()) return;
+    const int n = int(abas.size());
+    focar(abas[(int(it - abas.begin()) + passo + n) % n]);
+}
+void pad_botao(Uint8 b, bool baixo) {
+    int dir = b == SDL_GAMEPAD_BUTTON_DPAD_UP ? 0 : b == SDL_GAMEPAD_BUTTON_DPAD_DOWN ? 1 : b == SDL_GAMEPAD_BUTTON_DPAD_LEFT ? 2
+            : b == SDL_GAMEPAD_BUTTON_DPAD_RIGHT ? 3 : -1;
+    if (!baixo) {
+        if (dir >= 0 && g_rep.dir == dir) g_rep.dir = -1;
+        return;
+    }
+    if (dir >= 0) {
+        mover(dir);
+        g_rep.dir = dir, g_rep.prox = SDL_GetTicks() + 400;
+    } else if (b == SDL_GAMEPAD_BUTTON_SOUTH) pad_confirmar();
+    else if (b == SDL_GAMEPAD_BUTTON_EAST) pad_voltar();
+    else if (b == SDL_GAMEPAD_BUTTON_LEFT_SHOULDER) pad_trocar_aba(-1);
+    else if (b == SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER) pad_trocar_aba(1);
+}
+void pad_eixo(const SDL_GamepadAxisEvent& a) {  // analógico esquerdo como direcional, com histerese
+    if (a.axis != SDL_GAMEPAD_AXIS_LEFTX && a.axis != SDL_GAMEPAD_AXIS_LEFTY) return;
+    SDL_Gamepad* p = SDL_GetGamepadFromID(a.which);
+    if (!p) return;
+    const float x = SDL_GetGamepadAxis(p, SDL_GAMEPAD_AXIS_LEFTX) / 32767.f, y = SDL_GetGamepadAxis(p, SDL_GAMEPAD_AXIS_LEFTY) / 32767.f;
+    const float m = std::max(std::fabs(x), std::fabs(y));
+    int d = m > 0.6f ? (std::fabs(x) > std::fabs(y) ? (x < 0 ? 2 : 3) : (y < 0 ? 0 : 1)) : -1;
+    if (d == g_eixo || (d < 0 && m > 0.35f)) return;
+    if (g_eixo >= 0 && g_rep.dir == g_eixo) g_rep.dir = -1;
+    g_eixo = d;
+    if (d >= 0) mover(d), g_rep.dir = d, g_rep.prox = SDL_GetTicks() + 400;
+}
+void pad_repetir() {
+    if (g_rep.dir < 0 || SDL_GetTicks() < g_rep.prox) return;
+    if (jogo_rodando()) return void(g_rep.dir = -1);
+    mover(g_rep.dir);
+    g_rep.prox = SDL_GetTicks() + 110;
+}
+
+// Roteiro de teste (--roteiro-controle): joystick virtual do SDL com o layout de gamepad (botões na ordem do SDL_GamepadButton).
+struct {
+    std::vector<std::string> passos;
+    size_t i = 0;
+    int fase = 0, espera = 0;
+    SDL_JoystickID id = 0;
+    SDL_Joystick* j = nullptr;
+    int botao = -1, eixo = -1;
+    bool fim = false;
+} g_rot;
+std::string descrever(Rml::Element* e) {
+    if (!e) return "-";
+    if (e->IsClassSet("aba")) return "aba:" + e->GetAttribute<Rml::String>("data-pagina", "");
+    if (!e->GetId().empty()) return "#" + e->GetId();
+    if (e->HasAttribute("data-chave")) return e->GetTagName() + ":" + e->GetAttribute<Rml::String>("data-chave", "");
+    return e->GetTagName() + "." + e->GetClassNames();
+}
+void roteiro_passo() {
+    if (g_rot.i >= g_rot.passos.size() || !g_estado) return;
+    if (g_rot.espera > 0) return void(--g_rot.espera);
+    const std::string& p = g_rot.passos[g_rot.i];
+    if (g_rot.fase == 0) {
+        g_rot.botao = -1, g_rot.eixo = -1;
+        const std::pair<const char*, int> nomes[] = {{"cima", SDL_GAMEPAD_BUTTON_DPAD_UP}, {"baixo", SDL_GAMEPAD_BUTTON_DPAD_DOWN},
+            {"esq", SDL_GAMEPAD_BUTTON_DPAD_LEFT}, {"dir", SDL_GAMEPAD_BUTTON_DPAD_RIGHT}, {"a", SDL_GAMEPAD_BUTTON_SOUTH},
+            {"b", SDL_GAMEPAD_BUTTON_EAST}, {"lb", SDL_GAMEPAD_BUTTON_LEFT_SHOULDER}, {"rb", SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER}};
+        for (const auto& [n, b] : nomes) if (p == n) g_rot.botao = b;
+        if (p == "conectar" && !g_rot.j) {
+            SDL_VirtualJoystickDesc d;
+            SDL_INIT_INTERFACE(&d);
+            d.type = SDL_JOYSTICK_TYPE_GAMEPAD, d.naxes = SDL_GAMEPAD_AXIS_COUNT, d.nbuttons = SDL_GAMEPAD_BUTTON_COUNT;
+            d.name = "Controle virtual ReX";
+            g_rot.id = SDL_AttachVirtualJoystick(&d);
+            g_rot.j = g_rot.id ? SDL_OpenJoystick(g_rot.id) : nullptr;
+            // 1ª leitura neutra: o SDL guarda o primeiro valor do eixo como repouso e o reenvia na remoção
+            if (g_rot.j) SDL_SetJoystickVirtualAxis(g_rot.j, SDL_GAMEPAD_AXIS_LEFTX, 1), SDL_SetJoystickVirtualAxis(g_rot.j, SDL_GAMEPAD_AXIS_LEFTY, 1);
+            if (!g_rot.j) std::printf("[controle] erro: %s\n", SDL_GetError());
+        } else if (p == "desconectar" && g_rot.j) {
+            SDL_CloseJoystick(g_rot.j), g_rot.j = nullptr;
+            SDL_DetachVirtualJoystick(g_rot.id);
+        } else if (p == "jogo1" || p == "jogo0") {
+            g_forcar_jogo = p == "jogo1";
+            sincronizar_pads();
+        } else if (p.rfind("tecla-", 0) == 0 || p == "mouse") {  // teclado e mouse empurrados na fila do SDL
+            SDL_Event e{};
+            if (p == "mouse") {
+                e.type = SDL_EVENT_MOUSE_MOTION, e.motion.windowID = SDL_GetWindowID(g.janela), e.motion.x = 5, e.motion.y = 300;
+            } else {
+                const std::string k = p.substr(6);
+                e.type = SDL_EVENT_KEY_DOWN, e.key.windowID = SDL_GetWindowID(g.janela), e.key.down = true;
+                e.key.key = k == "cima" ? SDLK_UP : k == "baixo" ? SDLK_DOWN : k == "esq" ? SDLK_LEFT : k == "dir" ? SDLK_RIGHT
+                          : k == "enter" ? SDLK_RETURN : k == "esc" ? SDLK_ESCAPE : SDLK_TAB;
+            }
+            SDL_PushEvent(&e);
+        } else if (p == "dialogo") {
+            confirmar("reinstalar", false, [](bool sim) { std::printf("[controle] resposta=%d\n", int(sim)); });
+        } else if (p == "modal") {
+            modal("Notas da versão — Base 3", kNotas);
+        } else if (p == "eixo-dir" && g_rot.j) {
+            SDL_SetJoystickVirtualAxis(g_rot.j, SDL_GAMEPAD_AXIS_LEFTX, 32767), g_rot.eixo = SDL_GAMEPAD_AXIS_LEFTX;
+        }
+        if (g_rot.botao >= 0 && g_rot.j) SDL_SetJoystickVirtualButton(g_rot.j, g_rot.botao, true);
+        g_rot.fase = 1, g_rot.espera = 3;
+    } else if (g_rot.fase == 1) {
+        if (g_rot.botao >= 0 && g_rot.j) SDL_SetJoystickVirtualButton(g_rot.j, g_rot.botao, false);
+        if (g_rot.eixo >= 0 && g_rot.j) SDL_SetJoystickVirtualAxis(g_rot.j, g_rot.eixo, 0);
+        g_rot.fase = 2, g_rot.espera = 6;
+    } else {
+        std::string lista = "-";
+        if (g_lista.sel) lista = descrever(g_lista.sel) + "@" + std::to_string(g_lista.realce);
+        auto* s1 = dynamic_cast<Rml::ElementFormControlSelect*>(foco_atual());
+        std::printf("[controle] %s foco=%s aba=%s lista=%s valor=%s dialogo=%d modal=%d pads=%d navegando=%d\n", p.c_str(),
+                    descrever(foco_atual()).c_str(), g.pagina.c_str(), lista.c_str(), s1 ? s1->GetValue().c_str() : "-", int(g_dlg.aberto),
+                    int(modal_aberto()), int(g_pads.size()), int(g.doc->IsClassSet("navegando")));
+        std::fflush(stdout);
+        g_rot.fase = 0, ++g_rot.i, g_rot.espera = 2;
+        if (g_rot.i == g_rot.passos.size()) g_rot.fim = true;
+    }
+}
+
 // Teclado da camada de cima: diálogo (Esc = não, Tab entre os botões, Enter/Espaço ativa) e modal (Esc fecha).
 bool tecla_camada(SDL_Keycode k) {
+    const int seta = k == SDLK_UP ? 0 : k == SDLK_DOWN ? 1 : k == SDLK_LEFT ? 2 : k == SDLK_RIGHT ? 3 : -1;
+    if (seta >= 0 || k == SDLK_TAB) navegando(true);
+    if (seta >= 0) {
+        auto* f = g.ctx->GetFocusElement();
+        const bool campo = f && (f->GetTagName() == "input" || f->GetTagName() == "select");
+        if (g_dlg.aberto || g_lista.sel || !campo) return mover(seta), true;
+    }
     if (g_dlg.aberto) {
         auto* foco = g.ctx->GetFocusElement();
         if (k == SDLK_ESCAPE) return fechar_dialogo(false), true;
@@ -543,6 +932,7 @@ void carregar_documento() {
     g.doc->AddEventListener(Rml::EventId::Click, &g_ouvinte);
     g.doc->AddEventListener(Rml::EventId::Change, &g_ouvinte_mudanca);
     g.doc->Show();
+    g_config_montada = false, g_lista = {}, g_dlg.anterior = nullptr;  // F5: elementos novos
     selecionar_aba(g.pagina);
     ajustar_layout();
     render();  // F5: os dados do backend voltam ao documento recarregado
@@ -603,6 +993,14 @@ int main(int argc, char** argv) {
         else if (a == "--launcher" && i + 1 < argc) g.launcher = argv[++i];
         else if (a == "--sem-backend") g.sem_backend = true;
         else if (a == "--clicar" && i + 1 < argc) g.clicar = argv[++i];  // teste: clica no elemento quando o estado chega
+        else if (a == "--roteiro-controle" && i + 1 < argc) {  // teste (B3)
+            std::string r = argv[++i];
+            for (size_t p = 0, q; p <= r.size(); p = q + 1) {
+                q = r.find(',', p);
+                if (q == std::string::npos) q = r.size();
+                if (q > p) g_rot.passos.push_back(r.substr(p, q - p));
+            }
+        }
     }
     if (!SDL_Init(SDL_INIT_VIDEO)) {
         std::fprintf(stderr, "[native] SDL_Init: %s\n", SDL_GetError());
@@ -680,13 +1078,13 @@ int main(int argc, char** argv) {
         // Ocioso: só redesenha com um evento ou uma animação/transição do RmlUi em andamento. Sem nada a animar
         // (GetNextUpdateDelay infinito), dorme até o próximo evento: CPU e GPU paradas com a tela estática.
         bool tem;
-        if (!mostrada || captura || !g.hover.empty()) {
+        if (!mostrada || captura || !g.hover.empty() || !g_rot.passos.empty()) {
             tem = SDL_PollEvent(&ev);
         } else {
             // Próximo compromisso: animação do RmlUi, atualização do estado do backend ou fim do aviso.
             const Uint64 agora = SDL_GetTicks();
             double espera = g.ctx->GetNextUpdateDelay();
-            for (Uint64 t : {g_prox_estado, g_aviso_fim ? g_aviso_fim : ~Uint64(0)})
+            for (Uint64 t : {g_prox_estado, g_aviso_fim ? g_aviso_fim : ~Uint64(0), g_rep.dir >= 0 ? g_rep.prox : ~Uint64(0)})
                 if (t != ~Uint64(0)) espera = std::min(espera, t > agora ? (t - agora) / 1000.0 : 0.0);
             if (espera <= 0.0) tem = SDL_PollEvent(&ev);
             else if (espera > 3600.0) tem = SDL_WaitEvent(&ev);
@@ -706,6 +1104,22 @@ int main(int argc, char** argv) {
                 break;
             case SDL_EVENT_WINDOW_MAXIMIZED:
             case SDL_EVENT_WINDOW_RESTORED: ajustar_layout(); break;
+            case SDL_EVENT_GAMEPAD_ADDED: pad_conectado(ev.gdevice.which); break;
+            case SDL_EVENT_GAMEPAD_REMOVED: pad_removido(ev.gdevice.which); break;
+            case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
+            case SDL_EVENT_GAMEPAD_BUTTON_UP:  // com o jogo aberto, nada do controle chega à interface
+                if (!g_rot.passos.empty()) std::printf("[evento] botao %d %d\n", ev.gbutton.button, int(ev.gbutton.down));
+                if (!jogo_rodando() && g.doc) pad_botao(ev.gbutton.button, ev.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN);
+                break;
+            case SDL_EVENT_GAMEPAD_AXIS_MOTION:
+                if (!g_rot.passos.empty()) std::printf("[evento] eixo %d %d\n", ev.gaxis.axis, ev.gaxis.value);
+                if (!jogo_rodando() && g.doc) pad_eixo(ev.gaxis);
+                break;
+            case SDL_EVENT_MOUSE_MOTION:
+            case SDL_EVENT_MOUSE_BUTTON_DOWN:
+                navegando(false);
+                RmlSDL::InputEventHandler(g.ctx, g.janela, ev);
+                break;
             case SDL_EVENT_KEY_DOWN:
                 if (ev.key.key == SDLK_F5) { carregar_documento(); break; }  // editar ui-rml\ sem recompilar
                 if (tecla_camada(ev.key.key)) break;
@@ -718,6 +1132,7 @@ int main(int argc, char** argv) {
         {
             const Uint64 agora = SDL_GetTicks();
             if (!g.sem_backend && agora >= g_prox_estado) atualizar_estado();
+            pad_repetir();
             if (g_aviso_fim && agora >= g_aviso_fim) {
                 if (auto* a = el("aviso")) a->SetClass("visivel", false);
                 g_aviso_fim = 0;
@@ -728,6 +1143,7 @@ int main(int argc, char** argv) {
                 const auto c = e->GetAbsoluteOffset(Rml::BoxArea::Border) + e->GetBox().GetSize(Rml::BoxArea::Border) / 2.f;
                 g.ctx->ProcessMouseMove(int(c.x), int(c.y), 0);
             }
+        if (g_pad_iniciado && !g_rot.passos.empty() && g.doc) roteiro_passo();
         if (!g.clicar.empty() && g_estado && g.doc)
             if (auto* e = g.doc->GetElementById(g.clicar)) e->Click(), g.clicar.clear();
         if (!g.abrir.empty() && g.doc && quadro == 2)  // depois do 1º layout: a posição da lista depende dele
@@ -738,7 +1154,8 @@ int main(int argc, char** argv) {
         g.ctx->Render();
         render.EndFrame();
         // com backend, a captura espera o 1º estado chegar (os dados reais na tela)
-        if (captura && (g.sem_backend || g_estado || g_back.terminou()) && ++quadro >= quadros_captura) {
+        if (g_rot.fim && !captura) break;  // roteiro sem captura: sai ao terminar
+        if (captura && (g.sem_backend || g_estado || g_back.terminou()) && (g_rot.passos.empty() || g_rot.fim) && ++quadro >= quadros_captura) {
             const bool ok = salvar_captura(captura);
             std::printf("[native] captura %s: %s\n", captura, ok ? "ok" : SDL_GetError());
             break;
@@ -750,11 +1167,16 @@ int main(int argc, char** argv) {
             const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - kInicio).count();
             std::printf("[native] primeira imagem em %lld ms\n", static_cast<long long>(ms));
             std::fflush(stdout);
+            if (!g_rot.passos.empty()) SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");  // teste sem foco
+            g_pad_iniciado = SDL_InitSubSystem(SDL_INIT_GAMEPAD);
+            g_pad_t0 = SDL_GetTicks();
+            sincronizar_pads();
         }
     }
 
     // Fechar: a janela some na hora; o backend recebe o fim do stdin e sai (cancela de forma limpa uma instalação).
     SDL_HideWindow(g.janela);
+    for (auto* p : g_pads) SDL_CloseGamepad(p);
     g_back.encerrar(20000);
     Rml::Shutdown();
     RmlGL3::Shutdown();

@@ -124,8 +124,32 @@
 		</div>
 	</div>
 
-	<!-- outras abas: no protótipo gráfico só a moldura (Etapa B migra o conteúdo) -->
-	<div class="pagina pagina-cheia" id="pg-outras"><h1>Em migração</h1><p>O conteúdo desta aba entra na Etapa B (integração funcional).</p></div>
+	<!-- GRÁFICOS, CONTROLES e MODS (REX-NATIVE-03, B3): mesma estrutura da v0.3.2; linhas geradas em main.cpp (render_config) -->
+	<div class="pagina pagina-cheia" id="pg-graficos">
+		<h1>Gráficos</h1>
+		<p class="intro">Opções reais do runtime, gravadas no <span class="mono" id="g-ini">rex-settings.ini</span>. Com o jogo aberto, use o F1.</p>
+		<div class="grade-opcoes" id="g-editaveis"/>
+		<h3>Ajustadas só pelo F1 nesta versão do launcher</h3>
+		<div class="grade-opcoes somente-leitura" id="g-leitura"/>
+	</div>
+	<div class="pagina pagina-cheia" id="pg-controles">
+		<h1>Controles</h1>
+		<p class="intro">Mapeamento atual do controle (leitura do <span class="mono">rex-settings.ini</span>). Remapeie no jogo: F1 → Controles.</p>
+		<div class="colunas">
+			<div class="bloco tabela"><div class="tr th"><div class="td">Botão do PS2</div><div class="td">Controle (SDL)</div></div><div id="c-botoes"/></div>
+			<div class="bloco">
+				<div id="c-ajustes"/>
+				<div class="futuro"><strong>Edição do mapeamento pelo launcher<span class="selo">EM DESENVOLVIMENTO</span></strong>Por enquanto o mapeamento é feito no F1 do jogo.</div>
+			</div>
+		</div>
+	</div>
+	<div class="pagina pagina-cheia" id="pg-mods">
+		<h1>Mods</h1>
+		<div class="colunas">
+			<div class="bloco futuro futuro-grande" id="futuro-mods"/>
+			<div class="bloco futuro futuro-grande" id="futuro-atualizacoes"/>
+		</div>
+	</div>
 
 	<div class="rodape">
 		<div id="rodape-versao">Launcher —</div>
