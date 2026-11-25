@@ -122,7 +122,7 @@ img { image-color: #ffffff; }
 	filter: drop-shadow(#ff2d4acc 0 0 14dp) drop-shadow(#e3263f77 0 0 34dp); }
 .botao-jogar:active { decorator: image(../ui/assets/btn_play_pressed_870x232.png fill); transform: scale(0.985); }
 .estado-jogar { position: absolute; left: 572dp; top: 644dp; width: 526dp; text-align: center; font-size: 13dp; color: #bbb6bc;
-	font-effect: glow(0dp 3dp 0dp 1dp #000); white-space: nowrap; }
+	font-effect: glow(0dp 3dp 0dp 1dp #000); white-space: nowrap; overflow: hidden; }
 .estado-jogar.ok { color: #8fe3a5; }
 .lema { position: absolute; left: 572dp; top: 685dp; width: 526dp; text-align: center; font-family: Georgia; color: #f3e6dc;
 	font-effect: glow(0dp 9dp 0dp 3dp #000); }
@@ -193,3 +193,16 @@ select selectbox option:hover, select selectbox option:checked { background-colo
 .link.indisponivel { color: #8d868b; }
 .link.indisponivel img { image-color: #8d868b; }
 .link.indisponivel:hover { color: #b9b1b6; }
+
+/* ---------- estados vindos do backend (REX-NATIVE-03) ---------- */
+.estado-jogar.alerta { color: #ffc874; }
+.botao-jogar.desabilitado { filter: saturate(0.6) brightness(0.72); }
+.botao-jogar.desabilitado:hover { transform: none; decorator: image(../ui/assets/btn_play_normal_870x232.png fill); }
+.chave.desabilitada, select.desabilitado { opacity: 0.45; cursor: arrow; }
+
+/* aviso (toast), como na v0.3.2: centralizado no rodapé, some em 6 s */
+#aviso-area { position: absolute; left: 0; width: 100%; bottom: 28dp; z-index: 110; text-align: center; pointer-events: none; }
+#aviso { display: none; max-width: 1336dp; padding: 12dp 18dp; text-align: left;
+	border: 1dp #ff3951; border-radius: 8dp; background-color: #2a0d14f0; color: #f6f3ee; font-size: 15dp;
+	box-shadow: #000a 0 10dp 30dp 0; }
+#aviso.visivel { display: inline-block; }

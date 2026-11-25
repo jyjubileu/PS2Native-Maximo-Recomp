@@ -43,7 +43,7 @@
 	<!-- INÍCIO -->
 	<div class="pagina" id="pg-inicio">
 		<div class="botao-jogar" id="btn-jogar"><span>JOGAR</span></div>
-		<div class="estado-jogar ok" id="estado-jogar">Pronto para jogar</div>
+		<div class="estado-jogar" id="estado-jogar">Carregando…</div>
 		<div class="lema">
 			<div class="lema-1">THE LEGEND OF MAXIMO RETURNS</div>
 			<div class="lema-linha"/>
@@ -54,9 +54,9 @@
 			<div class="cartao-miniatura"/>
 			<div class="cartao-texto">
 				<div class="cartao-rotulo">VERSÃO INSTALADA</div>
-				<h2>Maximo ReX</h2>
-				<p>Base maximo-rex-base-3 · launcher 0.3.2</p>
-				<div class="link-vermelho">Notas da versão ›</div>
+				<h2 id="cv-titulo">Maximo ReX</h2>
+				<p id="cv-desc">—</p>
+				<div class="link-vermelho" id="btn-notas">Notas da versão ›</div>
 			</div>
 		</div>
 
@@ -64,13 +64,13 @@
 			<div class="painel-fundo"/>
 			<h2><img sprite="i-engrenagem"/><span>Configurações</span></h2>
 			<div class="linha"><img sprite="i-proporcao"/><div class="rotulo">Proporção</div>
-				<select id="sel-aspect"><option value="16:9" selected="selected">16:9 (widescreen)</option><option value="4:3">4:3 (original)</option></select></div>
-			<div class="linha"><img sprite="i-telacheia"/><div class="rotulo">Tela cheia</div><div class="chave ligada"/></div>
-			<div class="linha"><img sprite="i-sync"/><div class="rotulo">V-Sync</div><div class="chave ligada"/></div>
+				<select id="sel-aspect" data-chave="aspect"><option value="16:9">16:9 (widescreen)</option><option value="4:3">4:3 (original)</option></select></div>
+			<div class="linha"><img sprite="i-telacheia"/><div class="rotulo">Tela cheia</div><div class="chave" id="chave-fullscreen" data-chave="fullscreen" data-on="on" data-off="off"/></div>
+			<div class="linha"><img sprite="i-sync"/><div class="rotulo">V-Sync</div><div class="chave" id="chave-sync" data-chave="sync" data-on="fifo" data-off="immediate"/></div>
 			<div class="linha"><img sprite="i-globo"/><div class="rotulo">Idioma do jogo</div>
-				<select id="sel-idioma"><option value="english" selected="selected">English</option><option value="french">Français</option><option value="spanish">Español</option><option value="german">Deutsch</option><option value="italian">Italiano</option></select></div>
+				<select id="sel-idioma" data-chave="language"><option value="english">English</option><option value="french">Français</option><option value="spanish">Español</option><option value="german">Deutsch</option><option value="italian">Italiano</option></select></div>
 			<div class="linha linha-saves"><img sprite="i-pasta"/><div class="rotulo">Local dos saves</div></div>
-			<div class="caminho-saves"><div class="caminho">C:\Jogos\Maximo ReX\saves</div><div class="abrir"><img sprite="i-pasta"/></div></div>
+			<div class="caminho-saves"><div class="caminho" id="h-saves">—</div><div class="abrir" id="btn-abrir-saves"><img sprite="i-pasta"/></div></div>
 		</div>
 	</div>
 
@@ -78,14 +78,16 @@
 	<div class="pagina pagina-cheia" id="pg-outras"><h1>Em migração</h1><p>O conteúdo desta aba entra na Etapa B (integração funcional).</p></div>
 
 	<div class="rodape">
-		<div id="rodape-versao">Launcher v0.3.2 · protótipo ReX Native</div>
+		<div id="rodape-versao">Launcher —</div>
 		<div class="links">
-			<div class="link"><img sprite="i-livro"/><span>Leia-me</span></div>
-			<div class="link indisponivel"><img sprite="i-ajuda"/><span>Suporte</span></div>
-			<div class="link indisponivel"><img sprite="i-chat"/><span>Discord</span></div>
+			<div class="link" id="btn-leiame"><img sprite="i-livro"/><span>Leia-me</span></div>
+			<div class="link indisponivel" data-motivo="links"><img sprite="i-ajuda"/><span>Suporte</span></div>
+			<div class="link indisponivel" data-motivo="links"><img sprite="i-chat"/><span>Discord</span></div>
 		</div>
 	</div>
 </div>
+
+<div id="aviso-area"><div id="aviso"/></div>
 
 </body>
 </rml>

@@ -7,7 +7,11 @@
 //   --pagina id        abre com a aba indicada (inicio, jogar, graficos, controles, mods)
 //   --hover id         simula o mouse sobre o elemento (para capturar o estado de hover)
 //   --abrir id         abre o seletor (select) indicado (para capturar a lista aberta)
+//   --python exe, --launcher pasta   backend (padrão: ferramentas\python e launcher\ ao lado do exe, como na distribuição)
+//   --sem-backend      só a parte gráfica (como o protótipo 02)
 // A linha "[native] primeira imagem em N ms" vai para o stdout (tempo de abertura).
+#define NOMINMAX
+#define WIN32_LEAN_AND_MEAN
 #include <RmlUi/Core.h>
 #include <RmlUi/Core/Elements/ElementFormControlSelect.h>
 #include <SDL3/SDL.h>
@@ -16,6 +20,7 @@
 #include "RmlUi_Include_GL3.h"
 #include "RmlUi_Platform_SDL.h"
 #include "RmlUi_Renderer_GL3.h"
+#include "backend.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -63,7 +68,8 @@ struct App {
     SDL_Window* janela = nullptr;
     Rml::Context* ctx = nullptr;
     Rml::ElementDocument* doc = nullptr;
-    std::string pasta_ui, pagina = "inicio", hover, abrir;
+    std::string pasta_ui, pagina = "inicio", hover, abrir, python, launcher;
+    bool sem_backend = false;
     float escala = 1.f;
     bool rodando = true;
 } g;
@@ -80,6 +86,129 @@ void selecionar_aba(const std::string& id) {
     g.doc->GetElementsByClassName(abas, "aba");
     for (auto* a : abas) a->SetClass("atual", a->GetAttribute<Rml::String>("data-pagina", "") == id);
     if (auto* tela = g.doc->GetElementById("tela")) tela->SetClassNames("pagina-" + id);
+}
+
+// ---------- backend e aba Início (REX-NATIVE-03, rodada B1) ----------
+Backend g_back;
+Uint32 g_evt_backend = 0;
+json::Valor g_E;  // /api/estado, o mesmo objeto que a v0.3.2 recebia por HTTP
+bool g_estado = false, g_render = false;
+Uint64 g_prox_estado = 0, g_aviso_fim = 0;
+
+std::string esc(const std::string& s) {
+    std::string r;
+    for (char c : s) r += c == '&' ? "&amp;" : c == '<' ? "&lt;" : c == '>' ? "&gt;" : c == '"' ? "&quot;" : std::string(1, c);
+    return r;
+}
+Rml::Element* el(const char* id) { return g.doc ? g.doc->GetElementById(id) : nullptr; }
+void texto(const char* id, const std::string& s) {
+    if (auto* e = el(id)) e->SetInnerRML(esc(s));
+}
+void aviso(const std::string& msg) {
+    if (auto* a = el("aviso")) a->SetInnerRML(esc(msg)), a->SetClass("visivel", true);
+    g_aviso_fim = SDL_GetTicks() + 6000;
+}
+std::string trocar(std::string s, const std::string& a, const std::string& b) {
+    for (size_t i = s.find(a); i != std::string::npos; i = s.find(a, i + b.size())) s.replace(i, a.size(), b);
+    return s;
+}
+std::string nome_base(const std::string& b) {
+    return b.empty() ? "Maximo ReX" : "Maximo ReX · " + trocar(trocar(b, "maximo-rex-", ""), "base-", "Base ");
+}
+std::string data_br(const std::string& s) {
+    return s.size() >= 10 ? s.substr(8, 2) + "/" + s.substr(5, 2) + "/" + s.substr(0, 4) : "";
+}
+std::string situacao_texto(const std::string& s) {
+    if (s == "nao_instalado") return "Ainda não instalado.";
+    if (s == "em_andamento") return "Instalando…";
+    if (s == "instalada") return "✔ Instalado";
+    if (s == "interrompida") return "Instalação interrompida.";
+    if (s == "falhou") return "A instalação falhou.";
+    if (s == "desconhecida") return "A pasta tem uma build sem registro do launcher: use Reinstalar.";
+    return "";
+}
+
+void render() {
+    if (!g_estado || !g.doc) return;
+    const json::Valor &E = g_E, &ins = E["instalacao"], &inst = ins["instalacao"], &jogo = E["jogo"];
+    const bool pronto = ins["pronto"].verdade(), rodando = jogo["rodando"].verdade();
+    if (auto* est = el("estado-jogar")) {
+        est->SetClass("ok", rodando || pronto);
+        est->SetClass("alerta", !rodando && !pronto);
+        est->SetInnerRML(esc(rodando ? "Jogo em execução." : pronto ? "Pronto · " + nome_base(inst["base"].str()) + " · ISO conferida"
+                                                               : "Preparação pendente: " + ins["pendencias"][0].str()));
+    }
+    if (auto* b = el("btn-jogar")) b->SetClass("desabilitado", !pronto || rodando);
+    const bool ok = inst["situacao"].str() == "instalada";
+    texto("cv-titulo", ok ? nome_base(inst["base"].str()) : "Maximo ReX");
+    const std::string commit = inst["commit"].str();
+    texto("cv-desc", ok ? "Instalado em " + data_br(inst["fim"].str()) + (commit.empty() ? "" : " · " + commit.substr(0, 7))
+                        : situacao_texto(inst["situacao"].str()));
+    const std::string pasta = E["saves"]["pasta"].str();
+    texto("h-saves", pasta.empty() ? "(instale o jogo primeiro)" : pasta);
+    const std::string base = inst["base"].str();
+    texto("rodape-versao", "Launcher v" + E["launcher"]["versao"].str() + " (" + E["launcher"]["canal"].str() + ")" +
+                               (base.empty() ? "" : " · " + base));
+    // painel de configurações (mesmas regras da v0.3.2: travado com o jogo aberto)
+    g_render = true;
+    const json::Valor& v = E["config"]["valores"];
+    for (const char* id : {"sel-aspect", "sel-idioma"})
+        if (auto* s = dynamic_cast<Rml::ElementFormControlSelect*>(el(id))) {
+            const std::string k = s->GetAttribute<Rml::String>("data-chave", "");
+            std::string val = v[k].str();
+            if (val.empty()) val = k == "language" ? "english" : s->GetOption(0) ? s->GetOption(0)->GetAttribute<Rml::String>("value", "") : "";
+            s->SetValue(val);
+            s->SetClass("desabilitado", rodando);
+            if (rodando) s->SetAttribute("disabled", "");
+            else s->RemoveAttribute("disabled");
+        }
+    for (const char* id : {"chave-fullscreen", "chave-sync"})
+        if (auto* c = el(id)) {
+            const std::string k = c->GetAttribute<Rml::String>("data-chave", ""), val = v[k].str();
+            c->SetClass("ligada", k == "sync" ? val != "immediate" : val == c->GetAttribute<Rml::String>("data-on", ""));
+            c->SetClass("desabilitada", rodando);
+        }
+    g_render = false;
+}
+
+void atualizar_estado() {
+    g_prox_estado = ~Uint64(0);  // nenhum novo pedido até esta resposta chegar
+    g_back.pedir("/api/estado", "{}", [](bool ok, const json::Valor& d, const std::string& erro) {
+        if (ok) g_E = d, g_estado = true, render();
+        else aviso(erro);
+        const bool ocupado = g_estado && (g_E["instalacao"]["iso"]["estado"].str() == "verificando" || g_E["jogo"]["rodando"].verdade() ||
+                                          g_E["instalacao"]["instalacao"]["situacao"].str() == "em_andamento");
+        g_prox_estado = SDL_GetTicks() + (ocupado ? 1500 : 15000);  // como a v0.3.2: frequente só com algo acontecendo
+    });
+}
+
+void gravar_config(const std::string& chave, const std::string& valor) {
+    g_back.pedir("/api/config", "{\"chave\":" + json::aspas(chave) + ",\"valor\":" + json::aspas(valor) + "}",
+                 [](bool ok, const json::Valor& d, const std::string& erro) {
+                     if (ok) g_E.o["config"] = d;
+                     else aviso(erro);
+                     render();  // em erro, volta ao valor real do arquivo
+                 });
+}
+
+void jogar() {
+    if (!g_estado) return;
+    const json::Valor& ins = g_E["instalacao"];
+    if (g_E["jogo"]["rodando"].verdade()) return aviso("O jogo já está aberto.");
+    if (!ins["pronto"].verdade()) {
+        std::string p;
+        for (const auto& x : ins["pendencias"].l) p += (p.empty() ? "" : " ") + x.str();
+        selecionar_aba("jogar");
+        return aviso(p);
+    }
+    g_back.pedir("/api/jogo/iniciar", "{}", [](bool ok, const json::Valor& d, const std::string& erro) {
+        aviso(ok ? "Jogo iniciado (PID " + d["pid"].str() + ")." : erro);
+        atualizar_estado();
+    });
+}
+
+void pedir_simples(const char* rota) {
+    g_back.pedir(rota, "{}", [](bool ok, const json::Valor&, const std::string& erro) { if (!ok) aviso(erro); });
 }
 
 // Escala uniforme do canvas 1670x942 (dp), centrado; a barra de título ocupa a largura toda (como na v0.3.2).
@@ -110,10 +239,28 @@ public:
             }
             if (id == "jan-fechar") return void(g.rodando = false);
             if (e->IsClassSet("aba")) return selecionar_aba(e->GetAttribute<Rml::String>("data-pagina", "inicio"));
-            if (e->IsClassSet("chave")) return void(e->SetClass("ligada", !e->IsClassSet("ligada")));
+            if (id == "btn-jogar") return jogar();
+            if (id == "btn-abrir-saves") return pedir_simples("/api/saves/abrir");
+            if (id == "btn-leiame") return pedir_simples("/api/leiame/abrir");
+            if (e->IsClassSet("chave") && e->HasAttribute("data-chave")) {
+                if (e->IsClassSet("desabilitada") || !g_estado) return;
+                const bool on = e->IsClassSet("ligada");
+                return gravar_config(e->GetAttribute<Rml::String>("data-chave", ""),
+                                     e->GetAttribute<Rml::String>(on ? "data-off" : "data-on", ""));
+            }
         }
     }
 } g_ouvinte;
+
+// Mudança de um seletor do painel: grava no rex-settings.ini pelo backend (ignora as mudanças feitas pelo render()).
+class OuvinteMudanca final : public Rml::EventListener {
+public:
+    void ProcessEvent(Rml::Event& ev) override {
+        Rml::Element* e = ev.GetTargetElement();
+        if (g_render || !e || !e->HasAttribute("data-chave") || !g_estado) return;
+        gravar_config(e->GetAttribute<Rml::String>("data-chave", ""), ev.GetParameter<Rml::String>("value", ""));
+    }
+} g_ouvinte_mudanca;
 
 void carregar_documento() {
     if (g.doc) {
@@ -128,9 +275,11 @@ void carregar_documento() {
         return;
     }
     g.doc->AddEventListener(Rml::EventId::Click, &g_ouvinte);
+    g.doc->AddEventListener(Rml::EventId::Change, &g_ouvinte_mudanca);
     g.doc->Show();
     selecionar_aba(g.pagina);
     ajustar_layout();
+    render();  // F5: os dados do backend voltam ao documento recarregado
 }
 
 // Barra de título do kit: arrastar (inclui duplo clique para maximizar e o encaixe do Windows) e bordas de redimensionar.
@@ -184,6 +333,9 @@ int main(int argc, char** argv) {
         else if (a == "--pagina" && i + 1 < argc) g.pagina = argv[++i];
         else if (a == "--hover" && i + 1 < argc) g.hover = argv[++i];
         else if (a == "--abrir" && i + 1 < argc) g.abrir = argv[++i];
+        else if (a == "--python" && i + 1 < argc) g.python = argv[++i];
+        else if (a == "--launcher" && i + 1 < argc) g.launcher = argv[++i];
+        else if (a == "--sem-backend") g.sem_backend = true;
     }
     if (!SDL_Init(SDL_INIT_VIDEO)) {
         std::fprintf(stderr, "[native] SDL_Init: %s\n", SDL_GetError());
@@ -234,9 +386,24 @@ int main(int argc, char** argv) {
     SDL_GetWindowSizeInPixels(g.janela, &w, &h);
     render.SetViewport(w, h);
     g.ctx = Rml::CreateContext("principal", {w, h});
-    g.pasta_ui = pasta_do_exe() + "ui-rml/";
+    const std::string raiz = pasta_do_exe();
+    if (g.launcher.empty()) g.launcher = SDL_GetPathInfo((raiz + "launcher/ui-rml").c_str(), nullptr) ? raiz + "launcher" : raiz;
+    g.pasta_ui = g.launcher + "/ui-rml/";
     for (char& c : g.pasta_ui) if (c == '\\') c = '/';  // o RmlUi resolve os caminhos relativos (../ui/assets) pela URL do documento
     carregar_documento();
+    g_evt_backend = SDL_RegisterEvents(1);
+    if (!g.sem_backend) {
+        if (g.python.empty()) g.python = raiz + "ferramentas\\python\\python.exe";
+        auto largo = [](const std::string& s) {
+            std::wstring w(MultiByteToWideChar(CP_UTF8, 0, s.c_str(), -1, nullptr, 0), L'\0');
+            MultiByteToWideChar(CP_UTF8, 0, s.c_str(), -1, w.data(), int(w.size()));
+            if (!w.empty() && w.back() == L'\0') w.pop_back();
+            for (auto& c : w) if (c == L'/') c = L'\\';
+            return w;
+        };
+        if (g_back.iniciar(largo(g.python), largo(g.launcher + "/launcher.py"), largo(g.launcher), g_evt_backend)) atualizar_estado();
+        else aviso("O backend do launcher não iniciou (Python não encontrado em " + g.python + ").");
+    }
 
     bool mostrada = false;
     int quadro = 0;
@@ -248,12 +415,21 @@ int main(int argc, char** argv) {
         if (!mostrada || captura || !g.hover.empty()) {
             tem = SDL_PollEvent(&ev);
         } else {
-            const double espera = g.ctx->GetNextUpdateDelay();
+            // Próximo compromisso: animação do RmlUi, atualização do estado do backend ou fim do aviso.
+            const Uint64 agora = SDL_GetTicks();
+            double espera = g.ctx->GetNextUpdateDelay();
+            for (Uint64 t : {g_prox_estado, g_aviso_fim ? g_aviso_fim : ~Uint64(0)})
+                if (t != ~Uint64(0)) espera = std::min(espera, t > agora ? (t - agora) / 1000.0 : 0.0);
             if (espera <= 0.0) tem = SDL_PollEvent(&ev);
             else if (espera > 3600.0) tem = SDL_WaitEvent(&ev);
-            else tem = SDL_WaitEventTimeout(&ev, std::max(1, int(espera * 1000)));  // falso = hora do próximo passo da animação
+            else tem = SDL_WaitEventTimeout(&ev, std::max(1, int(espera * 1000)));  // falso = hora do próximo compromisso
         }
         while (tem) {
+            if (ev.type == g_evt_backend) {  // respostas do backend: entregues aqui, na thread gráfica
+                g_back.processar();
+                tem = SDL_PollEvent(&ev);
+                continue;
+            }
             switch (ev.type) {
             case SDL_EVENT_QUIT: g.rodando = false; break;
             case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED:
@@ -270,6 +446,14 @@ int main(int argc, char** argv) {
             }
             tem = SDL_PollEvent(&ev);
         }
+        {
+            const Uint64 agora = SDL_GetTicks();
+            if (!g.sem_backend && agora >= g_prox_estado) atualizar_estado();
+            if (g_aviso_fim && agora >= g_aviso_fim) {
+                if (auto* a = el("aviso")) a->SetClass("visivel", false);
+                g_aviso_fim = 0;
+            }
+        }
         if (!g.hover.empty() && g.doc)
             if (auto* e = g.doc->GetElementById(g.hover)) {  // posiciona o mouse virtual no centro do elemento
                 const auto c = e->GetAbsoluteOffset(Rml::BoxArea::Border) + e->GetBox().GetSize(Rml::BoxArea::Border) / 2.f;
@@ -282,7 +466,8 @@ int main(int argc, char** argv) {
         render.BeginFrame();
         g.ctx->Render();
         render.EndFrame();
-        if (captura && ++quadro >= quadros_captura) {
+        // com backend, a captura espera o 1º estado chegar (os dados reais na tela)
+        if (captura && (g.sem_backend || g_estado || g_back.terminou()) && ++quadro >= quadros_captura) {
             const bool ok = salvar_captura(captura);
             std::printf("[native] captura %s: %s\n", captura, ok ? "ok" : SDL_GetError());
             break;
@@ -297,6 +482,9 @@ int main(int argc, char** argv) {
         }
     }
 
+    // Fechar: a janela some na hora; o backend recebe o fim do stdin e sai (cancela de forma limpa uma instalação).
+    SDL_HideWindow(g.janela);
+    g_back.encerrar(20000);
     Rml::Shutdown();
     RmlGL3::Shutdown();
     SDL_GL_DestroyContext(gl);
