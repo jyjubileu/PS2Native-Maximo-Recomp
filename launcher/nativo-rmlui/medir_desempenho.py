@@ -5,11 +5,15 @@ launcher parado por 5 s: RAM (working set e memória privada somados em toda a �
 e GPU (contadores "GPU Engine" do Windows, média de 10 s). Nada é gravado nas distribuições: a v0.3.2 usa
 REX_LAUNCHER_DATA numa pasta própria e PYTHONDONTWRITEBYTECODE=1.
 
-uso: python medir_desempenho.py <dist v0.3.2> <dist protótipo> <pasta nova de resultados> [execuções=3]
+uso: python medir_desempenho.py <dist v0.3.2> <dist protótipo> <pasta nova de resultados> [execuções=3] [launcher-settings.json]
+
+REX-NATIVE-03 (B4): os dois com o backend, cada um com uma pasta de dados própria semeada com o mesmo launcher-settings.json
+(a mesma instalação), e a "interface" do nativo medida até o 1º estado do backend chegar à tela (canal --teste).
 """
 import ctypes
 import ctypes.wintypes as wt
 import json
+import shutil
 import os
 import statistics
 import subprocess
@@ -19,6 +23,7 @@ from pathlib import Path
 
 V032, PROTO, SAIDA = Path(sys.argv[1]), Path(sys.argv[2]), Path(sys.argv[3])
 N = int(sys.argv[4]) if len(sys.argv) > 4 else 3
+SEMENTE = Path(sys.argv[5]) if len(sys.argv) > 5 else None
 TESTES = Path(r"C:\MaximoRex-Fenix\worktrees\launcher-dialogs\launcher\testes")  # janela_cdp.py (CDP mínimo)
 sys.path.insert(0, str(TESTES))
 import janela_cdp as J  # noqa: E402
@@ -96,7 +101,9 @@ def janela_visivel(pids):
 
 def medir(nome, cmd, env, cwd):
     t0 = time.perf_counter()
-    p = subprocess.Popen(cmd, env=env, cwd=str(cwd))
+    nativo = nome != "v0.3.2"
+    p = subprocess.Popen(cmd, env=env, cwd=str(cwd), stdin=subprocess.PIPE if nativo else None,
+                         stdout=subprocess.PIPE if nativo else None, stderr=subprocess.DEVNULL if nativo else None)
     t_janela = t_ui = None
     tam = None
     while time.perf_counter() - t0 < 60:
@@ -116,6 +123,17 @@ def medir(nome, cmd, env, cwd):
                 pass
             time.sleep(0.05)
         c.s.close()
+    else:  # nativo: canal de teste; a interface está pronta quando o 1º /api/estado chegou (E não nulo)
+        while time.perf_counter() - t0 < 60:
+            p.stdin.write(b"estado
+"); p.stdin.flush()
+            linha = p.stdout.readline()
+            while linha and not linha.startswith(b"[teste] "):
+                linha = p.stdout.readline()
+            if linha and b'"E":null' not in linha:
+                t_ui = time.perf_counter() - t0
+                break
+            time.sleep(0.05)
     time.sleep(5)
     pids = arvore(p.pid)
     ws0, priv0, cpu0 = amostra(pids)
@@ -138,10 +156,15 @@ def medir(nome, cmd, env, cwd):
 def main():
     SAIDA.mkdir(parents=True, exist_ok=False)
     base = {k: v for k, v in os.environ.items() if not k.upper().startswith(("FENIX", "PS2_"))}
+    for d in ("dados-v032", "dados-native"):
+        (SAIDA / d).mkdir()
+        if SEMENTE:
+            shutil.copy2(SEMENTE, SAIDA / d / "launcher-settings.json")
     env032 = dict(base, REX_LAUNCHER_DATA=str(SAIDA / "dados-v032"), PYTHONDONTWRITEBYTECODE="1",
                   WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=f"--remote-debugging-port={PORTA}")
     casos = {"v0.3.2": ([str(V032 / "MaximoReX-Launcher.exe")], env032, SAIDA),
-             "native": ([str(PROTO / "MaximoReX-Native.exe"), "--tamanho", "1440x812"], base, SAIDA)}
+             "native": ([str(PROTO / "MaximoReX-Native.exe"), "--tamanho", "1440x812", "--teste"],
+                        dict(base, REX_LAUNCHER_DATA=str(SAIDA / "dados-native")), SAIDA)}
     res = []
     for i in range(N):
         for nome in ("v0.3.2", "native") if i % 2 == 0 else ("native", "v0.3.2"):

@@ -10,6 +10,7 @@
 //   --python exe, --launcher pasta   backend (padrão: ferramentas\python e launcher\ ao lado do exe, como na distribuição)
 //   --sem-backend      só a parte gráfica (como o protótipo 02)
 //   --clicar id        teste: clica no elemento quando o 1º estado chega (diálogos, modal)
+//   --teste            canal de teste: comandos no stdin, respostas "[teste] {json}" no stdout (testes de janela)
 //   --roteiro-controle a,b,...  teste (B3): joystick virtual do SDL; passos cima baixo esq dir a b lb rb eixo-dir conectar
 //                      desconectar jogo1 jogo0; cada passo escreve "[controle] ..." (foco, aba, lista, diálogo) no stdout
 // A linha "[native] primeira imagem em N ms" vai para o stdout (tempo de abertura).
@@ -31,6 +32,9 @@
 #include <map>
 #include <chrono>
 #include <cmath>
+#include <deque>
+#include <mutex>
+#include <thread>
 #include <cstdio>
 #include <cstdlib>
 #include <string>
@@ -874,12 +878,12 @@ public:
                 return;
             }
             if (id == "jan-fechar") return pedir_fechar();
-            if (e->IsClassSet("aba")) return selecionar_aba(e->GetAttribute<Rml::String>("data-pagina", "inicio"));
             if (id == "dialogo-sim") return fechar_dialogo(true);
             if (id == "dialogo-nao") return fechar_dialogo(false);
             if (id == "dialogo" || g_dlg.aberto) return;
             if (id == "modal-fechar") return classe("modal", "visivel", false);
             if (modal_aberto()) continue;
+            if (e->IsClassSet("aba")) return selecionar_aba(e->GetAttribute<Rml::String>("data-pagina", "inicio"));  // nunca sob diálogo ou modal
             if (e->IsClassSet("desabilitado") && (e->IsClassSet("btn") || e->IsClassSet("botao-jogar"))) return;
             if (id == "btn-jogar" || id == "btn-jogar-2") return jogar();
             if (id == "btn-abrir-saves-2") return pedir_simples("/api/saves/abrir");
@@ -976,6 +980,117 @@ bool salvar_captura(const char* arquivo) {
     return ok;
 }
 
+
+// ---------- canal de teste (--teste, REX-NATIVE-03 B4): o lugar do CDP do WebView2 nos testes de janela ----------
+// Cada linha do stdin é um comando; cada resposta é uma linha "[teste] {json}" no stdout. Sem rede: só os pipes do teste.
+//   estado | clicar <id> | aba <pagina> | focar <id> | valor <id> <texto> | tecla tab|esc|enter|espaco | atualizar
+Uint32 g_evt_teste = 0;
+std::mutex g_teste_mx;
+std::deque<std::string> g_teste_fila;
+
+void teste_leitor() {
+    HANDLE in = GetStdHandle(STD_INPUT_HANDLE);
+    std::string buf;
+    char b[4096];
+    DWORD n = 0;
+    while (ReadFile(in, b, sizeof b, &n, nullptr) && n) {
+        buf.append(b, n);
+        for (size_t i; (i = buf.find('\n')) != std::string::npos; buf.erase(0, i + 1)) {
+            std::string l = buf.substr(0, i);
+            if (!l.empty() && l.back() == '\r') l.pop_back();
+            {
+                std::lock_guard<std::mutex> trava(g_teste_mx);
+                g_teste_fila.push_back(l);
+            }
+            SDL_Event e{};
+            e.type = g_evt_teste;
+            SDL_PushEvent(&e);
+        }
+    }
+}
+void teste_responder(const std::string& corpo) {
+    std::printf("[teste] %s\n", corpo.c_str());
+    std::fflush(stdout);
+}
+std::string teste_caixa(const char* id) {
+    auto* e = el(id);
+    if (!e) return "null";
+    const auto p = e->GetAbsoluteOffset(Rml::BoxArea::Border), t = e->GetBox().GetSize(Rml::BoxArea::Border);
+    return "[" + num(p.x, 1) + "," + num(p.y, 1) + "," + num(t.x, 1) + "," + num(t.y, 1) + "]";
+}
+std::string teste_html(const char* id) { return json::aspas(el(id) ? el(id)->GetInnerRML() : ""); }
+std::string teste_estado() {
+    int w = 0, h = 0;
+    SDL_GetWindowSizeInPixels(g.janela, &w, &h);
+    std::string visivel;
+    for (const char* p : {"pg-inicio", "pg-jogar", "pg-graficos", "pg-controles", "pg-mods"})
+        if (el(p) && el(p)->IsVisible(true)) visivel += (visivel.empty() ? "" : ",") + std::string(p);
+    auto sn = [](bool b) { return std::string(b ? "true" : "false"); };
+    return "{\"pagina\":" + json::aspas(g.pagina) + ",\"pagina_visivel\":" + json::aspas(visivel) +
+           ",\"foco\":" + json::aspas(foco_atual() ? descrever(foco_atual()) : "") + ",\"dialogo\":" + sn(g_dlg.aberto) +
+           ",\"dialogo_chave\":" + json::aspas(g_dlg.chave) + ",\"dialogo_titulo\":" + teste_html("dialogo-titulo") +
+           ",\"dialogo_texto\":" + teste_html("dialogo-texto") + ",\"modal\":" + sn(modal_aberto()) +
+           ",\"maximizada\":" + sn(el("jan-maximizar") && el("jan-maximizar")->IsClassSet("restaurar")) +
+           ",\"escala\":" + num(g.escala, 4) + ",\"janela\":[" + std::to_string(w) + "," + std::to_string(h) + "]" +
+           ",\"tela\":" + teste_caixa("tela") + ",\"barra\":" + teste_caixa("barra-titulo") +
+           ",\"barra_visivel\":" + sn(el("barra-titulo") && el("barra-titulo")->IsVisible(true)) +
+           ",\"rodape\":" + teste_html("rodape-versao") + ",\"aviso\":" + teste_html("aviso") +
+           ",\"E\":" + (g_estado ? json::escrever(g_E) : std::string("null")) + "}";
+}
+void teste_comando(const std::string& l) {
+    const size_t s1 = l.find(' ');
+    const std::string c = l.substr(0, s1), arg = s1 == std::string::npos ? "" : l.substr(s1 + 1);
+    const size_t s2 = arg.find(' ');
+    const std::string a1 = arg.substr(0, s2), resto = s2 == std::string::npos ? "" : arg.substr(s2 + 1);
+    if (c == "estado") return teste_responder(teste_estado());
+    bool ok = true;
+    if (c == "clicar") {
+        if (auto* e = el(a1.c_str())) e->Click();
+        else ok = false;
+    } else if (c == "aba") {
+        ok = false;
+        Rml::ElementList abas;
+        g.doc->GetElementsByClassName(abas, "aba");
+        for (auto* a : abas)
+            if (a->GetAttribute<Rml::String>("data-pagina", "") == a1) a->Click(), ok = true;
+    } else if (c == "focar") {
+        if (auto* e = el(a1.c_str())) e->Focus();
+        else ok = false;
+    } else if (c == "valor") {
+        if (auto* f = dynamic_cast<Rml::ElementFormControl*>(el(a1.c_str()))) {
+            f->SetValue(resto);  // o change grava como o jogador (seletores) ou marca o campo como editado
+            if (a1 == "j-destino") g_destino_editado = true;
+        } else ok = false;
+    } else if (c == "tecla") {
+        SDL_Event e{};
+        e.type = SDL_EVENT_KEY_DOWN, e.key.windowID = SDL_GetWindowID(g.janela), e.key.down = true;
+        e.key.key = a1 == "tab" ? SDLK_TAB : a1 == "esc" ? SDLK_ESCAPE : a1 == "enter" ? SDLK_RETURN : SDLK_SPACE;
+        SDL_PushEvent(&e);
+    } else if (c == "atualizar") {
+        atualizar_estado();
+    } else ok = false;
+    teste_responder(std::string("{\"ok\":") + (ok ? "true" : "false") + "}");
+}
+
+// Instância única (como a v0.3.2): a segunda abertura traz a janela existente para a frente e sai.
+BOOL CALLBACK trazer_janela(HWND h, LPARAM) {
+    wchar_t t[64] = {};
+    GetWindowTextW(h, t, 64);
+    if (wcscmp(t, L"Maximo ReX Launcher") != 0) return TRUE;
+    DWORD pid = 0;
+    GetWindowThreadProcessId(h, &pid);
+    if (pid == GetCurrentProcessId()) return TRUE;
+    HANDLE p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+    wchar_t img[MAX_PATH] = {};
+    DWORD n = MAX_PATH;
+    const bool nosso = p && QueryFullProcessImageNameW(p, 0, img, &n) && wcsstr(img, L"MaximoReX-Native.exe");
+    if (p) CloseHandle(p);
+    if (!nosso) return TRUE;
+    if (IsIconic(h)) ShowWindow(h, SW_RESTORE);
+    SetForegroundWindow(h);
+    return FALSE;
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -993,6 +1108,7 @@ int main(int argc, char** argv) {
         else if (a == "--launcher" && i + 1 < argc) g.launcher = argv[++i];
         else if (a == "--sem-backend") g.sem_backend = true;
         else if (a == "--clicar" && i + 1 < argc) g.clicar = argv[++i];  // teste: clica no elemento quando o estado chega
+        else if (a == "--teste") g_evt_teste = 1;  // marcado aqui; o evento é registrado depois do SDL_Init
         else if (a == "--roteiro-controle" && i + 1 < argc) {  // teste (B3)
             std::string r = argv[++i];
             for (size_t p = 0, q; p <= r.size(); p = q + 1) {
@@ -1000,6 +1116,19 @@ int main(int argc, char** argv) {
                 if (q == std::string::npos) q = r.size();
                 if (q > p) g_rot.passos.push_back(r.substr(p, q - p));
             }
+        }
+    }
+    // Os pipes/consoles herdados não passam para o backend nem para o jogo (CreateProcess herda todo handle herdável).
+    for (DWORD k : {STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, STD_ERROR_HANDLE}) {
+        HANDLE hh = GetStdHandle(k);
+        if (hh && hh != INVALID_HANDLE_VALUE) SetHandleInformation(hh, HANDLE_FLAG_INHERIT, 0);
+    }
+    // Instância única, menos nos modos de captura e de roteiro (várias execuções de teste seguidas).
+    if (!captura && g_rot.passos.empty() && g.hover.empty() && g.abrir.empty()) {
+        CreateMutexW(nullptr, TRUE, L"Local\\MaximoReX-Native-Launcher");
+        if (GetLastError() == ERROR_ALREADY_EXISTS) {
+            EnumWindows(trazer_janela, 0);
+            return 0;
         }
     }
     if (!SDL_Init(SDL_INIT_VIDEO)) {
@@ -1058,6 +1187,10 @@ int main(int argc, char** argv) {
     for (char& c : g.pasta_ui) if (c == '\\') c = '/';  // o RmlUi resolve os caminhos relativos (../ui/assets) pela URL do documento
     carregar_documento();
     g_evt_backend = SDL_RegisterEvents(1);
+    if (g_evt_teste) {
+        g_evt_teste = SDL_RegisterEvents(1);
+        std::thread(teste_leitor).detach();
+    }
     if (!g.sem_backend) {
         if (g.python.empty()) g.python = raiz + "ferramentas\\python\\python.exe";
         auto largo = [](const std::string& s) {
@@ -1091,6 +1224,17 @@ int main(int argc, char** argv) {
             else tem = SDL_WaitEventTimeout(&ev, std::max(1, int(espera * 1000)));  // falso = hora do próximo compromisso
         }
         while (tem) {
+            if (g_evt_teste && ev.type == g_evt_teste) {  // comandos do teste, na thread gráfica
+                std::deque<std::string> fila;
+                {
+                    std::lock_guard<std::mutex> trava(g_teste_mx);
+                    fila.swap(g_teste_fila);
+                }
+                for (const auto& l : fila)
+                    if (g.doc) teste_comando(l);
+                tem = SDL_PollEvent(&ev);
+                continue;
+            }
             if (ev.type == g_evt_backend) {  // respostas do backend: entregues aqui, na thread gráfica
                 g_back.processar();
                 tem = SDL_PollEvent(&ev);

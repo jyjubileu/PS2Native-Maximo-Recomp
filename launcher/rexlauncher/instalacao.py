@@ -4,7 +4,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from . import instalador, iso, preferencias
+from . import ambiente, instalador, iso, preferencias
 
 
 def ler_runner(build_dir: Path) -> list[str] | None:
@@ -23,7 +23,7 @@ def estado() -> dict:
 
     pendencias = []
     if not inst["disponivel"]:
-        pendencias.append("Abra o launcher pela distribuição (MaximoReX-Launcher.exe da pasta do programa).")
+        pendencias.append(f"Abra o launcher pela distribuição ({ambiente.EXECUTAVEL} da pasta do programa).")
     if st_iso.get("estado") != "verificada":
         pendencias.append("Selecione e verifique a ISO PAL SLES_517.59.")
     if inst["situacao"] == "em_andamento":

@@ -82,8 +82,13 @@ def main() -> int:
         shutil.copytree(bancada / "toolchain" / nome, saida / "ferramentas" / nome)
 
     log("launcher")
-    shutil.copytree(AQUI, saida / "launcher", ignore=IGNORAR_LAUNCHER)
-    shutil.copy2(AQUI / "LEIA-ME.md", saida / "LEIA-ME.md")
+    ignorar = IGNORAR_LAUNCHER
+    if a.host == "nativo":  # sem a página web do WebView2 (index.html, css, js); o servidor.py só fornece a tabela de rotas ao --ipc
+        web = shutil.ignore_patterns("index.html", "css", "js", "MaximoReX-Launcher.cmd", "LEIA-ME.md")
+        ignorar = lambda d, nomes: set(IGNORAR_LAUNCHER(d, nomes)) | set(web(d, nomes))  # noqa: E731
+    shutil.copytree(AQUI, saida / "launcher", ignore=ignorar)
+    leiame = AQUI / "nativo-rmlui" / "LEIA-ME-native.md" if a.host == "nativo" else AQUI / "LEIA-ME.md"
+    shutil.copy2(leiame, saida / "LEIA-ME.md")
 
     if a.host == "nativo":
         host_nativo(bancada, saida)

@@ -34,7 +34,9 @@ def esperar(parar_em=None):
 
 
 ok(ambiente.DIST_DIR == DIST.resolve(), f"cópia da distribuição em uso: {ambiente.DIST_DIR}")
-ok(ambiente.LAUNCHER_VERSAO == "0.2.1", "versão 0.2.1")
+MANIFESTO = json.loads((DIST / "runtime" / "manifesto.json").read_text(encoding="utf-8"))
+NATIVO = (DIST / "MaximoReX-Native.exe").is_file()  # ReX Native (REX-NATIVE-03): sem WebView2
+ok(ambiente.LAUNCHER_VERSAO == MANIFESTO["launcher"], f"versão {ambiente.LAUNCHER_VERSAO} igual à do manifesto")
 
 t = time.time()
 v = instalador.conferir_integridade()
@@ -50,11 +52,12 @@ while iso.status(str(ISO))["estado"] == "verificando":
 ok(iso.status(str(ISO))["estado"] == "verificada", "ISO original conferida")
 
 # 1. documentação alterada: instalação permitida
-for rel in ("LEIA-ME.md", "launcher/LEIA-ME.md"):
+DOCS = sorted(r for r in ("LEIA-ME.md", "launcher/LEIA-ME.md") if (DIST / r).is_file())
+for rel in DOCS:
     with (DIST / rel).open("a", encoding="utf-8") as f:
         f.write("\nNota local do usuário.\n")
 v = instalador.conferir_integridade()
-ok(not v["faltando"] and not v["alterados"] and sorted(v["avisos"]) == ["LEIA-ME.md", "launcher/LEIA-ME.md"],
+ok(not v["faltando"] and not v["alterados"] and sorted(v["avisos"]) == DOCS,
    f"LEIA-ME alterado só gera aviso: {v['avisos']}")
 d1 = BASE / "Instalação com LEIA-ME alterado"
 instalador.iniciar("instalar", str(d1))
@@ -96,6 +99,18 @@ lan.write_text(lan.read_text(encoding="utf-8") + "\n# alterado\n", encoding="utf
 v = instalador.conferir_integridade()
 ok("runtime/fonte/scripts/build_maximo.py" in v["alterados"] and "launcher/rexlauncher/futuros.py" in v["alterados"],
    "fonte e código do launcher alterados também são detectados (sem exceção para launcher/)")
+
+# 5. ReX Native: o exe, a tela (RCSS) e o SDL3.dll também são verificados
+if NATIVO:
+    for rel in ("MaximoReX-Native.exe", "SDL3.dll", "launcher/ui-rml/rex.rcss"):
+        alvo = DIST / rel
+        dados = bytearray(alvo.read_bytes())
+        dados[len(dados) // 2] ^= 0x20
+        alvo.write_bytes(bytes(dados))
+    v = instalador.conferir_integridade()
+    ok(all(r in v["alterados"] for r in ("MaximoReX-Native.exe", "SDL3.dll", "launcher/ui-rml/rex.rcss")),
+       f"exe nativo, SDL3.dll e tela RCSS alterados são detectados ({[r for r in v['alterados'] if 'fonte' not in r]})")
+    ok(not any("WebView2" in r or r.endswith("index.html") for r in MANIFESTO["arquivos"]), "manifesto sem WebView2 nem página web")
 
 print(f"\n{sum(c for c, _ in resultados)}/{len(resultados)} passaram")
 (BASE / "resultado.json").write_text(json.dumps(resultados, ensure_ascii=False, indent=1), encoding="utf-8")

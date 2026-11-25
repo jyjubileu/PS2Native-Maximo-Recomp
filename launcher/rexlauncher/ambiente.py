@@ -13,6 +13,7 @@ UI_DIR = LAUNCHER_DIR / "ui"
 
 LAUNCHER_VERSAO = "0.3.2"
 LAUNCHER_CANAL = "experimental"
+EXECUTAVEL = "MaximoReX-Launcher.exe"  # janela que chama o backend; o --ipc troca para o MaximoReX-Native.exe
 
 # ISO PAL SLES_517.59 (CRC 86E533E0), registrada em reference\expected.json da bancada.
 ISO_SERIAL = "SLES_517.59"

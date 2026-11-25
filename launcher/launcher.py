@@ -136,6 +136,7 @@ def ipc() -> int:
     import threading
     from rexlauncher import instalador
 
+    ambiente.EXECUTAVEL = "MaximoReX-Native.exe"
     ambiente.LOG_DIR.mkdir(parents=True, exist_ok=True)
     logging.basicConfig(filename=ambiente.LOG_DIR / time.strftime("launcher-%Y%m%d-%H%M%S-ipc.log"),
                         level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s", encoding="utf-8")

@@ -153,4 +153,31 @@ inline std::string aspas(const std::string& s) {
     return r + "\"";
 }
 
+
+// Valor -> texto JSON (canal de teste do host).
+inline std::string escrever(const Valor& v) {
+    switch (v.tipo) {
+    case Valor::Tipo::nulo: return "null";
+    case Valor::Tipo::booleano: return v.b ? "true" : "false";
+    case Valor::Tipo::numero: {
+        char b[40];
+        std::snprintf(b, sizeof b, "%.17g", v.n);
+        return b;
+    }
+    case Valor::Tipo::texto: return aspas(v.s);
+    case Valor::Tipo::lista: {
+        std::string r = "[";
+        for (size_t i = 0; i < v.l.size(); ++i) r += (i ? "," : "") + escrever(v.l[i]);
+        return r + "]";
+    }
+    case Valor::Tipo::objeto: {
+        std::string r = "{";
+        bool primeiro = true;
+        for (const auto& [k, x] : v.o) r += (primeiro ? "" : ",") + aspas(k) + ":" + escrever(x), primeiro = false;
+        return r + "}";
+    }
+    }
+    return "null";
+}
+
 }  // namespace json
