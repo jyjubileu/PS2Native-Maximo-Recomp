@@ -1,0 +1,134 @@
+"""Servidor HTTP local (127.0.0.1, porta livre, token por sessão) que liga a interface aos módulos.
+
+A interface é estática (ui/); toda ação real passa por /api/* com o cabeçalho X-Rex-Token.
+"""
+from __future__ import annotations
+
+import json
+import logging
+import mimetypes
+import os
+import secrets
+import subprocess
+import threading
+import time
+from http import HTTPStatus
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import urlparse
+
+from . import ambiente, configuracoes, execucao, futuros, instalacao, iso, preferencias, saves
+
+log = logging.getLogger("rexlauncher")
+TOKEN = secrets.token_urlsafe(24)
+_ultimo_contato = time.monotonic()
+
+_DIALOGO_ISO = r"""
+Add-Type -AssemblyName System.Windows.Forms
+$dono = New-Object System.Windows.Forms.Form -Property @{TopMost=$true; ShowInTaskbar=$false}
+$d = New-Object System.Windows.Forms.OpenFileDialog
+$d.Title = 'Selecione a ISO PAL de Maximo vs. Army of Zin (SLES_517.59)'
+$d.Filter = 'Imagem de disco (*.iso)|*.iso|Todos os arquivos (*.*)|*.*'
+if ($d.ShowDialog($dono) -eq 'OK') { [Console]::OutputEncoding=[Text.Encoding]::UTF8; $d.FileName }
+"""
+
+
+def escolher_iso() -> str:
+    r = subprocess.run(["powershell", "-NoProfile", "-STA", "-Command", _DIALOGO_ISO],
+                       capture_output=True, timeout=600, creationflags=subprocess.CREATE_NO_WINDOW)
+    return r.stdout.decode("utf-8", "replace").strip()
+
+
+def estado_geral() -> dict:
+    return {
+        "launcher": {"versao": ambiente.LAUNCHER_VERSAO, "canal": ambiente.LAUNCHER_CANAL,
+                     "raiz_fenix": ambiente.padroes()["raiz"]},
+        "instalacao": instalacao.estado(),
+        "jogo": execucao.estado(),
+        "saves": saves.estado(),
+        "config": configuracoes.ler(),
+        "futuros": futuros.estado(),
+    }
+
+
+ROTAS_GET = {
+    "/api/estado": lambda _: estado_geral(),
+    "/api/iso/status": lambda _: iso.status(preferencias.carregar().get("iso") or ""),
+}
+
+ROTAS_POST = {
+    "/api/iso/escolher": lambda _: {"caminho": escolher_iso()},
+    "/api/iso/verificar": lambda c: iso.iniciar_verificacao(str(c.get("caminho", "")).strip().strip('"')),
+    "/api/config": lambda c: configuracoes.gravar(str(c.get("chave")), str(c.get("valor"))),
+    "/api/jogo/iniciar": lambda c: execucao.iniciar(simular=bool(c.get("simular"))),
+    "/api/saves/abrir": lambda _: (saves.abrir_pasta(), {"ok": True})[1],
+    "/api/leiame/abrir": lambda _: (os.startfile(ambiente.LAUNCHER_DIR / "LEIA-ME.md"), {"ok": True})[1],
+}
+
+
+class Manipulador(BaseHTTPRequestHandler):
+    server_version = "MaximoReXLauncher"
+
+    def log_message(self, fmt, *args):  # vai para o log do launcher, não para o console
+        log.info("%s %s", self.address_string(), fmt % args)
+
+    def _json(self, codigo: int, dados) -> None:
+        corpo = json.dumps(dados, ensure_ascii=False).encode("utf-8")
+        self.send_response(codigo)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(corpo)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(corpo)
+
+    def _api(self, rotas, corpo) -> None:
+        global _ultimo_contato
+        if self.headers.get("X-Rex-Token") != TOKEN:
+            return self._json(HTTPStatus.FORBIDDEN, {"erro": "token inválido"})
+        _ultimo_contato = time.monotonic()
+        rota = rotas.get(urlparse(self.path).path)
+        if rota is None:
+            return self._json(HTTPStatus.NOT_FOUND, {"erro": "rota desconhecida"})
+        try:
+            self._json(HTTPStatus.OK, rota(corpo))
+        except (ValueError, RuntimeError, OSError) as e:
+            log.warning("falha em %s: %s", self.path, e)
+            self._json(HTTPStatus.CONFLICT, {"erro": str(e)})
+        except Exception as e:  # noqa: BLE001
+            log.exception("erro inesperado em %s", self.path)
+            self._json(HTTPStatus.INTERNAL_SERVER_ERROR, {"erro": f"Erro interno: {e}"})
+
+    def do_GET(self):
+        caminho = urlparse(self.path).path
+        if caminho.startswith("/api/"):
+            return self._api(ROTAS_GET, {})
+        if caminho == "/":
+            caminho = "/index.html"
+        alvo = (ambiente.UI_DIR / caminho.lstrip("/")).resolve()
+        if ambiente.UI_DIR.resolve() not in alvo.parents or not alvo.is_file():
+            return self._json(HTTPStatus.NOT_FOUND, {"erro": "não encontrado"})
+        dados = alvo.read_bytes()
+        self.send_response(HTTPStatus.OK)
+        self.send_header("Content-Type", mimetypes.guess_type(alvo.name)[0] or "application/octet-stream")
+        self.send_header("Content-Length", str(len(dados)))
+        self.send_header("Cache-Control", "no-cache")
+        self.end_headers()
+        self.wfile.write(dados)
+
+    def do_POST(self):
+        n = int(self.headers.get("Content-Length") or 0)
+        try:
+            corpo = json.loads(self.rfile.read(n) or b"{}") if n else {}
+        except ValueError:
+            return self._json(HTTPStatus.BAD_REQUEST, {"erro": "JSON inválido"})
+        self._api(ROTAS_POST, corpo if isinstance(corpo, dict) else {})
+
+
+def iniciar(porta: int = 0) -> ThreadingHTTPServer:
+    srv = ThreadingHTTPServer(("127.0.0.1", porta), Manipulador)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    return srv
+
+
+def ocioso_ha() -> float:
+    return time.monotonic() - _ultimo_contato

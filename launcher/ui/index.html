@@ -1,0 +1,175 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Maximo ReX Launcher</title>
+<link rel="stylesheet" href="css/launcher.css">
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-casa" viewBox="0 0 24 24"><path d="M3 11 12 3l9 8M5 9.5V21h5v-6h4v6h5V9.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></symbol>
+  <symbol id="i-play" viewBox="0 0 24 24"><path d="M6 3.5v17l14-8.5z" fill="currentColor"/></symbol>
+  <symbol id="i-monitor" viewBox="0 0 24 24"><rect x="2.5" y="4" width="19" height="12.5" rx="1.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M8 20.5h8M12 16.5v4" stroke="currentColor" stroke-width="2"/></symbol>
+  <symbol id="i-controle" viewBox="0 0 24 24"><path d="M7 7h10a5 5 0 0 1 4.8 6.3l-1 3.6a2.5 2.5 0 0 1-4.3 1L14.8 16H9.2l-1.7 1.9a2.5 2.5 0 0 1-4.3-1l-1-3.6A5 5 0 0 1 7 7z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><path d="M7 10v4M5 12h4" stroke="currentColor" stroke-width="2"/><circle cx="16" cy="11" r="1.2" fill="currentColor"/><circle cx="18" cy="13.5" r="1.2" fill="currentColor"/></symbol>
+  <symbol id="i-mods" viewBox="0 0 24 24"><path d="M9 3h4v3a2 2 0 1 0 4 0V3h0v6h3v4h-3a2 2 0 1 0 0 4h3v4h-6v-3a2 2 0 1 0-4 0v3H4v-6h3a2 2 0 1 0 0-4H4V3z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></symbol>
+  <symbol id="i-engrenagem" viewBox="0 0 24 24"><path d="M12 8.5a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7zm8.4 4.6-.1-2.2 2-1.6-2-3.4-2.4.9-1.8-1.1L15.7 3h-3.9l-.4 2.6-1.9 1.1L7 5.8 5 9.2l2 1.6v2.4l-2 1.6 2 3.4 2.5-.9 1.9 1.1.4 2.6h3.9l.4-2.6 1.8-1.1 2.4.9 2-3.4z" fill="currentColor"/></symbol>
+  <symbol id="i-proporcao" viewBox="0 0 24 24"><rect x="2.5" y="4" width="19" height="12.5" rx="1.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M8 20.5h8M12 16.5v4" stroke="currentColor" stroke-width="2"/></symbol>
+  <symbol id="i-telacheia" viewBox="0 0 24 24"><path d="M3 8V3h5M16 3h5v5M21 16v5h-5M8 21H3v-5" fill="none" stroke="currentColor" stroke-width="2"/></symbol>
+  <symbol id="i-sync" viewBox="0 0 24 24"><path d="M20 12a8 8 0 0 1-14 5.3M4 12a8 8 0 0 1 14-5.3M18 2.5v4.2h-4.2M6 21.5v-4.2h4.2" fill="none" stroke="currentColor" stroke-width="2"/></symbol>
+  <symbol id="i-globo" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M3 12h18M12 3c3 3.2 3 14.8 0 18M12 3c-3 3.2-3 14.8 0 18" fill="none" stroke="currentColor" stroke-width="1.8"/></symbol>
+  <symbol id="i-pasta" viewBox="0 0 24 24"><path d="M2.5 6.5a1.5 1.5 0 0 1 1.5-1.5h5l2 2.5h9a1.5 1.5 0 0 1 1.5 1.5v9.5a1.5 1.5 0 0 1-1.5 1.5H4a1.5 1.5 0 0 1-1.5-1.5z" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round"/></symbol>
+  <symbol id="i-livro" viewBox="0 0 24 24"><path d="M12 6.5C10 4.8 6.5 4.5 3 5v13.5c3.5-.5 7 0 9 1.5 2-1.5 5.5-2 9-1.5V5c-3.5-.5-7-.2-9 1.5zM12 6.5V20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></symbol>
+  <symbol id="i-ajuda" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M9.3 9.3a2.8 2.8 0 1 1 3.9 2.6c-.8.4-1.2 1-1.2 1.8v.6" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="12" cy="17.3" r="1.1" fill="currentColor"/></symbol>
+  <symbol id="i-chat" viewBox="0 0 24 24"><path d="M5 5h14a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-7l-5 4v-4H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></symbol>
+  <symbol id="i-disco" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.5" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="12" cy="12" r="2.6" fill="none" stroke="currentColor" stroke-width="1.8"/></symbol>
+  <symbol id="i-cartao" viewBox="0 0 24 24"><path d="M6 2.5h9l4 4v15H6z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M9 6v3M12 6v3M15 6v3" stroke="currentColor" stroke-width="1.6"/></symbol>
+</svg>
+
+<div id="viewport">
+<div id="tela" class="pagina-inicio">
+
+  <!-- Cena: fundo e artes (sem interação) -->
+  <div class="cena" aria-hidden="true">
+    <div class="cena-fundo"></div>
+    <div class="cena-brilho"></div>
+    <img class="cena-inimigos" src="assets/inimigos_direita_com_fundo.png" alt="">
+    <img class="cena-duo" src="assets/maximo_e_companheira.png" alt="">
+    <img class="cena-logo" src="assets/logo_maximo_rex_vs_army_of_zin.png" alt="">
+    <div class="cena-chao"></div>
+  </div>
+
+  <!-- Navegação -->
+  <nav class="nav" aria-label="Seções do launcher">
+    <button class="aba" data-pagina="inicio"><svg><use href="#i-casa"/></svg>Início</button>
+    <button class="aba" data-pagina="jogar"><svg><use href="#i-play"/></svg>Jogar</button>
+    <button class="aba" data-pagina="graficos"><svg><use href="#i-monitor"/></svg>Gráficos</button>
+    <button class="aba" data-pagina="controles"><svg><use href="#i-controle"/></svg>Controles</button>
+    <button class="aba" data-pagina="mods"><svg><use href="#i-mods"/></svg>Mods</button>
+  </nav>
+
+  <!-- INÍCIO -->
+  <section class="pagina" id="pg-inicio" aria-label="Início">
+    <button class="botao-jogar" id="btn-jogar"><span>JOGAR</span></button>
+    <div class="estado-jogar" id="estado-jogar" role="status">Carregando…</div>
+    <div class="lema">
+      <div class="lema-1">THE LEGEND OF MAXIMO RETURNS</div>
+      <div class="lema-2">REMASTERED <i>·</i> REBUILT <i>·</i> <b>ReX</b></div>
+    </div>
+
+    <article class="cartao-versao" aria-labelledby="cv-titulo">
+      <div class="cartao-miniatura" role="img" aria-label="Castelo à noite"></div>
+      <div class="cartao-texto">
+        <div class="cartao-rotulo">VERSÃO INSTALADA</div>
+        <h2 id="cv-titulo">Maximo ReX</h2>
+        <p id="cv-desc">—</p>
+        <button class="link-vermelho" id="btn-notas">Notas da versão <span aria-hidden="true">›</span></button>
+      </div>
+    </article>
+
+    <section class="painel-config" aria-labelledby="pc-titulo">
+      <h2 id="pc-titulo"><svg><use href="#i-engrenagem"/></svg>Configurações</h2>
+      <div class="linha"><svg><use href="#i-proporcao"/></svg><label for="h-aspect">Proporção</label>
+        <select id="h-aspect" data-chave="aspect"><option value="16:9">16:9 (widescreen)</option><option value="4:3">4:3 (original)</option></select></div>
+      <div class="linha"><svg><use href="#i-telacheia"/></svg><span id="lb-fs">Tela cheia</span>
+        <button class="chave" role="switch" aria-labelledby="lb-fs" data-chave="fullscreen" data-on="on" data-off="off"></button></div>
+      <div class="linha"><svg><use href="#i-sync"/></svg><span id="lb-vs">V-Sync</span>
+        <button class="chave" role="switch" aria-labelledby="lb-vs" data-chave="sync" data-on="fifo" data-off="immediate"></button></div>
+      <div class="linha"><svg><use href="#i-globo"/></svg><label for="h-lang">Idioma do jogo</label>
+        <select id="h-lang" data-chave="language"><option value="english">English</option><option value="french">Français</option><option value="spanish">Español</option><option value="german">Deutsch</option><option value="italian">Italiano</option></select></div>
+      <div class="linha linha-saves"><svg><use href="#i-pasta"/></svg><span>Local dos saves</span></div>
+      <div class="caminho-saves"><span id="h-saves" title="">—</span><button id="btn-abrir-saves" aria-label="Abrir pasta dos saves"><svg><use href="#i-pasta"/></svg></button></div>
+    </section>
+  </section>
+
+  <!-- JOGAR -->
+  <section class="pagina pagina-cheia" id="pg-jogar" aria-label="Jogar">
+    <h1>Jogar</h1>
+    <div class="colunas">
+      <div class="bloco">
+        <h2><svg><use href="#i-disco"/></svg>Instalação</h2>
+        <dl class="dados">
+          <dt>Build</dt><dd id="j-build">—</dd>
+          <dt>Pasta</dt><dd id="j-build-dir" class="mono">—</dd>
+        </dl>
+        <h3>ISO do jogo (PAL SLES_517.59)</h3>
+        <div class="campo-iso">
+          <input id="j-iso" type="text" spellcheck="false" placeholder="C:\…\Maximo vs Army of Zin (PAL).iso" aria-label="Caminho da ISO">
+          <button class="btn" id="btn-procurar">Procurar…</button>
+          <button class="btn btn-primario" id="btn-verificar">Verificar</button>
+        </div>
+        <div class="iso-estado" id="j-iso-estado" role="status"></div>
+        <div class="barra" id="j-iso-barra" hidden><div></div></div>
+        <div class="futuro" data-futuro="instalador"></div>
+      </div>
+      <div class="bloco">
+        <h2><svg><use href="#i-cartao"/></svg>Memory Card</h2>
+        <dl class="dados">
+          <dt>Cartão</dt><dd id="j-cartao" class="mono">—</dd>
+          <dt>Situação</dt><dd id="j-cartao-info">—</dd>
+        </dl>
+        <button class="btn" id="btn-abrir-saves-2"><svg><use href="#i-pasta"/></svg>Abrir pasta dos saves</button>
+        <div class="futuro" data-futuro="saves_backup"></div>
+        <h2 class="mt"><svg><use href="#i-play"/></svg>Execução</h2>
+        <div class="pendencias" id="j-pendencias"></div>
+        <button class="botao-jogar botao-jogar-p" id="btn-jogar-2"><span>JOGAR</span></button>
+        <div class="nota" id="j-log"></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- GRÁFICOS -->
+  <section class="pagina pagina-cheia" id="pg-graficos" aria-label="Gráficos">
+    <h1>Gráficos</h1>
+    <p class="intro">Opções reais do runtime, gravadas no <span class="mono" id="g-ini">rex-settings.ini</span>. Com o jogo aberto, use o F1.</p>
+    <div class="grade-opcoes" id="g-editaveis"></div>
+    <h3>Ajustadas só pelo F1 nesta versão do launcher</h3>
+    <div class="grade-opcoes somente-leitura" id="g-leitura"></div>
+  </section>
+
+  <!-- CONTROLES -->
+  <section class="pagina pagina-cheia" id="pg-controles" aria-label="Controles">
+    <h1>Controles</h1>
+    <p class="intro">Mapeamento atual do controle (leitura do <span class="mono">rex-settings.ini</span>). Remapeie no jogo: F1 → Controles.</p>
+    <div class="colunas">
+      <table class="tabela" id="c-botoes"><thead><tr><th>Botão do PS2</th><th>Controle (SDL)</th></tr></thead><tbody></tbody></table>
+      <div>
+        <dl class="dados" id="c-ajustes"></dl>
+        <div class="futuro" data-futuro-txt="Edição do mapeamento pelo launcher|Por enquanto o mapeamento é feito no F1 do jogo."></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- MODS -->
+  <section class="pagina pagina-cheia" id="pg-mods" aria-label="Mods">
+    <h1>Mods</h1>
+    <div class="colunas">
+      <div class="futuro futuro-grande" data-futuro="mods"></div>
+      <div class="futuro futuro-grande" data-futuro="atualizacoes"></div>
+    </div>
+  </section>
+
+  <!-- Rodapé -->
+  <footer class="rodape">
+    <span id="rodape-versao">Launcher —</span>
+    <div class="links">
+      <button id="btn-leiame"><svg><use href="#i-livro"/></svg>Leia-me</button>
+      <button class="indisponivel" data-motivo="links"><svg><use href="#i-ajuda"/></svg>Suporte</button>
+      <button class="indisponivel" data-motivo="links"><svg><use href="#i-chat"/></svg>Discord</button>
+    </div>
+  </footer>
+</div>
+</div>
+
+<div class="sombra" id="modal" hidden>
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="modal-titulo">
+    <h2 id="modal-titulo"></h2>
+    <div id="modal-corpo"></div>
+    <button class="btn btn-primario" id="modal-fechar">Fechar</button>
+  </div>
+</div>
+<div class="aviso" id="aviso" role="alert" hidden></div>
+
+<script src="js/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,74 @@
+"""Maximo ReX Launcher — ponto de entrada.
+
+Sobe o servidor local e abre a interface numa janela do Microsoft Edge em modo app (perfil próprio em data\\).
+Encerra sozinho quando a janela deixa de chamar o servidor por 3 min (a janela chama a cada 15 s;
+minimizada, o Edge reduz para 1 por minuto). O jogo, se aberto, continua rodando.
+
+Uso:  python launcher.py                 (abre a janela)
+      python launcher.py --sem-janela    (só o servidor; imprime a URL)
+"""
+from __future__ import annotations
+
+import argparse
+import logging
+import os
+import shutil
+import subprocess
+import sys
+import time
+import webbrowser
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from rexlauncher import ambiente, servidor  # noqa: E402
+
+LARGURA, ALTURA = 1400, 790  # janela inicial; a interface escala para qualquer tamanho
+
+
+def achar_edge() -> str | None:
+    for base in (os.environ.get("ProgramFiles(x86)"), os.environ.get("ProgramFiles"), os.environ.get("LOCALAPPDATA")):
+        if base:
+            p = Path(base) / "Microsoft" / "Edge" / "Application" / "msedge.exe"
+            if p.is_file():
+                return str(p)
+    return shutil.which("msedge")
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--sem-janela", action="store_true")
+    ap.add_argument("--porta", type=int, default=0)
+    args = ap.parse_args()
+
+    ambiente.LOG_DIR.mkdir(parents=True, exist_ok=True)
+    logging.basicConfig(filename=ambiente.LOG_DIR / time.strftime("launcher-%Y%m%d-%H%M%S.log"),
+                        level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s", encoding="utf-8")
+
+    srv = servidor.iniciar(args.porta)
+    url = f"http://127.0.0.1:{srv.server_address[1]}/?t={servidor.TOKEN}"
+    logging.info("launcher %s em %s", ambiente.LAUNCHER_VERSAO, url.split("?")[0])
+
+    if args.sem_janela:
+        print(url, flush=True)
+    else:
+        edge = achar_edge()
+        if edge:
+            subprocess.Popen([edge, f"--app={url}", f"--window-size={LARGURA},{ALTURA}",
+                              f"--user-data-dir={ambiente.DATA_DIR / 'edge-perfil'}",
+                              "--no-first-run", "--no-default-browser-check"])
+        else:
+            webbrowser.open(url)
+
+    try:
+        while servidor.ocioso_ha() < (10 ** 9 if args.sem_janela else 180):
+            time.sleep(2)
+    except KeyboardInterrupt:
+        pass
+    logging.info("encerrando (janela fechada)")
+    srv.shutdown()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
