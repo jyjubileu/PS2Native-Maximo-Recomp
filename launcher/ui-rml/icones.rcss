@@ -1,0 +1,26 @@
+/* Gerado por ferramentas/gerar_icones.py a partir dos <symbol> de ui/index.html. Não editar à mão. */
+@spritesheet icones
+{
+	src: icones.png;
+		i-casa: 0px 0px 64px 64px;
+		i-play: 64px 0px 64px 64px;
+		i-monitor: 128px 0px 64px 64px;
+		i-controle: 192px 0px 64px 64px;
+		i-mods: 256px 0px 64px 64px;
+		i-engrenagem: 320px 0px 64px 64px;
+		i-proporcao: 384px 0px 64px 64px;
+		i-telacheia: 448px 0px 64px 64px;
+		i-sync: 512px 0px 64px 64px;
+		i-globo: 576px 0px 64px 64px;
+		i-pasta: 640px 0px 64px 64px;
+		i-livro: 704px 0px 64px 64px;
+		i-ajuda: 768px 0px 64px 64px;
+		i-chat: 832px 0px 64px 64px;
+		i-disco: 896px 0px 64px 64px;
+		i-cartao: 960px 0px 64px 64px;
+		i-jan-min: 1024px 0px 64px 64px;
+		i-jan-max: 1088px 0px 64px 64px;
+		i-jan-rest: 1152px 0px 64px 64px;
+		i-jan-fechar: 1216px 0px 64px 64px;
+		i-seta: 1280px 0px 64px 64px;
+}

@@ -1,0 +1,195 @@
+/* Maximo ReX Launcher em RCSS (REX-NATIVE-01, Etapa A): conversão de ui/css/launcher.css (v0.3.2), mesmas medidas do kit
+   (canvas 1670x942: barra de título de 48 + tela de 894). Unidade dp: o host faz 1dp = escala da janela.
+   Equivalências do RCSS (ver REX-NATIVE-01.md §4): text-shadow -> font-effect, ::before/::after -> elementos filhos,
+   border-image em gradiente -> linha com decorator, background-position/size -> <img> num recorte com overflow: hidden. */
+
+/* ---------- base (o RmlUi não tem folha padrão) ---------- */
+body, div, h1, h2, p { display: block; }
+* { box-sizing: border-box; }
+body { width: 100%; height: 100%; margin: 0; background-color: #08080d; color: #f6f3ee;
+       font-family: "Segoe UI"; font-size: 15dp; line-height: 1.35; font-weight: normal; }
+h1, h2 { font-weight: normal; }
+img { image-color: #ffffff; }
+
+/* ---------- barra de título do kit (48 de altura, largura total) ---------- */
+#barra-titulo { position: absolute; left: 0; top: 0; width: 100%; height: 48dp; z-index: 50; display: flex; align-items: center;
+	decorator: horizontal-gradient(#090909 #0d0d0f); background-color: #111113; border-bottom: 1dp #1f1d22; }
+#elmo { width: 52dp; height: 48dp; margin: 0 15dp 0 18dp; }
+#barra-texto { flex: 1; font-size: 22dp; color: #f4f1f1; letter-spacing: 0.2dp; white-space: nowrap; }
+#controles-janela { display: flex; height: 100%; }
+.jan { width: 58dp; height: 100%; display: flex; justify-content: center; align-items: center; color: #e8e4e6;
+	transition: background-color 0.15s cubic-out; }
+.jan img { width: 17dp; height: 17dp; image-color: #e8e4e6; }
+.jan:hover { background-color: #ffffff18; }
+.jan.fechar:hover { background-color: #c42b1c; }
+.jan.fechar:hover img { image-color: #ffffff; }
+#jan-maximizar .ic-rest { display: none; }
+#jan-maximizar.restaurar .ic-max { display: none; }
+#jan-maximizar.restaurar .ic-rest { display: block; }
+
+/* ---------- tela (1670 x 894 dp; o host posiciona left/top) ---------- */
+#tela { position: absolute; left: 0; top: 48dp; width: 1670dp; height: 894dp; background-color: #08080d; }
+/* recorte só da cena: as listas dos seletores podem passar da borda do canvas (REX-NATIVE-02) */
+.cena { position: absolute; left: 0; top: 0; width: 1670dp; height: 894dp; overflow: hidden; }
+
+/* ---------- cena ---------- */
+.cena-fundo, .cena-brilho, .cena-lua, .cena-inimigos-caixa, .cena-duo, .cena-logo, .cena-chao { position: absolute;
+	transition: opacity 0.35s cubic-in-out; }
+.cena-fundo { left: 0; top: 0; width: 1670dp; height: 894dp; background-color: #140910; overflow: hidden; }
+/* fundo deslocado (+320, -40): só a parte visível da imagem 1670x942 (x 0-1350, y 40-934), sem depender de recorte */
+@spritesheet cena { src: ../ui/assets/fundo_atmosferico_recriado_sem_ui.png; fundo-visivel: 0px 40px 1350px 894px; }
+@spritesheet faixa { src: ../ui/assets/faixa_hero_completa.png; lua-castelo: 960px 2px 320px 175px; }
+@spritesheet inimigos { src: ../ui/assets/inimigos_direita_com_fundo.png; inimigos-cover: 17px 0px 598px 417px; }
+@spritesheet cartao { src: ../ui/assets/cartao_atualizacao_referencia.png; miniatura: 19px 22px 212px 126px; }
+.cena-fundo-arte { position: absolute; left: 320dp; top: 0; width: 1350dp; height: 894dp; decorator: image(fundo-visivel fill); }
+.cena-brilho { left: 0; top: 0; width: 1670dp; height: 894dp;
+	decorator: radial-gradient(520dp 420dp at 110dp 170dp, #d0141fa6, transparent 70%),
+	           radial-gradient(700dp 260dp at 300dp 110dp, #8e0f1a73, transparent 72%),
+	           radial-gradient(520dp 260dp at 820dp 120dp, #23407e40, transparent 72%),
+	           radial-gradient(600dp 140dp at 290dp 690dp, #c0142a55, transparent 70%),
+	           radial-gradient(360dp 200dp at 330dp 40dp, #a50f1a66, transparent 72%),
+	           radial-gradient(300dp 260dp at 470dp 330dp, #7a0b1440, transparent 70%),
+	           radial-gradient(640dp 360dp at 1270dp 110dp, #1f3f9a47, transparent 72%),
+	           radial-gradient(900dp 150dp at 835dp 800dp, #c0142a59, transparent 70%),
+	           radial-gradient(1100dp 700dp at 835dp 420dp, transparent 60%, #0000005c 100%); }
+/* lua e castelo originais: recorte (960,2) da faixa_hero_completa, borda esfumada */
+.cena-lua { left: 960dp; top: 57dp; width: 320dp; height: 175dp; decorator: image(lua-castelo fill);
+	mask-image: radial-gradient(170dp 110dp at 150dp 60dp, #000 60%, transparent 100%); }
+.cena-inimigos-topo { position: absolute; left: 0; top: 0; width: 585dp; height: 408dp;
+	decorator: image(inimigos-cover fill); mask-image: linear-gradient(to bottom, #000 0%, #000 37%, transparent 47%); }
+.cena-inimigos-caixa { left: 1085dp; top: 64dp; width: 585dp; height: 408dp;
+	mask-image: linear-gradient(to bottom, transparent 0%, #000 2.5%, #000 80%, transparent 100%); }
+/* object-fit: cover ancorado à direita/topo: recorte x 17-615 da imagem 615x417, escala 0.978 */
+.cena-inimigos { position: absolute; left: 0; top: 0; width: 585dp; height: 408dp; decorator: image(inimigos-cover fill);
+	mask-image: linear-gradient(to right, transparent 0%, transparent 13%, #000 31%); }
+/* +6% (683 -> 724), botas em y 660 e ponta da espada em x 30, como na referência launcher_aprovado_1670x942 */
+.cena-duo { left: 22dp; top: 7dp; width: 543dp; height: 724dp; z-index: 11; pointer-events: none;
+	filter: drop-shadow(#e3263f38 0 0 22dp) drop-shadow(#0009 0 0 10dp) saturate(1.06) contrast(1.04); }
+.cena-logo { left: 510dp; top: 85dp; width: 610dp; height: 390.2dp;
+	filter: drop-shadow(#000c 0 6dp 18dp) drop-shadow(#ff3b2a33 0 0 26dp); transition: opacity 0.35s cubic-in-out, transform 0.35s cubic-in-out; }
+.cena-chao { left: 0; top: 709dp; width: 1670dp; height: 110dp; decorator: linear-gradient(to top, #e3263f47, transparent); }
+#tela.pagina-jogar .cena-logo, #tela.pagina-graficos .cena-logo, #tela.pagina-controles .cena-logo, #tela.pagina-mods .cena-logo {
+	opacity: 0; transform: translateY(-14dp) scale(0.97); }
+#tela.pagina-jogar .cena-duo, #tela.pagina-graficos .cena-duo, #tela.pagina-controles .cena-duo, #tela.pagina-mods .cena-duo,
+#tela.pagina-jogar .cena-inimigos-caixa, #tela.pagina-graficos .cena-inimigos-caixa, #tela.pagina-controles .cena-inimigos-caixa,
+#tela.pagina-mods .cena-inimigos-caixa, #tela.pagina-jogar .cena-lua, #tela.pagina-graficos .cena-lua, #tela.pagina-controles .cena-lua,
+#tela.pagina-mods .cena-lua { opacity: 0.22; }
+
+/* ---------- navegação ---------- */
+.nav { position: absolute; left: 0; top: 0; width: 1670dp; height: 57dp; z-index: 10; display: flex; align-items: stretch;
+	padding-left: 399dp; decorator: vertical-gradient(#0b0a0bf7 #09090cee); border-bottom: 1dp #1c1a20;
+	box-shadow: #e3263f40 0 1dp 0 0, #0009 0 6dp 18dp 0; }
+.aba { position: relative; height: 57dp; padding: 0 43dp; display: flex; align-items: center; justify-content: center;
+	font-size: 23dp; color: #ece8ea; white-space: nowrap; cursor: pointer; transition: color 0.18s cubic-out; }
+.aba img { width: 28dp; height: 28dp; margin-right: 14dp; image-color: #ece8ea; }
+.aba img.ic-play { width: 22dp; height: 22dp; }
+.aba-fundo { position: absolute; left: -6dp; right: -6dp; top: 2dp; bottom: 0; opacity: 0; z-index: -1;
+	transition: opacity 0.18s cubic-out; }
+.aba-fundo.inativa { decorator: image(../ui/assets/tab_inactive_430x108.png fill); }
+.aba-fundo.ativa { decorator: image(../ui/assets/tab_active_430x108.png fill); }
+.aba:hover { color: #ffffff; }
+.aba:hover img { image-color: #ffffff; }
+.aba:hover .aba-fundo.inativa { opacity: 1; }
+.aba.atual { color: #ffffff; font-effect: glow(0dp 6dp 0dp 0dp #ff4b5f88); }
+.aba.atual img { image-color: #ffffff; }
+.aba.atual .aba-fundo.ativa { opacity: 1; }
+.sep { width: 1.5dp; height: 26dp; margin-top: 15.5dp; background-color: #ffffff33; transform: skewX(-28deg); }
+
+/* ---------- páginas ---------- */
+.pagina { position: absolute; left: 0; top: 0; width: 1670dp; height: 894dp; display: none; }
+/* camadas: cena < barra de navegação e rodapé (10) < duo (11) < conteúdo da página (12) */
+.botao-jogar, .estado-jogar, .lema, .cartao-versao, .painel-config, #pg-outras { z-index: 12; }
+#tela.pagina-inicio #pg-inicio { display: block; }
+#tela.pagina-jogar #pg-outras, #tela.pagina-graficos #pg-outras, #tela.pagina-controles #pg-outras, #tela.pagina-mods #pg-outras {
+	display: block; }
+.pagina-cheia { left: 150dp; top: 82dp; width: 1370dp; height: 714dp; padding: 30dp 44dp;
+	decorator: ninepatch(painel-moldura, painel-centro, 1.0); }
+@spritesheet painel { src: ../ui/assets/panel_settings_1080x656.png;
+	painel-moldura: 0px 0px 1080px 656px; painel-centro: 60px 60px 960px 536px; }
+.pagina-cheia h1 { margin: 0 0 14dp; font-family: Georgia; font-size: 28dp; letter-spacing: 1dp; border-bottom: 1dp #413740;
+	padding-bottom: 10dp; }
+.pagina-cheia p { color: #bbb6bc; }
+
+/* ---------- botão JOGAR (x 622-1048, centro y 640 da referência) ---------- */
+.botao-jogar { position: absolute; left: 622dp; top: 535dp; width: 426dp; height: 114dp; padding: 0 0 4dp 182dp;
+	display: flex; align-items: center; cursor: pointer;
+	decorator: image(../ui/assets/btn_play_normal_870x232.png fill);
+	font-family: Georgia; font-weight: bold; font-size: 54dp; letter-spacing: 1dp; color: #ffffff;
+	font-effect: glow(0dp 6dp 0dp 3dp #000c), glow(0dp 18dp 0dp 0dp #ff9aa455);
+	filter: drop-shadow(#ff1e3c99 0 0 10dp) drop-shadow(#e3263f55 0 0 26dp);
+	transform-origin: center; transition: transform 0.18s cubic-out, filter 0.18s cubic-out; }
+.botao-jogar:hover { decorator: image(../ui/assets/btn_play_hover_870x232.png fill); transform: scale(1.025);
+	filter: drop-shadow(#ff2d4acc 0 0 14dp) drop-shadow(#e3263f77 0 0 34dp); }
+.botao-jogar:active { decorator: image(../ui/assets/btn_play_pressed_870x232.png fill); transform: scale(0.985); }
+.estado-jogar { position: absolute; left: 572dp; top: 644dp; width: 526dp; text-align: center; font-size: 13dp; color: #bbb6bc;
+	font-effect: glow(0dp 3dp 0dp 1dp #000); white-space: nowrap; }
+.estado-jogar.ok { color: #8fe3a5; }
+.lema { position: absolute; left: 572dp; top: 685dp; width: 526dp; text-align: center; font-family: Georgia; color: #f3e6dc;
+	font-effect: glow(0dp 9dp 0dp 3dp #000); }
+.lema-1 { font-size: 21dp; letter-spacing: 3.6dp; padding-bottom: 10dp; }
+.lema-linha { height: 2dp; decorator: linear-gradient(90deg, transparent 0%, #c8102a 12%, #ff3348 50%, #c8102a 88%, transparent 100%); }
+.lema-2 { font-size: 16dp; letter-spacing: 3.4dp; margin-top: 3dp; }
+.lema-2 .ponto { margin: 0 18dp; }
+.lema-2 .rex { font-size: 23dp; letter-spacing: 1dp; }
+
+/* ---------- cartão da versão ---------- */
+.cartao-versao { position: absolute; left: 28dp; top: 652dp; width: 529dp; height: 155dp; display: flex; padding: 15dp 18dp 15dp 15dp;
+	decorator: image(../ui/assets/card_update_1060x312.png fill); filter: drop-shadow(#e3263f40 0 0 10dp); }
+.cartao-miniatura { position: relative; width: 212dp; height: 126dp; flex: 0 0 auto; margin-right: 18dp; decorator: image(miniatura fill);
+	border-radius: 6dp; border: 1dp #ffffff22; }
+.cartao-texto { flex: 1; }
+.cartao-rotulo { color: #ff3d52; font-size: 14dp; letter-spacing: 0.3dp; }
+.cartao-texto h2 { margin: 2dp 0 4dp; font-size: 24dp; font-weight: bold; }
+.cartao-texto p { margin: 0 0 4dp; font-size: 14.5dp; color: #e4dfe2; line-height: 1.3; }
+.link-vermelho { color: #ff3d52; font-size: 16dp; cursor: pointer; }
+.link-vermelho:hover { color: #ff7a88; text-decoration: underline; }
+
+/* ---------- painel de configurações (moldura x 1107-1647, y 526-853 da referência) ---------- */
+.painel-config { position: absolute; left: 1107dp; top: 478dp; width: 540dp; height: 328dp; padding: 0 22dp 0 33dp; }
+/* A moldura e o drop-shadow ficam num fundo à parte: um filter recorta os filhos aos limites do elemento, e isso
+   cortava a lista dos seletores na borda do painel (REX-NATIVE-02). */
+.painel-fundo { position: absolute; left: 0; top: 0; width: 540dp; height: 328dp; z-index: -1;
+	decorator: image(../ui/assets/panel_settings_1080x656.png fill); filter: drop-shadow(#e3263f59 0 0 10dp); }
+.painel-config h2 { display: flex; align-items: center; height: 53dp; margin: 0 0 0 -8dp; font-size: 23dp;
+	border-bottom: 1dp #ffffff14; }
+.painel-config h2 img { width: 26dp; height: 26dp; margin-right: 14dp; }
+.linha { display: flex; align-items: center; height: 44dp; border-bottom: 1dp #ffffff12; font-size: 18dp; }
+.linha img { width: 28dp; height: 28dp; margin-right: 27dp; image-color: #e8e3e5; }
+.linha .rotulo { flex: 1; }
+.linha-saves { border-bottom: 0; height: 40dp; }
+.caminho-saves { display: flex; margin-left: 55dp; height: 37dp; border: 1dp #6a6670; border-radius: 7dp; background-color: #12131bcc; }
+.caminho { flex: 1; padding: 7dp 12dp; font-size: 17dp; white-space: nowrap; overflow: hidden; }
+.abrir { width: 46dp; display: flex; justify-content: center; align-items: center; border-left: 1dp #6a6670; cursor: pointer; }
+.abrir img { width: 20dp; height: 20dp; margin: 0; }
+.abrir:hover { background-color: #ffffff14; }
+
+/* seletor (select) */
+select { display: inline-block; width: 277dp; height: 34dp; padding: 0 34dp 0 14dp; border: 1dp #6c6a72; border-radius: 8dp;
+	background-color: #1b1c24; font-size: 18dp; color: #f6f3ee; cursor: pointer; transition: border-color 0.18s cubic-out; }
+select:hover { border-color: #e3263f; }
+select selectvalue { display: block; height: 32dp; line-height: 32dp; white-space: nowrap; overflow: hidden; }
+select selectarrow { position: absolute; right: 12dp; top: 10dp; width: 13dp; height: 13dp;
+	decorator: image(i-seta contain); image-color: #ffffff; }
+select selectbox { margin-top: 2dp; width: 277dp; background-color: #1b1c24; border: 1dp #6c6a72; border-radius: 8dp; padding: 4dp 0; }
+select selectbox option { display: block; padding: 4dp 14dp; font-size: 17dp; cursor: pointer; }
+select selectbox option:hover, select selectbox option:checked { background-color: #e3263f55; }
+
+/* chave liga/desliga (toggle_on/off do kit) */
+.chave { width: 56dp; height: 30dp; cursor: pointer; decorator: image(../ui/assets/toggle_off.png fill);
+	transition: opacity 0.18s cubic-out; }
+.chave.ligada { decorator: image(../ui/assets/toggle_on.png fill); }
+.chave:hover { opacity: 0.88; }
+
+/* ---------- rodapé ---------- */
+.rodape { position: absolute; left: 0; top: 819dp; width: 1670dp; height: 75dp; z-index: 10; display: flex; align-items: center;
+	justify-content: space-between; padding: 0 30dp; decorator: vertical-gradient(#0c0809f7 #0a0708fa);
+	border-top: 2dp #d2101e; color: #d8d0d4; font-size: 18dp; box-shadow: #e3263fb3 0 -2dp 6dp 0, #e3263f4d 0 -10dp 28dp 0; }
+.links { display: flex; }
+.link { display: flex; align-items: center; margin-left: 22dp; padding: 6dp 8dp; border-radius: 6dp; cursor: pointer;
+	font-size: 18dp; transition: color 0.18s cubic-out; }
+.link img { width: 28dp; height: 28dp; margin-right: 12dp; image-color: #d8d0d4; }
+.link:hover { color: #ff7f8e; }
+.link:hover img { image-color: #ff7f8e; }
+.link.indisponivel { color: #8d868b; }
+.link.indisponivel img { image-color: #8d868b; }
+.link.indisponivel:hover { color: #b9b1b6; }
