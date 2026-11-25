@@ -110,7 +110,8 @@ if NATIVO:
     v = instalador.conferir_integridade()
     ok(all(r in v["alterados"] for r in ("MaximoReX-Native.exe", "SDL3.dll", "launcher/ui-rml/rex.rcss")),
        f"exe nativo, SDL3.dll e tela RCSS alterados são detectados ({[r for r in v['alterados'] if 'fonte' not in r]})")
-    ok(not any("WebView2" in r or r.endswith("index.html") for r in MANIFESTO["arquivos"]), "manifesto sem WebView2 nem página web")
+    ok(not any("WebView2" in r or r.startswith(("MaximoReX-Launcher", "launcher/ui/index.html", "launcher/ui/js/", "launcher/ui/css/"))
+           for r in MANIFESTO["arquivos"]), "manifesto sem WebView2 nem página web do launcher")
 
 print(f"\n{sum(c for c, _ in resultados)}/{len(resultados)} passaram")
 (BASE / "resultado.json").write_text(json.dumps(resultados, ensure_ascii=False, indent=1), encoding="utf-8")

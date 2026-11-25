@@ -125,8 +125,7 @@ def medir(nome, cmd, env, cwd):
         c.s.close()
     else:  # nativo: canal de teste; a interface está pronta quando o 1º /api/estado chegou (E não nulo)
         while time.perf_counter() - t0 < 60:
-            p.stdin.write(b"estado
-"); p.stdin.flush()
+            p.stdin.write(b"estado\n"); p.stdin.flush()
             linha = p.stdout.readline()
             while linha and not linha.startswith(b"[teste] "):
                 linha = p.stdout.readline()
