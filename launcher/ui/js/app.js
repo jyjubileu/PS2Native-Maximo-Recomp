@@ -27,11 +27,14 @@ if (HOST) {
 
 // Fechar a janela: com instalação em andamento, pergunta e cancela de forma limpa (pode ser retomada). O jogo continua.
 async function pedirFechar() {
-  HOST.postMessage("fechar-aguardando");
+  HOST.postMessage("fechar-aguardando");  // o host desliga o temporizador de 8 s: a interface está respondendo
+  if (dialogo) {
+    if ($("#dialogo").dataset.chave === "fechar") return;  // novo clique no X: a resposta do diálogo aberto decide
+    dialogo.fim(false);  // outra confirmação aberta (ex.: reinstalar) vale como "não" e o fechamento segue
+  }
   const inst = E && E.instalacao && E.instalacao.instalacao;
   if (inst && inst.situacao === "em_andamento") {
-    if (!confirm("Uma instalação está em andamento. Fechar o launcher agora interrompe a instalação; ela poderá ser " +
-                 "retomada depois. Fechar mesmo assim?")) {
+    if (!(await confirmar("fechar", { perigo: true }))) {
       HOST.postMessage("fechar-cancelado");
       return;
     }
@@ -86,6 +89,65 @@ function modal(titulo, html) {
 $("#modal-fechar").onclick = () => ($("#modal").hidden = true);
 $("#modal").onclick = (e) => { if (e.target.id === "modal") $("#modal").hidden = true; };
 addEventListener("keydown", (e) => { if (e.key === "Escape") $("#modal").hidden = true; });
+
+// ---------- diálogo de confirmação do Maximo ReX (substitui confirm(), que mostrava "127.0.0.1:porta diz") ----------
+// Textos por chave, para futuros idiomas: <chave>.titulo, .texto, .sim, .nao.
+const TEXTOS = {
+  "fechar.titulo": "Fechar o launcher?",
+  "fechar.texto": "Uma instalação está em andamento. Fechar agora interrompe a instalação; ela poderá ser retomada depois.",
+  "fechar.sim": "Fechar mesmo assim",
+  "fechar.nao": "Continuar instalando",
+  "reinstalar.titulo": "Reinstalar o jogo?",
+  "reinstalar.texto": "Reinstalar recompila o jogo do zero. A pasta saves (Memory Card e configurações) é preservada, e a " +
+                      "instalação atual só é substituída quando a nova terminar.",
+  "reinstalar.sim": "Reinstalar",
+  "reinstalar.nao": "Voltar",
+  "cancelar.titulo": "Cancelar a instalação?",
+  "cancelar.texto": "A instalação é interrompida e poderá ser retomada depois.",
+  "cancelar.sim": "Cancelar instalação",
+  "cancelar.nao": "Continuar instalando",
+};
+const t = (chave) => TEXTOS[chave] ?? chave;
+
+// confirmar(chave) -> Promise<boolean>. Um diálogo por vez: um segundo pedido enquanto ele está aberto recebe a mesma resposta.
+// O foco começa na opção que não muda nada; Esc e o fundo não fecham por engano (Esc equivale a "não").
+let dialogo = null;
+function confirmar(chave, { perigo = false } = {}) {
+  if (dialogo) return dialogo.promessa;
+  const caixa = $("#dialogo"), anterior = document.activeElement;
+  $("#dialogo-titulo").textContent = t(chave + ".titulo");
+  $("#dialogo-texto").textContent = t(chave + ".texto");
+  $("#dialogo-sim").textContent = t(chave + ".sim");
+  $("#dialogo-nao").textContent = t(chave + ".nao");
+  caixa.querySelector(".dialogo").classList.toggle("perigo", perigo);
+  caixa.dataset.chave = chave;
+  $("#tela").inert = true;
+  caixa.hidden = false;
+  let resolver;
+  const promessa = new Promise((r) => (resolver = r));
+  dialogo = {
+    promessa,
+    fim(resposta) {
+      caixa.hidden = true;
+      delete caixa.dataset.chave;
+      $("#tela").inert = false;
+      dialogo = null;
+      if (anterior && document.contains(anterior)) anterior.focus();
+      resolver(resposta);
+    },
+  };
+  $("#dialogo-nao").focus();
+  return promessa;
+}
+$("#dialogo-sim").onclick = () => dialogo?.fim(true);
+$("#dialogo-nao").onclick = () => dialogo?.fim(false);
+$("#dialogo").addEventListener("keydown", (e) => {
+  if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); dialogo?.fim(false); return; }
+  if (e.key === "Tab") {  // o foco fica entre os dois botões
+    e.preventDefault();
+    ($(document.activeElement === $("#dialogo-sim") ? "#dialogo-nao" : "#dialogo-sim")).focus();
+  }
+});
 
 const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
 
@@ -341,13 +403,10 @@ $("#btn-pasta").onclick = async () => {
     if (caminho) { const c = $("#j-destino"); c.value = caminho; c.dataset.editado = "1"; }
   } catch (e) { aviso(e.message); }
 };
-const CONFIRMA = {
-  reinstalar: "Reinstalar recompila o jogo do zero. A pasta saves (Memory Card e configurações) é preservada, e a instalação " +
-              "atual só é substituída quando a nova terminar. Continuar?",
-};
+const CONFIRMA = { reinstalar: "reinstalar" };  // modo -> chave do diálogo de confirmação
 $$(".botoes-inst [data-modo]").forEach((b) => (b.onclick = async () => {
   const modo = b.dataset.modo;
-  if (CONFIRMA[modo] && !confirm(CONFIRMA[modo])) return;
+  if (CONFIRMA[modo] && !(await confirmar(CONFIRMA[modo]))) return;
   try {
     await api("/api/instalacao/iniciar", { modo, destino: $("#j-destino").value });
     delete $("#j-destino").dataset.editado;
@@ -355,7 +414,8 @@ $$(".botoes-inst [data-modo]").forEach((b) => (b.onclick = async () => {
   atualizar();
 }));
 $("#btn-cancelar").onclick = async () => {
-  if (!confirm("Cancelar a instalação? Ela poderá ser retomada depois.")) return;
+  if (!(await confirmar("cancelar", { perigo: true }))) return;
+  if (E?.instalacao?.instalacao?.situacao !== "em_andamento") return atualizar();  // terminou enquanto o jogador decidia
   try { await api("/api/instalacao/cancelar", {}); } catch (e) { aviso(e.message); }
   atualizar();
 };

@@ -125,7 +125,7 @@ t0 = time.time()
 p, h, c = abrir()
 ok(h and J.titulo(h) == "Maximo ReX Launcher", f"janela própria aberta pelo exe em {time.time() - t0:.1f} s")
 ok(c.js("document.body.classList.contains('nativo') && !$('#barra-titulo').hidden"), "barra de título do kit visível")
-ok("v0.3.1" in c.js("$('#rodape-versao').textContent"), "versão 0.3.1 no rodapé")
+ok("v0.3.2" in c.js("$('#rodape-versao').textContent"), "versão 0.3.2 no rodapé")
 filhos = J.descendentes(p.pid)
 nomes = sorted({v[0].lower() for v in filhos.values()})
 ok("python.exe" in nomes and "msedgewebview2.exe" in nomes and "msedge.exe" not in nomes,
@@ -217,7 +217,8 @@ ok(situacao(c) == "instalada", f"instalação pela interface: {situacao(c)} em {
 log_inst = Path(c.js("E.instalacao.instalacao.log")).read_text(encoding="utf-8", errors="replace")
 etapas_log = [l.split("etapa: ")[1].split(" ")[0] for l in log_inst.splitlines() if l.startswith("===") and "etapa: " in l]
 ok(progs == sorted(progs) and etapas_log == ["dependencias", "extrair", "recompilador", "traduzir", "compilar", "ganchos", "finalizar"],
-   f"progresso real e crescente: {len(amostras)} amostras na interface; etapas no log: {etapas_log}")
+   f"progresso real e crescente: {len(amostras)} amostras na interface; etapas no log: {etapas_log}"
+   + "".join(f"; RECUO {amostras[i - 1]} -> {amostras[i]}" for i in range(1, len(amostras)) if amostras[i][0] < amostras[i - 1][0]))
 c.captura(str(CAPT / "janela-instalado.png"))
 
 # ---------- 9. configurações e saves ----------
@@ -238,14 +239,74 @@ clicar(c, "#btn-reparar")
 esperar(c, "E.instalacao.instalacao.situacao === 'em_andamento'", 10)
 ok(esperar(c, "E.instalacao.instalacao.situacao === 'instalada'", 300) and exe_jogo.is_file(), "reparo pela interface refez o executável")
 
-# ---------- 11. fechar durante a reinstalação ----------
-clicar(c, "#btn-reinstalar")  # confirm() aceito pelo CDP
+# ---------- 11. diálogos do Maximo ReX: reinstalar, cancelar e fechar durante a reinstalação ----------
+def dialogo_aberto(c, chave, limite=10):
+    return esperar(c, f"!$('#dialogo').hidden && $('#dialogo').dataset.chave === '{chave}'", limite)
+
+
+def ler_dialogo(c):
+    return c.js("({chave: $('#dialogo').dataset.chave, titulo: $('#dialogo-titulo').textContent,"
+                " texto: $('#dialogo-texto').textContent, foco: document.activeElement.id})")
+
+
+def tecla(c, nome):
+    c.js(f"document.activeElement.dispatchEvent(new KeyboardEvent('keydown', {{key: '{nome}', bubbles: true}}))")
+
+
+def caixa_nativa():  # MessageBox do host ("A interface não respondeu...")
+    return bool(J.u32.FindWindowW("#32770", "Maximo ReX Launcher"))
+
+
+vistos = []
+c.js("$('#btn-reinstalar').focus()")  # um clique real dá foco ao botão; o .click() do teste, não
+clicar(c, "#btn-reinstalar")
+ok(dialogo_aberto(c, "reinstalar"), "reinstalar abre o diálogo do Maximo ReX")
+d = ler_dialogo(c); vistos.append(d)
+ok(d["foco"] == "dialogo-nao", f"foco inicial na opção que não muda nada ({d['foco']})")
+tecla(c, "Tab"); f1 = c.js("document.activeElement.id")
+tecla(c, "Tab"); f2 = c.js("document.activeElement.id")
+ok((f1, f2) == ("dialogo-sim", "dialogo-nao") and c.js("$('#tela').inert"), "Tab fica nos botões e o resto da interface fica inerte")
+clicar(c, "#dialogo-nao"); c.bombear(1.5)
+_fechado, _sit, _foco = c.js("$('#dialogo').hidden && !$('#tela').inert"), situacao(c), c.js("document.activeElement.id")
+ok(_fechado and _sit == "instalada" and _foco == "btn-reinstalar",
+   f"Voltar não reinstala e devolve o foco ao botão (fechado={_fechado}, situação={_sit}, foco={_foco})")
+clicar(c, "#btn-reinstalar")
+dialogo_aberto(c, "reinstalar")
+clicar(c, "#dialogo-sim")
 ok(esperar(c, "E.instalacao.instalacao.situacao === 'em_andamento' && E.instalacao.instalacao.etapa !== 'verificar'", 300),
-   "reinstalação começou (confirmação aceita)")
+   "reinstalação começou (confirmação no diálogo)")
+clicar(c, "#btn-cancelar")
+ok(dialogo_aberto(c, "cancelar"), "cancelar a instalação abre o diálogo")
+vistos.append(ler_dialogo(c))
+tecla(c, "Escape"); c.bombear(1.5)
+ok(c.js("$('#dialogo').hidden") and situacao(c) == "em_andamento", "Esc no diálogo de cancelar mantém a instalação")
 filhos = J.descendentes(p.pid)
-dialogos_antes = len(c.dialogos)
-ok(fechar_pela_barra(p, c, 60), "fechar com instalação em andamento: confirmação e saída limpa")
-ok(len(c.dialogos) > dialogos_antes and "instalação está em andamento" in c.dialogos[-1], "o jogador foi avisado antes de fechar")
+J.u32.PostMessageW(h, J.WM_CLOSE, 0, 0)  # Alt+F4: passa pelo temporizador de 8 s do host
+ok(dialogo_aberto(c, "fechar"), "fechar com instalação em andamento abre o diálogo")
+d = ler_dialogo(c); vistos.append(d)
+ok("instalação está em andamento" in d["texto"], "o jogador foi avisado antes de fechar")
+clicar(c, "#dialogo-nao")
+c.bombear(10)  # mais que os 8 s do host
+ok(p.poll() is None and not caixa_nativa() and situacao(c) == "em_andamento",
+   "Continuar instalando mantém o launcher aberto, sem a caixa nativa de 'não respondeu'")
+clicar(c, "#jan-fechar")
+dialogo_aberto(c, "fechar")
+clicar(c, "#jan-fechar"); c.bombear(1)
+ok(p.poll() is None and c.js("$$('#dialogo:not([hidden])').length") == 1, "segundo clique no X não duplica o diálogo nem fecha")
+ok(not c.dialogos, f"nenhum diálogo nativo do navegador ({len(c.dialogos)})")
+ok(not any(s in (v["titulo"] + v["texto"]).lower() for v in vistos for s in ("127.0.0.1", "localhost", "http")),
+   "os diálogos não mostram endereço local")
+clicar(c, "#dialogo-sim")
+try:
+    c.bombear(2)
+except (ConnectionError, OSError):
+    pass
+try:
+    p.wait(60)
+    saiu = True
+except subprocess.TimeoutExpired:
+    saiu = False
+ok(saiu, "Fechar mesmo assim: saída limpa durante a reinstalação")
 time.sleep(2)
 vivos = set(filhos) & set(J.processos())
 ok(not vivos, f"backend e WebView2 encerrados ({len(filhos)} processos filhos, {len(vivos)} vivos)")

@@ -50,13 +50,29 @@ class Trabalho:
 
     def __init__(self, destino: Path, modo: str):
         self.destino, self.modo = destino, modo
-        self.etapa, self.fracao, self.ultima_linha = "verificar", 0.0, ""
+        # (etapa, fração) numa só tupla: a thread da interface lê as duas de uma vez. Com dois atributos, ela podia ver a
+        # etapa nova com a fração (1.0) da anterior, e o progresso subia e voltava (REX-LAUNCHER-PROMOCAO-04).
+        self.posicao: tuple[str, float] = ("verificar", 0.0)
+        self.ultima_linha = ""
         self.cancelar = False
-        self.peso_dependencias: int | None = None  # a 1ª conferência (sem cache) calcula ~1 GB de SHA-256
+        # A 1ª conferência (sem cache) calcula ~1 GB de SHA-256. O peso é fixado aqui, antes da 1ª leitura do progresso:
+        # mudar o total no meio da instalação fazia a porcentagem recuar (REX-LAUNCHER-PROMOCAO-04).
+        try:
+            self.peso_dependencias: int | None = 3 if _cache_integridade().is_file() else 250
+        except Exception:  # sem manifesto (fora da distribuição): decide em _conferir_dependencias, como antes
+            self.peso_dependencias = None
         self.proc: subprocess.Popen | None = None
         self.log: Path | None = None
         self.inicio = time.time()
         self.thread = threading.Thread(target=self._rodar, daemon=True)
+
+    @property
+    def etapa(self) -> str:
+        return self.posicao[0]
+
+    @property
+    def fracao(self) -> float:
+        return self.posicao[1]
 
     # ---------- utilidades ----------
     def _escrever(self, texto: str) -> None:
@@ -68,7 +84,7 @@ class Trabalho:
             raise Cancelado()
         if etapa != self.etapa:
             self._escrever(f"=== {time.strftime('%H:%M:%S')} etapa: {etapa} ({ROTULO[etapa]})")
-        self.etapa, self.fracao = etapa, fracao
+        self.posicao = (etapa, fracao)
 
     def _executar(self, cmd: list, env: dict, cwd: Path, fase=None) -> None:
         """Roda um processo, grava a saída inteira no log e atualiza a etapa/progresso pelas linhas."""
@@ -85,7 +101,7 @@ class Trabalho:
                     fase(linha)
                 m = _NINJA.match(linha)
                 if m and int(m.group(2)):
-                    self.fracao = int(m.group(1)) / int(m.group(2))
+                    self.posicao = (self.posicao[0], int(m.group(1)) / int(m.group(2)))  # só esta thread grava
                 texto = linha.decode("utf-8", "replace").strip()
                 if texto:
                     self.ultima_linha = texto[-160:]
@@ -215,7 +231,7 @@ class Trabalho:
             estado["etapas_ok"] = [e for e, _, _ in ETAPAS]
             _salvar_estado(d, estado)
             self._escrever(f"=== instalação concluída em {estado['duracao_s']} s")
-            self.etapa, self.fracao = "finalizar", 1.0
+            self.posicao = ("finalizar", 1.0)
         except Cancelado:
             self._escrever("=== cancelada pelo usuário")
             estado.update(estado="interrompida", etapa=self.etapa, erro="Instalação cancelada.")
@@ -296,7 +312,8 @@ def _conferir_dependencias(t: Trabalho) -> dict:
     if rec is None:
         raise RuntimeError("A instalação só funciona na distribuição do launcher (pasta gerada pelo empacotar.py).")
     # Peso medido (REX-LAUNCHER-FIX-01): sem cache, ~150 s de SHA-256 contra ~60 s da compilação inteira.
-    t.peso_dependencias = 3 if _cache_integridade().is_file() else 250
+    if t.peso_dependencias is None:  # normalmente já fixado em Trabalho.__init__
+        t.peso_dependencias = 3 if _cache_integridade().is_file() else 250
     v = conferir_integridade(lambda f: t._passo("dependencias", f))
     t._escrever(f"integridade: {v['criticos']} arquivos críticos conferidos ({v['hash_calculados']} com SHA-256 calculado agora, "
                 f"o resto pelo cache)")
@@ -467,11 +484,12 @@ def estado() -> dict:
         if t.peso_dependencias:
             pesos["dependencias"] = t.peso_dependencias
         ordem = [x for x, _, _ in ETAPAS]
-        antes = sum(pesos[e] for e in ordem[: ordem.index(t.etapa)])
+        etapa, fracao = t.posicao  # uma leitura só: etapa e fração da mesma atualização
+        antes = sum(pesos[e] for e in ordem[: ordem.index(etapa)])
         total = sum(pesos.values())
-        return {**base, "situacao": "em_andamento", "modo": t.modo, "etapa": t.etapa, "rotulo": ROTULO[t.etapa],
-                "progresso": round((antes + pesos[t.etapa] * min(t.fracao, 1.0)) / total, 4),
-                "fracao_etapa": round(t.fracao, 4), "ultima_linha": t.ultima_linha, "log": str(t.log or ""),
+        return {**base, "situacao": "em_andamento", "modo": t.modo, "etapa": etapa, "rotulo": ROTULO[etapa],
+                "progresso": round((antes + pesos[etapa] * min(fracao, 1.0)) / total, 4),
+                "fracao_etapa": round(fracao, 4), "ultima_linha": t.ultima_linha, "log": str(t.log or ""),
                 "decorrido_s": round(time.time() - t.inicio)}
     est = ler_estado(d) if d else {}
     situacao = est.get("estado") or ("nao_instalado" if not d or not (d / "build").exists() else "desconhecida")

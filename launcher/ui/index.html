@@ -195,6 +195,20 @@
     <button class="btn btn-primario" id="modal-fechar">Fechar</button>
   </div>
 </div>
+<!-- Diálogo de confirmação do Maximo ReX (substitui confirm(); textos em TEXTOS, app.js) -->
+<div class="sombra sombra-dialogo" id="dialogo" hidden>
+  <div class="dialogo" role="alertdialog" aria-modal="true" aria-labelledby="dialogo-titulo" aria-describedby="dialogo-texto">
+    <span class="dialogo-canto c1" aria-hidden="true"></span><span class="dialogo-canto c2" aria-hidden="true"></span>
+    <span class="dialogo-canto c3" aria-hidden="true"></span><span class="dialogo-canto c4" aria-hidden="true"></span>
+    <h2 id="dialogo-titulo"></h2>
+    <div class="dialogo-filete" aria-hidden="true"></div>
+    <p id="dialogo-texto"></p>
+    <div class="dialogo-botoes">
+      <button class="btn" id="dialogo-nao" type="button"></button>
+      <button class="btn btn-primario" id="dialogo-sim" type="button"></button>
+    </div>
+  </div>
+</div>
 <div class="aviso" id="aviso" role="alert" hidden></div>
 
 <script src="js/app.js"></script>
