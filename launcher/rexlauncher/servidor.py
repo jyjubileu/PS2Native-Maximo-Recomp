@@ -17,7 +17,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlparse
 
-from . import ambiente, configuracoes, execucao, futuros, instalacao, iso, preferencias, saves
+from . import ambiente, configuracoes, execucao, futuros, instalacao, instalador, iso, preferencias, saves
 
 log = logging.getLogger("rexlauncher")
 TOKEN = secrets.token_urlsafe(24)
@@ -33,16 +33,34 @@ if ($d.ShowDialog($dono) -eq 'OK') { [Console]::OutputEncoding=[Text.Encoding]::
 """
 
 
-def escolher_iso() -> str:
-    r = subprocess.run(["powershell", "-NoProfile", "-STA", "-Command", _DIALOGO_ISO],
+_DIALOGO_PASTA = r"""
+Add-Type -AssemblyName System.Windows.Forms
+$dono = New-Object System.Windows.Forms.Form -Property @{TopMost=$true; ShowInTaskbar=$false}
+$d = New-Object System.Windows.Forms.FolderBrowserDialog
+$d.Description = 'Pasta de instalação do Maximo ReX (vazia ou uma instalação anterior)'
+$d.ShowNewFolderButton = $true
+if ($d.ShowDialog($dono) -eq 'OK') { [Console]::OutputEncoding=[Text.Encoding]::UTF8; $d.SelectedPath }
+"""
+
+
+def _dialogo(script: str) -> str:
+    r = subprocess.run(["powershell", "-NoProfile", "-STA", "-Command", script],
                        capture_output=True, timeout=600, creationflags=subprocess.CREATE_NO_WINDOW)
-    return r.stdout.decode("utf-8", "replace").strip()
+    return r.stdout.decode("utf-8", "replace").strip().lstrip("﻿")
+
+
+def escolher_iso() -> str:
+    return _dialogo(_DIALOGO_ISO)
+
+
+def escolher_pasta() -> str:
+    return _dialogo(_DIALOGO_PASTA)
 
 
 def estado_geral() -> dict:
     return {
         "launcher": {"versao": ambiente.LAUNCHER_VERSAO, "canal": ambiente.LAUNCHER_CANAL,
-                     "raiz_fenix": ambiente.padroes()["raiz"]},
+                     "distribuicao": str(ambiente.DIST_DIR or "")},
         "instalacao": instalacao.estado(),
         "jogo": execucao.estado(),
         "saves": saves.estado(),
@@ -60,9 +78,12 @@ ROTAS_POST = {
     "/api/iso/escolher": lambda _: {"caminho": escolher_iso()},
     "/api/iso/verificar": lambda c: iso.iniciar_verificacao(str(c.get("caminho", "")).strip().strip('"')),
     "/api/config": lambda c: configuracoes.gravar(str(c.get("chave")), str(c.get("valor"))),
+    "/api/pasta/escolher": lambda _: {"caminho": escolher_pasta()},
+    "/api/instalacao/iniciar": lambda c: instalador.iniciar(str(c.get("modo", "")), str(c.get("destino", ""))),
+    "/api/instalacao/cancelar": lambda _: instalador.cancelar(),
     "/api/jogo/iniciar": lambda c: execucao.iniciar(simular=bool(c.get("simular"))),
     "/api/saves/abrir": lambda _: (saves.abrir_pasta(), {"ok": True})[1],
-    "/api/leiame/abrir": lambda _: (os.startfile(ambiente.LAUNCHER_DIR / "LEIA-ME.md"), {"ok": True})[1],
+    "/api/leiame/abrir": lambda _: (os.startfile(ambiente.DIST_DIR / "LEIA-ME.md" if ambiente.DIST_DIR else ambiente.LAUNCHER_DIR / "LEIA-ME.md"), {"ok": True})[1],
 }
 
 

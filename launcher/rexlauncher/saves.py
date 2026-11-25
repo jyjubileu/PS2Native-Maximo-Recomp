@@ -1,15 +1,17 @@
-"""Saves: só informa o Memory Card em uso e abre a pasta. Backup/restauração: não implementados."""
+"""Saves: Memory Card e rex-settings.ini ficam em <instalação>\\saves (o instalador nunca apaga essa pasta).
+Backup/restauração: não implementados."""
 from __future__ import annotations
 
 import os
 import time
-from pathlib import Path
 
 from . import preferencias
 
 
 def estado() -> dict:
-    pasta = Path(preferencias.carregar()["saves_dir"])
+    pasta = preferencias.pasta_saves()
+    if pasta is None:
+        return {"pasta": "", "pasta_existe": False, "cartao": "", "cartao_existe": False, "backup_disponivel": False}
     cartao = pasta / "maximo.ps2"
     info = {"pasta": str(pasta), "pasta_existe": pasta.is_dir(), "cartao": str(cartao),
             "cartao_existe": cartao.is_file(), "backup_disponivel": False}
@@ -21,7 +23,7 @@ def estado() -> dict:
 
 
 def abrir_pasta() -> None:
-    pasta = Path(preferencias.carregar()["saves_dir"])
-    if not pasta.is_dir():
-        raise RuntimeError(f"Pasta não encontrada: {pasta}")
+    pasta = preferencias.pasta_saves()
+    if pasta is None or not pasta.is_dir():
+        raise RuntimeError("A pasta dos saves ainda não existe: instale o jogo primeiro.")
     os.startfile(pasta)  # noqa: S606 - abre no Explorer

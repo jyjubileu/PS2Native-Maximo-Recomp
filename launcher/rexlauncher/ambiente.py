@@ -1,48 +1,60 @@
-"""Localização da raiz Fênix e caminhos padrão. Nada aqui altera arquivos do runtime."""
+"""Caminhos do launcher. Na distribuição (pasta gerada pelo empacotar.py), tudo vem de dentro dela:
+ferramentas portáteis, fonte da Base 3, third_party, PNACH e entries.txt. Nada aponta para a bancada Fênix.
+"""
 from __future__ import annotations
 
+import json
 import os
+from functools import lru_cache
 from pathlib import Path
 
 LAUNCHER_DIR = Path(__file__).resolve().parent.parent  # .../launcher
 UI_DIR = LAUNCHER_DIR / "ui"
-DATA_DIR = LAUNCHER_DIR / "data"          # fora do Git: preferências, logs, perfil do Edge
-LOG_DIR = DATA_DIR / "logs"
 
-LAUNCHER_VERSAO = "0.1.0"
-LAUNCHER_CANAL = "protótipo"
+LAUNCHER_VERSAO = "0.2.1"
+LAUNCHER_CANAL = "experimental"
 
-# Build oficial atual (Base 3). Mudar aqui quando a base oficial mudar.
-BUILD_PADRAO = "rex-i3"
-BUILDS_CONHECIDAS = {
-    "rex-i3": {"base": "maximo-rex-base-3", "commit": "0ce1d87", "data": "25/11/2026"},
-    "rex-h6": {"base": "maximo-rex-base-2", "commit": "ab461ca", "data": ""},
-}
-
-# ISO PAL SLES_517.59 (CRC 86E533E0), registrada em reference\expected.json.
+# ISO PAL SLES_517.59 (CRC 86E533E0), registrada em reference\expected.json da bancada.
 ISO_SERIAL = "SLES_517.59"
 ISO_SHA256 = "b1d242448aca6ff7306f14f9fc9de3ca867b5de94fd7120a06fed7070777dfd6"
 
+_raiz = LAUNCHER_DIR.parent
+DIST_DIR: Path | None = _raiz if (_raiz / "runtime" / "manifesto.json").is_file() else None
 
-def raiz_fenix() -> Path | None:
-    env = os.environ.get("FENIX_ROOT")
-    if env and (Path(env) / "fenix" / "env.ps1").is_file():
-        return Path(env)
-    for p in LAUNCHER_DIR.parents:
-        if (p / "fenix" / "env.ps1").is_file():
-            return p
-    return None
+# Preferências e logs do launcher: fora da pasta do programa na distribuição (que pode ser só leitura).
+if DIST_DIR is not None and os.environ.get("LOCALAPPDATA"):
+    DATA_DIR = Path(os.environ["LOCALAPPDATA"]) / "MaximoReX" / "Launcher"
+else:
+    DATA_DIR = LAUNCHER_DIR / "data"
+DATA_DIR = Path(os.environ.get("REX_LAUNCHER_DATA", DATA_DIR))  # testes automatizados usam uma pasta própria
+LOG_DIR = DATA_DIR / "logs"
 
 
-def padroes() -> dict:
-    """Caminhos padrão derivados da raiz Fênix (podem ser trocados nas preferências)."""
-    raiz = raiz_fenix()
-    if raiz is None:
-        return {"raiz": "", "build_dir": "", "saves_dir": "", "iso": "", "clang": ""}
+@lru_cache(maxsize=1)
+def manifesto() -> dict:
+    if DIST_DIR is None:
+        return {}
+    return json.loads((DIST_DIR / "runtime" / "manifesto.json").read_text(encoding="utf-8"))
+
+
+def recursos() -> dict | None:
+    """Ferramentas e dados da distribuição; None fora dela (pasta de desenvolvimento)."""
+    if DIST_DIR is None:
+        return None
+    f, r = DIST_DIR / "ferramentas", DIST_DIR / "runtime"
     return {
-        "raiz": str(raiz),
-        "build_dir": str(raiz / "worktrees" / "rex-integrado" / "build" / BUILD_PADRAO),
-        "saves_dir": str(raiz / "saves" / "unificado"),
-        "iso": "",  # o usuário escolhe; a sugestão vem do runner.json (ver instalacao.py)
-        "clang": str(raiz / "toolchain" / "llvm-mingw" / "bin" / "clang++.exe"),
+        "python": f / "python" / "python.exe",
+        "clang": f / "llvm-mingw" / "bin" / "clang++.exe",
+        "cmake": f / "cmake" / "bin" / "cmake.exe",
+        "ninja": f / "ninja" / "ninja.exe",
+        "path": [f / "llvm-mingw" / "bin", f / "cmake" / "bin", f / "ninja"],
+        "fonte": r / "fonte",
+        "build_maximo": r / "fonte" / "scripts" / "build_maximo.py",
+        "seeds": [r / "seeds" / "maximo-pal-4x3", r / "seeds" / "maximo-pal-16x9"],
+        "pnach": r / "patches" / "SLES-51759_86E533E0.pnach",
     }
+
+
+def destino_padrao() -> str:
+    base = os.environ.get("USERPROFILE") or str(Path.home())
+    return str(Path(base) / "Jogos" / "Maximo ReX")

@@ -155,23 +155,71 @@ const TXT_ISO = {
   verificada: ["ok", null], versao_diferente: ["alerta", null],
 };
 
+const SITUACAO = {
+  nao_instalado: ["", "Ainda não instalado."],
+  em_andamento: ["", "Instalando…"],
+  instalada: ["ok", "✔ Instalado"],
+  interrompida: ["alerta", "Instalação interrompida."],
+  falhou: ["erro", "A instalação falhou."],
+  desconhecida: ["alerta", "A pasta tem uma build sem registro do launcher: use Reinstalar."],
+};
+const nomeBase = (b) => (b ? `Maximo ReX · ${b.replace("maximo-rex-", "").replace("base-", "Base ")}` : "Maximo ReX");
+const dataBR = (s) => (s ? s.slice(0, 10).split("-").reverse().join("/") : "");
+
+function renderInstalador(inst) {
+  // cartão da versão (Início)
+  const ok = inst.situacao === "instalada";
+  $("#cv-titulo").textContent = ok ? nomeBase(inst.base) : "Maximo ReX";
+  $("#cv-desc").textContent = ok ? `Instalado em ${dataBR(inst.fim)}${inst.commit ? " · " + inst.commit.slice(0, 7) : ""}`
+                                 : (SITUACAO[inst.situacao] || ["", ""])[1];
+  // pasta e espaço
+  const campo = $("#j-destino");
+  if (document.activeElement !== campo && !campo.dataset.editado) campo.value = inst.destino || inst.destino_padrao || "";
+  $("#j-espaco").textContent = inst.livre_mb != null
+    ? `Espaço livre: ${(inst.livre_mb / 1024).toFixed(1)} GB · necessário: ${inst.necessario_mb} MB (o jogo instalado ocupa ~130 MB)` : "";
+  // situação
+  const [cls, txt] = SITUACAO[inst.situacao] || ["", inst.situacao];
+  let msg = txt;
+  if (ok) msg += ` · ${nomeBase(inst.base)} · ${dataBR(inst.fim)}`;
+  if (["interrompida", "falhou"].includes(inst.situacao) && inst.rotulo) msg += ` Etapa: ${inst.rotulo}.`;
+  if (inst.erro && !ok) msg += " " + inst.erro;
+  if (inst.aviso) msg += " " + inst.aviso;
+  if (!inst.disponivel) msg = "Instalação disponível só na distribuição do launcher (MaximoReX-Launcher.cmd da pasta do programa).";
+  const el = $("#j-inst-estado");
+  el.className = "iso-estado " + cls;
+  el.textContent = msg;
+  // progresso real
+  const andando = inst.situacao === "em_andamento";
+  $("#j-inst-progresso").hidden = !andando;
+  if (andando) {
+    const f = inst.fracao_etapa;
+    $("#j-inst-etapa").textContent = inst.rotulo + (f > 0 && f < 1 ? ` (${Math.round(f * 100)}%)` : "");
+    $("#j-inst-pct").textContent = `${Math.round(inst.progresso * 100)}% · ${inst.decorrido_s} s`;
+    $("#j-inst-barra").style.width = (inst.progresso * 100).toFixed(1) + "%";
+    $("#j-inst-linha").textContent = inst.ultima_linha || "";
+  }
+  $("#j-inst-log").textContent = inst.log ? `Log completo: ${inst.log}` : "";
+  // botões conforme a situação
+  const mostra = { instalar: ["nao_instalado"], retomar: ["interrompida", "falhou"],
+                   reparar: ["instalada", "interrompida", "falhou"], reinstalar: ["instalada", "desconhecida", "falhou", "interrompida"] };
+  for (const [modo, sits] of Object.entries(mostra)) {
+    const b = $(`#btn-${modo}`);
+    b.hidden = !sits.includes(inst.situacao);
+    b.disabled = !inst.disponivel || E.jogo.rodando;
+  }
+  $("#btn-cancelar").hidden = !andando;
+  campo.disabled = $("#btn-pasta").disabled = andando;
+}
+
 function renderInstalacao() {
-  const ins = E.instalacao, b = ins.build, iso = ins.iso, jogo = E.jogo;
-  // cartão da versão
-  $("#cv-titulo").textContent = b.base ? `Maximo ReX · ${b.base.replace("maximo-rex-", "").replace("base-", "Base ")}` : "Maximo ReX";
-  $("#cv-desc").textContent = b.presente ? `Build ${b.nome}${b.commit ? " · " + b.commit : ""}${b.data ? " · " + b.data : ""}`
-                                         : "Nenhuma build encontrada.";
-  // jogar
-  $("#j-build").innerHTML = b.presente ? `<span style="color:#8fe3a5">✔</span> ${esc(b.nome)}${b.base ? ` (${esc(b.base)} · ${esc(b.commit)})` : ""}`
-                                       : `<span style="color:#ff8b97">✖ não encontrada</span>`;
-  $("#j-build-dir").textContent = b.dir || "—";
-  const campo = $("#j-iso");
-  if (document.activeElement !== campo) campo.value = iso.caminho || iso.sugerida || "";
+  const ins = E.instalacao, iso = ins.iso, jogo = E.jogo, inst = ins.instalacao;
+  renderInstalador(inst);
+  const campoIso = $("#j-iso");
+  if (document.activeElement !== campoIso) campoIso.value = iso.caminho || "";
   const [cls, txt] = TXT_ISO[iso.estado] || ["", ""];
   const el = $("#j-iso-estado");
   el.className = "iso-estado " + cls;
-  el.textContent = (iso.estado === "verificada" ? "✔ " : iso.estado === "invalida" ? "✖ " : "") + (txt || iso.motivo || "") +
-    (!iso.caminho && iso.sugerida ? " Sugestão: a ISO usada pela build de desenvolvimento (clique em Verificar)." : "");
+  el.textContent = (iso.estado === "verificada" ? "✔ " : iso.estado === "invalida" ? "✖ " : "") + (txt || iso.motivo || "");
   const barra = $("#j-iso-barra");
   barra.hidden = iso.estado !== "verificando";
   barra.firstElementChild.style.width = ((iso.progresso || 0) * 100).toFixed(1) + "%";
@@ -187,16 +235,16 @@ function renderInstalacao() {
     btn.setAttribute("aria-disabled", String(!ins.pronto || jogo.rodando));
   }
   if (jogo.rodando) { est.className = "estado-jogar ok"; est.textContent = "Jogo em execução."; }
-  else if (ins.pronto) { est.className = "estado-jogar ok"; est.textContent = `Pronto · build ${b.nome} · ISO conferida`; }
+  else if (ins.pronto) { est.className = "estado-jogar ok"; est.textContent = `Pronto · ${nomeBase(inst.base)} · ISO conferida`; }
   else { est.className = "estado-jogar alerta"; est.textContent = "Preparação pendente: " + ins.pendencias[0]; }
 
   // saves
   const s = E.saves;
-  $("#h-saves").textContent = s.pasta; $("#h-saves").title = s.pasta;
-  $("#j-cartao").textContent = s.cartao;
+  $("#h-saves").textContent = s.pasta || "(instale o jogo primeiro)"; $("#h-saves").title = s.pasta;
+  $("#j-cartao").textContent = s.cartao || "—";
   $("#j-cartao-info").textContent = s.cartao_existe ? `${(s.tamanho / 1048576).toFixed(1)} MB · modificado em ${s.modificado}`
                                                     : "Ainda não criado (o jogo cria na primeira execução).";
-  $("#rodape-versao").textContent = `Launcher v${E.launcher.versao} (${E.launcher.canal})` + (b.base ? ` · ${b.base}` : "");
+  $("#rodape-versao").textContent = `Launcher v${E.launcher.versao} (${E.launcher.canal})` + (inst.base ? ` · ${inst.base}` : "");
 }
 
 function renderFuturos() {
@@ -216,7 +264,8 @@ async function atualizar() {
     render();
   } catch (e) { aviso(e.message); }
   // mais frequente só enquanto algo está acontecendo; senão, só o sinal de vida
-  const ocupado = E && (E.instalacao.iso.estado === "verificando" || E.jogo.rodando);
+  const ocupado = E && (E.instalacao.iso.estado === "verificando" || E.jogo.rodando ||
+                        E.instalacao.instalacao.situacao === "em_andamento");
   timerEstado = setTimeout(atualizar, ocupado ? 1500 : 15000);
 }
 
@@ -246,6 +295,33 @@ async function verificar() {
   atualizar();
 }
 $("#btn-verificar").onclick = verificar;
+
+// ---------- instalação ----------
+$("#j-destino").addEventListener("input", (e) => (e.target.dataset.editado = "1"));
+$("#btn-pasta").onclick = async () => {
+  try {
+    const { caminho } = await api("/api/pasta/escolher", {});
+    if (caminho) { const c = $("#j-destino"); c.value = caminho; c.dataset.editado = "1"; }
+  } catch (e) { aviso(e.message); }
+};
+const CONFIRMA = {
+  reinstalar: "Reinstalar recompila o jogo do zero. A pasta saves (Memory Card e configurações) é preservada, e a instalação " +
+              "atual só é substituída quando a nova terminar. Continuar?",
+};
+$$(".botoes-inst [data-modo]").forEach((b) => (b.onclick = async () => {
+  const modo = b.dataset.modo;
+  if (CONFIRMA[modo] && !confirm(CONFIRMA[modo])) return;
+  try {
+    await api("/api/instalacao/iniciar", { modo, destino: $("#j-destino").value });
+    delete $("#j-destino").dataset.editado;
+  } catch (e) { aviso(e.message); }
+  atualizar();
+}));
+$("#btn-cancelar").onclick = async () => {
+  if (!confirm("Cancelar a instalação? Ela poderá ser retomada depois.")) return;
+  try { await api("/api/instalacao/cancelar", {}); } catch (e) { aviso(e.message); }
+  atualizar();
+};
 $("#j-iso").addEventListener("keydown", (e) => { if (e.key === "Enter") verificar(); });
 
 const abrirSaves = () => api("/api/saves/abrir", {}).catch((e) => aviso(e.message));
@@ -257,7 +333,7 @@ $$(".indisponivel").forEach((b) => (b.onclick = () => {
   modal(b.textContent.trim(), `<p><span class="selo">EM DESENVOLVIMENTO</span></p><p>${esc(f ? f.motivo : "Indisponível.")}</p>`);
 }));
 $("#btn-notas").onclick = () => modal("Notas da versão — Base 3", `
-  <p>Build de referência <b>rex-i3</b>, tag <b>maximo-rex-base-3</b> (commit 0ce1d87), aprovada em 25/11/2026.</p>
+  <p>Fonte da tag <b>maximo-rex-base-3</b> (commit 0ce1d87, aprovada em 25/11/2026), compilada nesta máquina a partir da sua ISO.</p>
   <ul>
     <li>Boot Moderno: sem telas de idioma e de 50/60 Hz; 60 Hz / 60 FPS.</li>
     <li>Widescreen 16:9 em tempo de execução (F1 → Gráficos → Proporção), com a HUD ancorada nas bordas.</li>

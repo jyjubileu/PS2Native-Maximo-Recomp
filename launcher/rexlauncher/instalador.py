@@ -1,0 +1,477 @@
+"""Instalação a partir da ISO do usuário, reaproveitando o pipeline da bancada sem alterá-lo:
+scripts/build_maximo.py (perfil unificado + PNACH 16:9 + entries.txt) e, depois, a mesma reconfiguração do fenix\\build.ps1
+-EstiloArmas (cmake -DPS2_MAXIMO_STYLE_SWITCH=ON; cmake --build --target ps2run ps2f1assets).
+
+Pasta de instalação:
+    instalacao.json   estado (etapas concluídas, versão, ISO, log)
+    build\\            saída do build_maximo.py (native\\ps2run.exe, game\\, runner.json)
+    descartadas\\      builds incompletas ou substituídas (o instalador move, nunca apaga)
+    build.antigo\\     instalação anterior durante uma reinstalação (volta se a nova falhar)
+    saves\\            Memory Card e rex-settings.ini: nunca é apagada nem alterada pelo instalador
+    logs\\             logs completos de cada instalação e do jogo
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import re
+import shutil
+import subprocess
+import threading
+import time
+from pathlib import Path
+
+from . import ambiente, iso, preferencias
+
+# Pesos = fração do tempo medido numa instalação de referência (REX-LAUNCHER-02, seção 4).
+ETAPAS = [
+    ("verificar", "Conferindo ISO, pasta e espaço livre", 1),
+    ("dependencias", "Conferindo ferramentas e fontes", 3),
+    ("extrair", "Extraindo o executável da ISO", 1),
+    ("recompilador", "Compilando o recompilador", 13),
+    ("traduzir", "Traduzindo o código do jogo", 4),
+    ("compilar", "Compilando o jogo", 68),
+    ("ganchos", "Ativando a troca de estilo das armas e o menu F1", 9),
+    ("finalizar", "Verificando a instalação", 1),
+]
+ROTULO = {e: r for e, r, _ in ETAPAS}
+ESPACO_NECESSARIO = 500 * 2**20  # medido: build 130 MB; margem para objetos temporários e a cópia antiga na reinstalação
+ESTADO_ARQ = "instalacao.json"
+_NINJA = re.compile(rb"^\[(\d+)/(\d+)\]")
+
+
+class Cancelado(Exception):
+    pass
+
+
+class Trabalho:
+    """Uma instalação em andamento (no máximo uma por vez)."""
+
+    def __init__(self, destino: Path, modo: str):
+        self.destino, self.modo = destino, modo
+        self.etapa, self.fracao, self.ultima_linha = "verificar", 0.0, ""
+        self.cancelar = False
+        self.peso_dependencias: int | None = None  # a 1ª conferência (sem cache) calcula ~1 GB de SHA-256
+        self.proc: subprocess.Popen | None = None
+        self.log: Path | None = None
+        self.inicio = time.time()
+        self.thread = threading.Thread(target=self._rodar, daemon=True)
+
+    # ---------- utilidades ----------
+    def _escrever(self, texto: str) -> None:
+        with self.log.open("a", encoding="utf-8") as f:
+            f.write(texto if texto.endswith("\n") else texto + "\n")
+
+    def _passo(self, etapa: str, fracao: float = 0.0) -> None:
+        if self.cancelar:
+            raise Cancelado()
+        if etapa != self.etapa:
+            self._escrever(f"=== {time.strftime('%H:%M:%S')} etapa: {etapa} ({ROTULO[etapa]})")
+        self.etapa, self.fracao = etapa, fracao
+
+    def _executar(self, cmd: list, env: dict, cwd: Path, fase=None) -> None:
+        """Roda um processo, grava a saída inteira no log e atualiza a etapa/progresso pelas linhas."""
+        self._escrever(f"$ {subprocess.list2cmdline([str(c) for c in cmd])}")
+        self.proc = subprocess.Popen([str(c) for c in cmd], env=env, cwd=str(cwd), stdout=subprocess.PIPE,
+                                     stderr=subprocess.STDOUT, creationflags=subprocess.CREATE_NO_WINDOW)
+        with self.log.open("ab") as f:
+            for linha in self.proc.stdout:
+                f.write(linha)
+                f.flush()
+                if fase:
+                    fase(linha)
+                m = _NINJA.match(linha)
+                if m and int(m.group(2)):
+                    self.fracao = int(m.group(1)) / int(m.group(2))
+                texto = linha.decode("utf-8", "replace").strip()
+                if texto:
+                    self.ultima_linha = texto[-160:]
+                if self.cancelar:
+                    _matar_arvore(self.proc.pid)
+        codigo = self.proc.wait()
+        self.proc = None
+        if self.cancelar:
+            raise Cancelado()
+        if codigo != 0:
+            raise RuntimeError(f"O passo terminou com código {codigo}. Última linha: {self.ultima_linha}")
+
+    # ---------- fases do build_maximo.py, reconhecidas pelos comandos que ele imprime ----------
+    def _fase_build_maximo(self, linha: bytes) -> None:
+        # build_maximo.py imprime cada comando antes de rodá-lo; a fase sai do caminho exato que o comando usa.
+        t = linha.decode("utf-8", "replace")
+        b = self.destino / "build"
+        tools, native = str(b / "tools"), str(b / "native")
+        if "disc.py" in t or "pnach.py" in t:
+            self._passo("extrair")
+        elif tools + "\\eerecomp" in t or tools + "\\vurecomp" in t:
+            self._passo("traduzir")
+        elif native in t and ("-B" in t or "--build" in t):
+            self._passo("compilar")
+        elif tools in t and ("-B" in t or "--build" in t):
+            self._passo("recompilador")
+
+    # ---------- execução ----------
+    def _rodar(self) -> None:
+        d = self.destino
+        d.mkdir(parents=True, exist_ok=True)
+        (d / "logs").mkdir(exist_ok=True)
+        (d / "saves").mkdir(exist_ok=True)
+        self.log = d / "logs" / time.strftime(f"instalacao-%Y%m%d-%H%M%S-{self.modo}.log")
+        self._escrever(f"Maximo ReX Launcher {ambiente.LAUNCHER_VERSAO}: {self.modo} em {d}")
+        anterior = ler_estado(d)
+        estado = {**anterior, "formato": 1, "estado": "em_andamento", "modo": self.modo, "log": str(self.log),
+                  "inicio": time.strftime("%Y-%m-%d %H:%M:%S"), "pid_launcher": os.getpid(), "erro": None}
+        estado.setdefault("etapas_ok", [])
+        reinstalando = False
+        try:
+            # 1. verificar
+            self._passo("verificar")
+            pref = preferencias.carregar()
+            st_iso = iso.status(pref.get("iso") or "")
+            if st_iso.get("estado") != "verificada":
+                raise RuntimeError("A ISO não está conferida. Verifique a ISO PAL SLES_517.59 antes de instalar.")
+            caminho_iso = pref["iso"]
+            livre = shutil.disk_usage(_ancestral_existente(d)).free
+            precisa = ESPACO_NECESSARIO if not (d / "build").is_dir() or self.modo == "reinstalar" else 0
+            self._escrever(f"espaço livre {livre / 2**20:.0f} MB; necessário {precisa / 2**20:.0f} MB")
+            if livre < precisa:
+                raise RuntimeError(f"Espaço insuficiente: {livre / 2**20:.0f} MB livres, são necessários "
+                                   f"{precisa / 2**20:.0f} MB.")
+            estado.update(iso=caminho_iso, iso_sha256=st_iso.get("sha256"))
+            _salvar_estado(d, estado)
+
+            # 2. dependências
+            self._passo("dependencias")
+            rec = _conferir_dependencias(self)
+            man = ambiente.manifesto()
+            estado.update(launcher=ambiente.LAUNCHER_VERSAO, base=man.get("base"), commit=man.get("commit"))
+
+            # plano conforme o modo e o que já existe
+            build = d / "build"
+            pronto_bm = estado.get("build_maximo_ok") and (build / "runner.json").is_file()
+            if self.modo == "reparar" and verificar_instalacao(d)["ok"]:
+                self._escrever("instalação íntegra: nada a reparar")
+                completo = True
+            else:
+                completo = False
+            if not completo:
+                if self.modo == "reinstalar" and build.exists():
+                    _descartar(d / "build.antigo")
+                    build.rename(d / "build.antigo")
+                    shutil.copy2(d / ESTADO_ARQ, d / "instalacao.antigo.json") if (d / ESTADO_ARQ).is_file() else None
+                    reinstalando, pronto_bm = True, False
+                    estado["etapas_ok"] = []
+                elif self.modo in ("retomar", "reparar") and pronto_bm and (build / "native" / "build.ninja").is_file():
+                    self._escrever("build_maximo.py já concluído: retomando nos ganchos (o Ninja recompila só o que falta)")
+                elif build.exists():
+                    self._escrever("build anterior incompleta: movida para descartadas\\ para recomeçar do início")
+                    _descartar(build)
+                    pronto_bm = False
+                    estado["etapas_ok"] = []
+                estado["build_maximo_ok"] = bool(pronto_bm)
+                _salvar_estado(d, estado)
+                env = _ambiente_build(rec)
+
+                # 3–6. build_maximo.py (extrair, recompilador, traduzir, compilar)
+                if not pronto_bm:
+                    self._passo("extrair")
+                    cmd = [rec["python"], "-X", "utf8", "-I", rec["build_maximo"], "--profile", "unified",
+                           "--disc", caminho_iso, "--work", build, "--jobs", str(max(2, os.cpu_count() or 4)),
+                           "--cxx", rec["clang"], "--cmake", rec["cmake"], "--ninja", rec["ninja"],
+                           "--pnach", rec["pnach"], "--section", "Widescreen 16:9"]
+                    for s in rec["seeds"]:
+                        cmd += ["--seeds", s]
+                    self._executar(cmd, env, rec["fonte"], self._fase_build_maximo)
+                    estado["build_maximo_ok"] = True
+                    estado["etapas_ok"] = ["verificar", "dependencias", "extrair", "recompilador", "traduzir", "compilar"]
+                    _salvar_estado(d, estado)
+
+                # 7. ganchos (idêntico ao fenix\build.ps1 -EstiloArmas)
+                self._passo("ganchos")
+                native = build / "native"
+                self._executar([rec["cmake"], "-DPS2_MAXIMO_STYLE_SWITCH=ON", native], env, rec["fonte"])
+                self._executar([rec["cmake"], "--build", native, "--target", "ps2run", "ps2f1assets"], env, rec["fonte"])
+                estado["etapas_ok"].append("ganchos")
+                _salvar_estado(d, estado)
+
+            # 8. finalizar
+            self._passo("finalizar")
+            v = verificar_instalacao(d)
+            self._escrever("verificação: " + json.dumps(v, ensure_ascii=False))
+            if not v["ok"]:
+                raise RuntimeError("A instalação não passou na verificação: " + "; ".join(v["problemas"]))
+            if reinstalando or (d / "build.antigo").exists():
+                _descartar(d / "build.antigo")
+                (d / "instalacao.antigo.json").unlink(missing_ok=True)
+            estado.update(estado="instalada", etapa="finalizar", elf_sha256=v["elf_sha256"],
+                          fim=time.strftime("%Y-%m-%d %H:%M:%S"), duracao_s=round(time.time() - self.inicio))
+            estado["etapas_ok"] = [e for e, _, _ in ETAPAS]
+            _salvar_estado(d, estado)
+            self._escrever(f"=== instalação concluída em {estado['duracao_s']} s")
+            self.etapa, self.fracao = "finalizar", 1.0
+        except Cancelado:
+            self._escrever("=== cancelada pelo usuário")
+            estado.update(estado="interrompida", etapa=self.etapa, erro="Instalação cancelada.")
+            _salvar_estado(d, estado)
+            self._restaurar_se_reinstalacao(reinstalando)
+        except Exception as e:  # noqa: BLE001 - toda falha vira mensagem na interface e fica no log
+            self._escrever(f"=== falha: {e!r}")
+            estado.update(estado="falhou", etapa=self.etapa, erro=str(e))
+            _salvar_estado(d, estado)
+            self._restaurar_se_reinstalacao(reinstalando)
+
+    def _restaurar_se_reinstalacao(self, reinstalando: bool) -> None:
+        """Reinstalação que não terminou: a instalação anterior (íntegra) volta para o lugar."""
+        d = self.destino
+        if reinstalando and (d / "build.antigo").is_dir():
+            try:
+                _descartar(d / "build")
+                (d / "build.antigo").rename(d / "build")
+                if (d / "instalacao.antigo.json").is_file():
+                    antigo = json.loads((d / "instalacao.antigo.json").read_text(encoding="utf-8"))
+                    antigo["aviso"] = "A reinstalação não terminou; a instalação anterior foi mantida."
+                    _salvar_estado(d, antigo)
+                    (d / "instalacao.antigo.json").unlink()
+                self._escrever("instalação anterior restaurada")
+            except OSError as e:
+                self._escrever(f"não foi possível restaurar a instalação anterior: {e}")
+
+
+# ---------- funções do módulo ----------
+_trabalho: Trabalho | None = None
+_lock = threading.Lock()
+
+
+def _matar_arvore(pid: int) -> None:
+    subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"], capture_output=True,
+                   creationflags=subprocess.CREATE_NO_WINDOW)
+
+
+def _ancestral_existente(p: Path) -> Path:
+    while not p.exists() and p.parent != p:
+        p = p.parent
+    return p
+
+
+def _descartar(p: Path) -> None:
+    """O instalador nunca apaga: o que sai do caminho vai para <instalação>\\descartadas\\<nome>-<data>.
+    O usuário decide se apaga essa pasta."""
+    if not p.exists():
+        return
+    alvo = p.parent / "descartadas" / f"{p.name}-{time.strftime('%Y%m%d-%H%M%S')}"
+    alvo.parent.mkdir(exist_ok=True)
+    p.rename(alvo)
+
+
+def ler_estado(d: Path) -> dict:
+    try:
+        return json.loads((d / ESTADO_ARQ).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
+def _salvar_estado(d: Path, estado: dict) -> None:
+    tmp = d / (ESTADO_ARQ + ".tmp")
+    tmp.write_text(json.dumps(estado, ensure_ascii=False, indent=2), encoding="utf-8")
+    tmp.replace(d / ESTADO_ARQ)
+
+
+def _ambiente_build(rec: dict) -> dict:
+    env = {k: v for k, v in os.environ.items() if not k.upper().startswith(("FENIX", "PS2_"))}
+    sistema = os.environ.get("SystemRoot", r"C:\Windows")
+    env["PATH"] = os.pathsep.join([*(str(p) for p in rec["path"]), str(Path(sistema) / "System32"), sistema,
+                                   str(Path(sistema) / "System32" / "WindowsPowerShell" / "v1.0")])
+    return env
+
+
+def _conferir_dependencias(t: Trabalho) -> dict:
+    rec = ambiente.recursos()
+    if rec is None:
+        raise RuntimeError("A instalação só funciona na distribuição do launcher (pasta gerada pelo empacotar.py).")
+    # Peso medido (REX-LAUNCHER-FIX-01): sem cache, ~150 s de SHA-256 contra ~60 s da compilação inteira.
+    t.peso_dependencias = 3 if _cache_integridade().is_file() else 250
+    v = conferir_integridade(lambda f: t._passo("dependencias", f))
+    t._escrever(f"integridade: {v['criticos']} arquivos críticos conferidos ({v['hash_calculados']} com SHA-256 calculado agora, "
+                f"o resto pelo cache)")
+    if v["avisos"]:
+        t._escrever("aviso, documentação alterada ou ausente (não impede a instalação): " + ", ".join(v["avisos"][:50]))
+    if v["faltando"] or v["alterados"]:
+        t._escrever("críticos faltando: " + ", ".join(v["faltando"][:50]) + "\ncríticos alterados: " + ", ".join(v["alterados"][:50]))
+        exemplos = ", ".join((v["faltando"] + v["alterados"])[:3])
+        raise RuntimeError(f"A distribuição do launcher está danificada: {len(v['faltando'])} arquivos essenciais faltando e "
+                           f"{len(v['alterados'])} alterados (por exemplo {exemplos}). Extraia a distribuição de novo.")
+    for nome in ("clang", "cmake", "ninja"):
+        r = subprocess.run([str(rec[nome]), "--version"], capture_output=True, timeout=60,
+                           creationflags=subprocess.CREATE_NO_WINDOW, env=_ambiente_build(rec))
+        primeira = r.stdout.decode("utf-8", "replace").strip().splitlines()[:1]
+        t._escrever(f"{nome}: {primeira[0] if primeira else '?'} (código {r.returncode})")
+        if r.returncode != 0:
+            raise RuntimeError(f"A ferramenta {nome} não executou (código {r.returncode}).")
+    return rec
+
+
+def _tipo(rel: str, info: dict) -> str:
+    return info.get("tipo") or ("doc" if rel.lower().endswith(".md") else "critico")  # manifestos da v0.2.0 não têm 'tipo'
+
+
+def _cache_integridade() -> Path:
+    man = ambiente.manifesto()
+    return ambiente.DATA_DIR / f"integridade-{man.get('commit', 'x')[:12]}-{man.get('gerado', '').replace(':', '')}.json"
+
+
+def conferir_integridade(progresso=None) -> dict:
+    """Confere a distribuição contra o runtime\\manifesto.json.
+    Críticos (ferramentas, fontes, bibliotecas, scripts, launcher): existência, tamanho e SHA-256. O SHA-256 de um arquivo já
+    conferido não é recalculado enquanto o tamanho e a data de modificação forem os mesmos (cache em DATA_DIR).
+    Documentação (.md): só gera aviso."""
+    man = ambiente.manifesto()
+    arquivos = man.get("arquivos", {})
+    cache_arq = _cache_integridade()
+    try:
+        cache = json.loads(cache_arq.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        cache = {}
+    faltando, alterados, avisos, calculados, novos = [], [], [], 0, {}
+    total = sum(i["tam"] for i in arquivos.values()) or 1
+    feito = 0
+    for rel, info in arquivos.items():
+        p = ambiente.DIST_DIR / rel
+        critico = _tipo(rel, info) == "critico"
+        feito += info["tam"]
+        if not p.is_file():
+            (faltando if critico else avisos).append(rel)
+            continue
+        st = p.stat()
+        if st.st_size != info["tam"]:
+            (alterados if critico else avisos).append(rel)
+            continue
+        if not critico:
+            continue
+        marca = [st.st_size, st.st_mtime_ns]
+        if cache.get(rel) != marca:
+            calculados += 1
+            h = hashlib.sha256()
+            with p.open("rb") as f:
+                while bloco := f.read(4 * 2**20):
+                    h.update(bloco)
+            if h.hexdigest() != info["sha256"]:
+                alterados.append(rel)
+                continue
+        novos[rel] = marca
+        if progresso and calculados % 200 == 0:
+            progresso(feito / total)
+    try:
+        ambiente.DATA_DIR.mkdir(parents=True, exist_ok=True)
+        cache_arq.write_text(json.dumps(novos), encoding="utf-8")
+    except OSError:
+        pass  # sem cache, a próxima conferência só demora mais
+    return {"faltando": faltando, "alterados": alterados, "avisos": avisos, "hash_calculados": calculados,
+            "criticos": sum(1 for r, i in arquivos.items() if _tipo(r, i) == "critico")}
+
+
+def verificar_instalacao(d: Path) -> dict:
+    """Confere os arquivos que o jogo precisa e se o executável abre (todas as DLLs encontradas)."""
+    b = d / "build"
+    problemas = []
+    for rel in ("native/ps2run.exe", "native/SDL2.dll", "runner.json", "game/disc/SLES_517.59"):
+        if not (b / rel).is_file():
+            problemas.append(f"falta {rel}")
+    elf_sha = None
+    if not problemas:
+        elf_sha = hashlib.sha256((b / "game" / "disc" / "SLES_517.59").read_bytes()).hexdigest()
+        anterior = ler_estado(d).get("elf_sha256")
+        if anterior and anterior != elf_sha:
+            problemas.append("o executável do jogo extraído foi alterado")
+        try:
+            r = subprocess.run([str(b / "native" / "ps2run.exe"), "--help"], capture_output=True, timeout=30,
+                               creationflags=subprocess.CREATE_NO_WINDOW)
+            if r.returncode in (0xC0000135, -1073741515, 0xC000007B, -1073741701):
+                problemas.append("o executável não abre: DLL ausente ou incompatível")
+            elif b"usage: ps2run" not in r.stderr + r.stdout:
+                problemas.append(f"o executável respondeu de forma inesperada (código {r.returncode})")
+        except (OSError, subprocess.TimeoutExpired) as e:
+            problemas.append(f"o executável não respondeu: {e}")
+    return {"ok": not problemas, "problemas": problemas, "elf_sha256": elf_sha}
+
+
+def validar_destino(texto: str) -> Path:
+    if not texto or not texto.strip():
+        raise ValueError("Escolha a pasta de instalação.")
+    d = Path(texto.strip().strip('"'))
+    if not d.is_absolute():
+        raise ValueError("Use um caminho completo (por exemplo C:\\Jogos\\Maximo ReX).")
+    if d.parent == d:
+        raise ValueError("Não instale na raiz do disco; escolha ou crie uma pasta.")
+    if ambiente.DIST_DIR and (d == ambiente.DIST_DIR or ambiente.DIST_DIR in d.parents):
+        raise ValueError("Escolha uma pasta fora da pasta do launcher.")
+    if d.is_file():
+        raise ValueError("O caminho aponta para um arquivo.")
+    if d.is_dir() and any(d.iterdir()) and not (d / ESTADO_ARQ).is_file():
+        raise ValueError("A pasta já tem outros arquivos. Escolha uma pasta vazia ou uma instalação do Maximo ReX.")
+    return d
+
+
+def iniciar(modo: str, texto_destino: str) -> dict:
+    global _trabalho
+    from . import execucao  # evita import circular
+    if modo not in ("instalar", "retomar", "reparar", "reinstalar"):
+        raise ValueError("Operação desconhecida.")
+    with _lock:
+        if _trabalho and _trabalho.thread.is_alive():
+            raise RuntimeError("Já há uma instalação em andamento.")
+        if execucao.jogo_aberto():
+            raise RuntimeError("Feche o jogo antes de instalar ou reparar.")
+        d = validar_destino(texto_destino)
+        preferencias.atualizar(destino=str(d))
+        _trabalho = Trabalho(d, modo)
+        _trabalho.thread.start()
+    return estado()
+
+
+def cancelar() -> dict:
+    t = _trabalho
+    if t and t.thread.is_alive():
+        t.cancelar = True
+        if t.proc:
+            _matar_arvore(t.proc.pid)
+        t.thread.join(timeout=30)
+    return estado()
+
+
+def em_andamento() -> bool:
+    return bool(_trabalho and _trabalho.thread.is_alive())
+
+
+def estado() -> dict:
+    """Situação da instalação da pasta escolhida, para a interface."""
+    d = preferencias.destino()
+    rec = ambiente.recursos()
+    base = {"disponivel": rec is not None, "destino": str(d) if d else "", "destino_padrao": ambiente.destino_padrao(),
+            "etapas": [{"id": e, "rotulo": r} for e, r, _ in ETAPAS], "necessario_mb": ESPACO_NECESSARIO // 2**20}
+    if d:
+        try:
+            base["livre_mb"] = shutil.disk_usage(_ancestral_existente(d)).free // 2**20
+        except OSError:
+            base["livre_mb"] = None
+    t = _trabalho
+    if t and t.thread.is_alive() and d and t.destino == d:
+        pesos = {e: p for e, _, p in ETAPAS}
+        if t.peso_dependencias:
+            pesos["dependencias"] = t.peso_dependencias
+        ordem = [x for x, _, _ in ETAPAS]
+        antes = sum(pesos[e] for e in ordem[: ordem.index(t.etapa)])
+        total = sum(pesos.values())
+        return {**base, "situacao": "em_andamento", "modo": t.modo, "etapa": t.etapa, "rotulo": ROTULO[t.etapa],
+                "progresso": round((antes + pesos[t.etapa] * min(t.fracao, 1.0)) / total, 4),
+                "fracao_etapa": round(t.fracao, 4), "ultima_linha": t.ultima_linha, "log": str(t.log or ""),
+                "decorrido_s": round(time.time() - t.inicio)}
+    est = ler_estado(d) if d else {}
+    situacao = est.get("estado") or ("nao_instalado" if not d or not (d / "build").exists() else "desconhecida")
+    if situacao == "em_andamento":
+        situacao = "interrompida"  # o launcher foi fechado no meio
+        est.setdefault("erro", "A instalação foi interrompida (o launcher foi fechado).")
+    return {**base, "situacao": situacao, "etapa": est.get("etapa"), "rotulo": ROTULO.get(est.get("etapa") or "", ""),
+            "erro": est.get("erro"), "aviso": est.get("aviso"), "log": est.get("log", ""), "fim": est.get("fim"),
+            "duracao_s": est.get("duracao_s"), "base": est.get("base"), "commit": est.get("commit"),
+            "launcher": est.get("launcher"), "pode_retomar": situacao in ("interrompida", "falhou")}

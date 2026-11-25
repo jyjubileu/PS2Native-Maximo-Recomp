@@ -147,6 +147,13 @@ select:disabled { opacity: .5; cursor: not-allowed; }
 .iso-estado.ok { color: #8fe3a5; } .iso-estado.alerta { color: #ffc874; } .iso-estado.erro { color: #ff8b97; }
 .barra { height: 8px; margin-top: 8px; border-radius: 4px; background: #ffffff18; overflow: hidden; }
 .barra > div { height: 100%; width: 0; background: linear-gradient(90deg, #a70922, #ff3d52); transition: width .4s ease; }
+.botoes-inst { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.botoes-inst .btn[hidden] { display: none; }
+.inst-progresso { margin-top: 8px; }
+.inst-progresso[hidden] { display: none; }
+.inst-etapa { display: flex; justify-content: space-between; font-size: 14px; color: #f0d9dc; }
+.inst-linha { margin-top: 6px; font-size: 12px; color: var(--apagado); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pagina-cheia h3 { margin-top: 14px; }
 .pendencias { color: #ffc874; } .pendencias:empty { display: none; }
 .pendencias div::before { content: "• "; }
 .nota { color: var(--apagado); font-size: 13px; margin-top: 8px; }

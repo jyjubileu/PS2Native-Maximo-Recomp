@@ -1,5 +1,6 @@
-"""Execução do jogo: o mesmo comando do fenix\\run.ps1 (runner.json + --memcard + --window),
-trocando apenas o --disc pela ISO verificada no launcher. Saída do jogo vai para data\\logs.
+"""Execução do jogo instalado: o comando do runner.json (mesmo do fenix\\run.ps1) com o --disc da ISO conferida,
+o Memory Card da pasta saves\\ e --window. O compilador para o código que a build não tem é o clang da distribuição
+(PS2_VU_CXX). Saída do jogo em <instalação>\\logs\\jogo-*.log.
 """
 from __future__ import annotations
 
@@ -18,43 +19,49 @@ def jogo_aberto() -> bool:
     if _proc is not None and _proc.poll() is None:
         return True
     try:  # o jogo também pode ter sido aberto fora do launcher
+        # bytes: a saída do tasklist vem na página de código do console (cp850 em pt-BR), não em UTF-8
         saida = subprocess.run(["tasklist", "/FI", "IMAGENAME eq ps2run.exe", "/NH"],
-                               capture_output=True, text=True, timeout=5,
-                               creationflags=subprocess.CREATE_NO_WINDOW).stdout
-        return "ps2run.exe" in saida
+                               capture_output=True, timeout=5, creationflags=subprocess.CREATE_NO_WINDOW).stdout
+        return b"ps2run.exe" in (saida or b"")
     except (OSError, subprocess.SubprocessError):
         return False
 
 
-def montar_comando() -> tuple[list[str], dict]:
+def montar_comando() -> tuple[list[str], dict, Path]:
     est = instalacao.estado()
     if not est["pronto"]:
         raise RuntimeError(" ".join(est["pendencias"]))
-    pref = preferencias.carregar()
-    cmd = list(instalacao.ler_runner(pref["build_dir"]))
+    destino = preferencias.destino()
+    cmd = instalacao.ler_runner(destino / "build")
+    if not cmd:
+        raise RuntimeError("runner.json ausente: repare a instalação.")
+    cmd = list(cmd)
     if "--disc" in cmd:
         cmd[cmd.index("--disc") + 1] = est["iso"]["caminho"]
     else:
         cmd += ["--disc", est["iso"]["caminho"]]
-    saves = Path(pref["saves_dir"])
+    saves = destino / "saves"
     cmd += ["--memcard", str(saves / "maximo.ps2"), "--window"]
-    env = dict(os.environ)
-    clang = ambiente.padroes()["clang"]
-    if clang:
-        env["PS2_VU_CXX"] = clang
-    return cmd, env
+    env = {k: v for k, v in os.environ.items() if not k.upper().startswith("FENIX")}
+    rec = ambiente.recursos()
+    if rec:
+        env["PS2_VU_CXX"] = str(rec["clang"])
+    return cmd, env, destino
 
 
 def iniciar(simular: bool = False) -> dict:
     global _proc, _log
+    from . import instalador
+    if instalador.em_andamento():
+        raise RuntimeError("Aguarde o fim da instalação.")
     if jogo_aberto():
         raise RuntimeError("O jogo já está aberto.")
-    cmd, env = montar_comando()
+    cmd, env, destino = montar_comando()
     if simular:
         return {"simulado": True, "comando": cmd}
-    Path(preferencias.carregar()["saves_dir"]).mkdir(parents=True, exist_ok=True)
-    ambiente.LOG_DIR.mkdir(parents=True, exist_ok=True)
-    _log = ambiente.LOG_DIR / time.strftime("jogo-%Y%m%d-%H%M%S.log")
+    (destino / "saves").mkdir(parents=True, exist_ok=True)
+    (destino / "logs").mkdir(parents=True, exist_ok=True)
+    _log = destino / "logs" / time.strftime("jogo-%Y%m%d-%H%M%S.log")
     with _log.open("w", encoding="utf-8") as f:
         f.write("# comando: " + subprocess.list2cmdline(cmd) + "\n")
     saida = _log.open("a", encoding="utf-8")

@@ -88,11 +88,7 @@
     <div class="colunas">
       <div class="bloco">
         <h2><svg><use href="#i-disco"/></svg>Instalação</h2>
-        <dl class="dados">
-          <dt>Build</dt><dd id="j-build">—</dd>
-          <dt>Pasta</dt><dd id="j-build-dir" class="mono">—</dd>
-        </dl>
-        <h3>ISO do jogo (PAL SLES_517.59)</h3>
+        <h3>1. ISO do jogo (PAL SLES_517.59)</h3>
         <div class="campo-iso">
           <input id="j-iso" type="text" spellcheck="false" placeholder="C:\…\Maximo vs Army of Zin (PAL).iso" aria-label="Caminho da ISO">
           <button class="btn" id="btn-procurar">Procurar…</button>
@@ -100,7 +96,27 @@
         </div>
         <div class="iso-estado" id="j-iso-estado" role="status"></div>
         <div class="barra" id="j-iso-barra" hidden><div></div></div>
-        <div class="futuro" data-futuro="instalador"></div>
+        <h3>2. Pasta de instalação</h3>
+        <div class="campo-iso">
+          <input id="j-destino" type="text" spellcheck="false" aria-label="Pasta de instalação">
+          <button class="btn" id="btn-pasta">Procurar…</button>
+        </div>
+        <div class="nota" id="j-espaco"></div>
+        <h3>3. Instalar</h3>
+        <div class="iso-estado" id="j-inst-estado" role="status"></div>
+        <div class="inst-progresso" id="j-inst-progresso" hidden>
+          <div class="inst-etapa"><span id="j-inst-etapa"></span><span id="j-inst-pct"></span></div>
+          <div class="barra"><div id="j-inst-barra"></div></div>
+          <div class="mono inst-linha" id="j-inst-linha"></div>
+        </div>
+        <div class="botoes-inst">
+          <button class="btn btn-primario" id="btn-instalar" data-modo="instalar">Instalar</button>
+          <button class="btn btn-primario" id="btn-retomar" data-modo="retomar">Retomar</button>
+          <button class="btn" id="btn-reparar" data-modo="reparar">Verificar e reparar</button>
+          <button class="btn" id="btn-reinstalar" data-modo="reinstalar">Reinstalar</button>
+          <button class="btn" id="btn-cancelar">Cancelar</button>
+        </div>
+        <div class="nota" id="j-inst-log"></div>
       </div>
       <div class="bloco">
         <h2><svg><use href="#i-cartao"/></svg>Memory Card</h2>

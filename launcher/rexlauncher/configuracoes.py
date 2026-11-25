@@ -32,13 +32,17 @@ _LINHA = re.compile(r"^\s*([A-Za-z0-9_.]+)\s*=\s*(.*?)\s*$")
 
 
 def arquivo() -> Path:
-    return Path(preferencias.carregar()["saves_dir"]) / "rex-settings.ini"
+    pasta = preferencias.pasta_saves()
+    if pasta is None:
+        raise RuntimeError("Escolha a pasta de instalação primeiro.")
+    return pasta / "rex-settings.ini"
 
 
 def ler() -> dict:
-    p = arquivo()
+    pasta = preferencias.pasta_saves()
+    p = pasta / "rex-settings.ini" if pasta else None
     valores, pad = {}, {}
-    if p.is_file():
+    if p and p.is_file():
         for linha in p.read_text(encoding="utf-8", errors="replace").splitlines():
             m = _LINHA.match(linha)
             if not m:
@@ -46,7 +50,7 @@ def ler() -> dict:
             k, v = m.groups()
             (pad if k.startswith("pad.") else valores)[k.removeprefix("pad.") if k.startswith("pad.") else k] = v
     return {
-        "arquivo": str(p), "existe": p.is_file(),
+        "arquivo": str(p) if p else "", "existe": bool(p and p.is_file()),
         "valores": valores, "controle": pad,
         "esquema": {k: {"tipo": t, "valores": vs, "editavel": e} for k, (t, vs, e) in ESQUEMA.items()},
     }
@@ -60,7 +64,7 @@ def gravar(chave: str, valor: str) -> dict:
     if execucao.jogo_aberto():
         raise RuntimeError("Feche o jogo antes de mudar as configurações (ele regrava o arquivo ao sair).")
     p = arquivo()
-    if not p.parent.is_dir():
+    if not p.parent.is_dir():  # saves\ é criada pela instalação
         raise RuntimeError(f"Pasta dos saves não encontrada: {p.parent}")
     linhas = p.read_text(encoding="utf-8", errors="replace").splitlines() if p.is_file() else ["# Maximo Rex Settings"]
     backup = p.with_name("rex-settings.ini.launcher-bak")

@@ -4,11 +4,6 @@ mostrar "em desenvolvimento" sem simular nada.
 from __future__ import annotations
 
 MODULOS = {
-    "instalador": {
-        "disponivel": False,
-        "titulo": "Instalação pela ISO",
-        "motivo": "Gerar a build a partir da ISO ainda é feito pelo fenix\\build.ps1. O launcher só detecta a build existente.",
-    },
     "atualizacoes": {
         "disponivel": False,
         "titulo": "Atualizações",
