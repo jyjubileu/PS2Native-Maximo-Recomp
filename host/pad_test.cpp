@@ -246,6 +246,15 @@ int settings_test(const std::string &path) {
         check(rexsettings::load(aspect_path).aspect == -1, "an invalid aspect value is ignored");
     }
     {
+        const auto sharp_path = path + "/sharp-reduction-roundtrip.ini";
+        check(rexsettings::load(sharp_path).sharp_reduction, "a profile without a choice sharpens after a reduction (stage 11B default)");
+        auto off = rexsettings::Preferences{};
+        off.sharp_reduction = false;
+        check(rexsettings::save(sharp_path, off, why) && !rexsettings::load(sharp_path).sharp_reduction, "sharp_reduction = off survives saving and loading");
+        off.sharp_reduction = true;
+        check(rexsettings::save(sharp_path, off, why) && rexsettings::load(sharp_path).sharp_reduction, "sharp_reduction = on survives saving and loading");
+    }
+    {
         // The launcher writes `language = ...` before starting the game (docs/maximo-rex/boot-moderno.md).
         const auto language_path = path + "/language-roundtrip.ini";
         check(rexsettings::load(language_path).language.empty(), "a profile without a language leaves it to the default (English)");
