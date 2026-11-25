@@ -417,17 +417,17 @@ int settings_test(const std::string &path) {
     std::ifstream file(ps2::os::path(legacy));
     check(std::string(std::istreambuf_iterator<char>(file), {}) == legacy_text, "legacy keys.ini remains unchanged");
 
-    // The unified build (a place-3 patch is loaded): the F1 menu changes the shape. Row 13 of Graphics is "Proporção" (navigation by index).
+    // The unified build (a place-3 patch is loaded): the F1 menu changes the shape. Row 14 of Graphics is "Proporção" (navigation by index).
     check(!ps2::aspect_switchable(), "without place-2/3 patches the shape cannot be switched");
     ps2::g_options.patches.push_back({3, 4, 0x313854u, (std::uint64_t{0x3F100000u} << 32) | 0x3F800000u});
     check(ps2::aspect_switchable(), "a place-3 patch makes the build switchable");
     send_key(SDL_SCANCODE_F1);
-    for (int i = 0; i < 13; ++i) send_key(SDL_SCANCODE_DOWN);
+    for (int i = 0; i < 14; ++i) send_key(SDL_SCANCODE_DOWN);
     send_key(SDL_SCANCODE_RIGHT);  // 16:9 in the draft
     send_key(SDL_SCANCODE_F1);     // cancel
     check(rexsettings::load(ini).aspect == -1 && ps2::aspect_requested() < 0, "F1 discards an unapplied shape choice");
     send_key(SDL_SCANCODE_F1);
-    for (int i = 0; i < 13; ++i) send_key(SDL_SCANCODE_DOWN);
+    for (int i = 0; i < 14; ++i) send_key(SDL_SCANCODE_DOWN);
     send_key(SDL_SCANCODE_RIGHT);
     send_key(SDL_SCANCODE_RETURN, KMOD_CTRL);  // Apply
     check(rexsettings::load(ini).aspect == 1 && ps2::aspect_requested() == 1, "Apply saves aspect = 16:9 and asks for the change");
