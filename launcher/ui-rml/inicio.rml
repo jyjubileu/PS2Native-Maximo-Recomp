@@ -74,6 +74,56 @@
 		</div>
 	</div>
 
+	<!-- JOGAR (REX-NATIVE-03, B2): mesma estrutura da v0.3.2 -->
+	<div class="pagina pagina-cheia" id="pg-jogar">
+		<h1>Jogar</h1>
+		<div class="colunas">
+			<div class="bloco">
+				<h2><img sprite="i-disco"/><span>Instalação</span></h2>
+				<h3>1. ISO do jogo (PAL SLES_517.59)</h3>
+				<div class="campo-iso">
+					<input type="text" id="j-iso" spellcheck="false"/>
+					<div class="btn" id="btn-procurar"><span>Procurar…</span></div>
+					<div class="btn btn-primario" id="btn-verificar"><span>Verificar</span></div>
+				</div>
+				<div class="iso-estado" id="j-iso-estado"/>
+				<div class="barra oculto" id="j-iso-barra"><div class="barra-cheia" id="j-iso-barra-int"/></div>
+				<h3>2. Pasta de instalação</h3>
+				<div class="campo-iso">
+					<input type="text" id="j-destino" spellcheck="false"/>
+					<div class="btn" id="btn-pasta"><span>Procurar…</span></div>
+				</div>
+				<div class="nota" id="j-espaco"/>
+				<h3>3. Instalar</h3>
+				<div class="iso-estado" id="j-inst-estado"/>
+				<div class="inst-progresso oculto" id="j-inst-progresso">
+					<div class="inst-etapa"><span id="j-inst-etapa"/><span id="j-inst-pct"/></div>
+					<div class="barra"><div class="barra-cheia" id="j-inst-barra"/></div>
+					<div class="mono inst-linha" id="j-inst-linha"/>
+				</div>
+				<div class="botoes-inst">
+					<div class="btn btn-primario" id="btn-instalar" data-modo="instalar"><span>Instalar</span></div>
+					<div class="btn btn-primario" id="btn-retomar" data-modo="retomar"><span>Retomar</span></div>
+					<div class="btn" id="btn-reparar" data-modo="reparar"><span>Verificar e reparar</span></div>
+					<div class="btn" id="btn-reinstalar" data-modo="reinstalar"><span>Reinstalar</span></div>
+					<div class="btn" id="btn-cancelar"><span>Cancelar</span></div>
+				</div>
+				<div class="nota" id="j-inst-log"/>
+			</div>
+			<div class="bloco">
+				<h2><img sprite="i-cartao"/><span>Memory Card</span></h2>
+				<div class="dado"><div class="dt">Cartão</div><div class="dd mono" id="j-cartao">—</div></div>
+				<div class="dado"><div class="dt">Situação</div><div class="dd" id="j-cartao-info">—</div></div>
+				<div class="btn" id="btn-abrir-saves-2"><img sprite="i-pasta"/><span>Abrir pasta dos saves</span></div>
+				<div class="futuro" id="futuro-saves_backup"/>
+				<h2 class="mt"><img sprite="i-play"/><span>Execução</span></h2>
+				<div class="pendencias" id="j-pendencias"/>
+				<div class="botao-jogar botao-jogar-p" id="btn-jogar-2"><span>JOGAR</span></div>
+				<div class="nota" id="j-log"/>
+			</div>
+		</div>
+	</div>
+
 	<!-- outras abas: no protótipo gráfico só a moldura (Etapa B migra o conteúdo) -->
 	<div class="pagina pagina-cheia" id="pg-outras"><h1>Em migração</h1><p>O conteúdo desta aba entra na Etapa B (integração funcional).</p></div>
 
@@ -88,6 +138,29 @@
 </div>
 
 <div id="aviso-area"><div id="aviso"/></div>
+
+<!-- modal (Notas da versão, "Em desenvolvimento"), como na v0.3.2 -->
+<div class="sombra" id="modal">
+	<div class="modal">
+		<h2 id="modal-titulo"/>
+		<div id="modal-corpo"/>
+		<div class="btn btn-primario" id="modal-fechar"><span>Fechar</span></div>
+	</div>
+</div>
+
+<!-- diálogo de confirmação do Maximo ReX (v0.3.2, REX-LAUNCHER-DIALOGS-01); textos em TEXTOS (main.cpp) -->
+<div class="sombra sombra-dialogo" id="dialogo">
+	<div class="dialogo" id="dialogo-caixa">
+		<div class="dialogo-canto c1"/><div class="dialogo-canto c2"/><div class="dialogo-canto c3"/><div class="dialogo-canto c4"/>
+		<h2 id="dialogo-titulo"/>
+		<div class="dialogo-filete"/>
+		<p id="dialogo-texto"/>
+		<div class="dialogo-botoes">
+			<div class="btn" id="dialogo-nao"><span id="dialogo-nao-texto"/></div>
+			<div class="btn btn-primario" id="dialogo-sim"><span id="dialogo-sim-texto"/></div>
+		</div>
+	</div>
+</div>
 
 </body>
 </rml>

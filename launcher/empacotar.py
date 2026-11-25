@@ -12,6 +12,7 @@ import argparse
 import hashlib
 import io
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -21,7 +22,8 @@ from pathlib import Path
 
 AQUI = Path(__file__).resolve().parent
 FERRAMENTAS = ("python", "llvm-mingw", "cmake", "ninja")
-IGNORAR_LAUNCHER = shutil.ignore_patterns("data", "__pycache__", "empacotar.py", "testes", "nativo", "*.pyc")
+IGNORAR_LAUNCHER = shutil.ignore_patterns("data", "__pycache__", "empacotar.py", "testes", "nativo", "nativo-rmlui", "ferramentas",
+                                          "*.pyc")
 WEBVIEW2_SDK = "toolchain/webview2-sdk/1.0.4370.26/pacote"  # Microsoft.Web.WebView2 do nuget.org (REX-LAUNCHER-NATIVE-01)
 
 
@@ -46,6 +48,8 @@ def main() -> int:
     ap.add_argument("saida", type=Path)
     ap.add_argument("--bancada", type=Path, default=AQUI.parents[2] if len(AQUI.parents) > 2 else Path("C:/MaximoRex-Fenix"))
     ap.add_argument("--tag", default="maximo-rex-base-3")
+    ap.add_argument("--host", choices=("webview2", "nativo"), default="webview2",
+                    help="nativo: ReX Native (C++ + SDL3 + RmlUi + FreeType, REX-NATIVE-03), sem WebView2")
     a = ap.parse_args()
     bancada, saida = a.bancada.resolve(), a.saida.resolve()
     if saida.exists():
@@ -81,6 +85,43 @@ def main() -> int:
     shutil.copytree(AQUI, saida / "launcher", ignore=IGNORAR_LAUNCHER)
     shutil.copy2(AQUI / "LEIA-ME.md", saida / "LEIA-ME.md")
 
+    if a.host == "nativo":
+        host_nativo(bancada, saida)
+    else:
+        host_webview2(bancada, saida)
+
+    # O manifesto é sempre o ÚLTIMO passo: qualquer arquivo copiado para a distribuição depois dele a deixa inconsistente
+    manifesto_final(saida, runtime, commit, a, ambiente)
+    return 0
+
+
+def host_nativo(bancada: Path, saida: Path) -> None:
+    """ReX Native (REX-NATIVE-03): compila o MaximoReX-Native.exe e leva o SDL3.dll e os avisos de licença. Sem WebView2."""
+    deps = bancada / "toolchain" / "native-ui"
+    log("janela própria: compila MaximoReX-Native.exe (llvm-mingw + SDL3 + RmlUi + FreeType)")
+    compilado = AQUI / "nativo-rmlui" / "saida"  # fora do Git; recompilado a cada distribuição
+    tc = bancada / "toolchain"
+    env = dict(os.environ, PATH=os.pathsep.join([str(tc / "llvm-mingw" / "bin"), str(tc / "cmake" / "bin"), str(tc / "ninja"),
+                                                  os.environ.get("PATH", "")]))
+    subprocess.run([str(tc / "cmake" / "bin" / "cmake.exe"), "-S", str(AQUI / "nativo-rmlui"), "-B", str(compilado), "-G", "Ninja",
+                    "-DCMAKE_BUILD_TYPE=Release", "-DCMAKE_CXX_COMPILER=clang++", f"-DREX_DEPS={deps}"], check=True, env=env,
+                   stdout=subprocess.DEVNULL)
+    subprocess.run([str(tc / "cmake" / "bin" / "cmake.exe"), "--build", str(compilado)], check=True, env=env, stdout=subprocess.DEVNULL)
+    shutil.copy2(compilado / "MaximoReX-Native.exe", saida / "MaximoReX-Native.exe")
+    shutil.copy2(deps / "sdl3/SDL3-3.4.20/x86_64-w64-mingw32/bin/SDL3.dll", saida / "SDL3.dll")
+    lic = saida / "licencas"
+    lic.mkdir()
+    shutil.copy2(deps / "sdl3/SDL3-3.4.20/LICENSE.txt", lic / "SDL3-LICENSE.txt")
+    shutil.copy2(deps / "rmlui-src/RmlUi-6.3/LICENSE.txt", lic / "RmlUi-LICENSE.txt")
+    shutil.copy2(deps / "freetype-src/freetype-2.15.0/LICENSE.TXT", lic / "FreeType-LICENSE.txt")
+    shutil.copy2(deps / "freetype-src/freetype-2.15.0/docs/FTL.TXT", lic / "FreeType-FTL.txt")
+    (lic / "LEIA-ME.txt").write_text(
+        "O MaximoReX-Native.exe usa SDL3 3.4.20 (zlib), RmlUi 6.3 (MIT) e FreeType 2.15.0 (FreeType License, FTL).\n"
+        "Portions of this software are copyright (c) 2026 The FreeType Project (www.freetype.org). All rights reserved.\n"
+        "As fontes Segoe UI e Georgia são lidas da pasta de fontes do Windows e não acompanham o launcher.\n", encoding="utf-8")
+
+
+def host_webview2(bancada: Path, saida: Path) -> None:
     log("janela própria: compila MaximoReX-Launcher.exe (llvm-mingw + SDK do WebView2)")
     compilado = AQUI / "nativo" / "saida"  # fora do Git (.gitignore); recompilado a cada distribuição
     subprocess.run([sys.executable, "-X", "utf8", "-I", str(AQUI / "nativo" / "build_nativo.py"),
@@ -93,7 +134,8 @@ def main() -> int:
         "@echo off\r\nrem Maximo ReX Launcher no modo compativel (janela do Microsoft Edge). Use o MaximoReX-Launcher.exe.\r\n"
         'start "" "%~dp0ferramentas\\python\\pythonw.exe" "%~dp0launcher\\launcher.py" %*\r\n', encoding="ascii")
 
-    # O manifesto é sempre o ÚLTIMO passo: qualquer arquivo copiado para a distribuição depois dele a deixa inconsistente
+
+def manifesto_final(saida: Path, runtime: Path, commit: str, a, ambiente) -> None:
     # (REX-LAUNCHER-FIX-01). Para mudar algo, gere uma distribuição nova.
     log("manifesto (tipo, tamanho e SHA-256 de cada arquivo)")
     arquivos = {}

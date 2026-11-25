@@ -198,7 +198,7 @@ class Trabalho:
                 # 3–6. build_maximo.py (extrair, recompilador, traduzir, compilar)
                 if not pronto_bm:
                     self._passo("extrair")
-                    cmd = [rec["python"], "-X", "utf8", "-I", rec["build_maximo"], "--profile", "unified",
+                    cmd = [rec["python"], "-X", "utf8", "-I", "-B", rec["build_maximo"], "--profile", "unified",
                            "--disc", caminho_iso, "--work", build, "--jobs", str(max(2, os.cpu_count() or 4)),
                            "--cxx", rec["clang"], "--cmake", rec["cmake"], "--ninja", rec["ninja"],
                            "--pnach", rec["pnach"], "--section", "Widescreen 16:9"]
