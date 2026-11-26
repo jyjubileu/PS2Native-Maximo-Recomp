@@ -156,6 +156,16 @@ def main() -> int:
             ok(estado()["modal"], f"[{modo}] Suporte pelo clique no ícone")
             n.cmd("mouse #modal-fechar 0 0.94 0.9", 0.4)
             ok(not estado()["modal"], f"[{modo}] Fechar do modal pelo clique no canto")
+            # seletor pelo mouse: abre pelo texto e escolhe a opção pelo texto; exatamente um pedido de gravação
+            antes_ped = estado()["config_pedidos"]
+            n.cmd("mouse #sel-aspect 0 0.4 0.5", 0.5)
+            ok(n.cmd("opcao sel-aspect 1")["ok"], f"[{modo}] seletor aberto pelo clique no texto"); time.sleep(1.2)
+            e = estado()
+            ok("aspect = 4:3" in ini.read_text(encoding="utf-8") and e["config_pedidos"] - antes_ped == 1,
+               f"[{modo}] seletor Proporção pelo mouse grava 4:3 com {e['config_pedidos'] - antes_ped} pedido(s)")
+            n.cmd("mouse #sel-aspect 0 0.4 0.5", 0.5)
+            n.cmd("opcao sel-aspect 0", 1.2)
+            ok("aspect = 16:9" in ini.read_text(encoding="utf-8"), f"[{modo}] seletor de volta a 16:9")
             # chave liga/desliga (Tela cheia, Início) no centro: grava e volta
             n.cmd("mouse #chave-fullscreen 0 0.5 0.5", 1.0)
             ok("fullscreen = on" in ini.read_text(encoding="utf-8"), f"[{modo}] chave Tela cheia pelo clique no centro grava")

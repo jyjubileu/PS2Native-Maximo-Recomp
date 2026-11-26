@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import re
 import shutil
+import threading
 from pathlib import Path
 
 from . import execucao, preferencias
@@ -28,6 +29,7 @@ ESQUEMA = {
     "area_reduction":  ("flag", ["on", "off"], False),
 }
 
+_TRAVA = threading.Lock()  # o IPC atende cada pedido numa thread: duas gravações nunca leem/escrevem ao mesmo tempo
 _LINHA = re.compile(r"^\s*([A-Za-z0-9_.]+)\s*=\s*(.*?)\s*$")
 
 
@@ -57,6 +59,11 @@ def ler() -> dict:
 
 
 def gravar(chave: str, valor: str) -> dict:
+    with _TRAVA:
+        return _gravar(chave, valor)
+
+
+def _gravar(chave: str, valor: str) -> dict:
     if chave not in ESQUEMA or not ESQUEMA[chave][2]:
         raise ValueError(f"A chave '{chave}' não é editável pelo launcher.")
     if valor not in ESQUEMA[chave][1]:

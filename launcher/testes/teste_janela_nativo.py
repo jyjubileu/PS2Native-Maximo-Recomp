@@ -64,6 +64,9 @@ class Nativo:
     def _ler(self):
         for b in iter(self.p.stdout.readline, b""):
             linha = b.decode("utf-8", "replace").rstrip()
+            if not linha.startswith("[teste] "):  # diagnóstico do host (ex.: [change]) para o log do teste
+                with (BASE / "saida-exe.log").open("a", encoding="utf-8") as f:
+                    f.write(f"{time.strftime('%H:%M:%S')} pid {self.p.pid}: {linha}\n")
             if linha.startswith("[teste] "):
                 self.fila.put(json.loads(linha[8:]))
 
@@ -333,18 +336,21 @@ n.cmd("clicar btn-cancelar")
 n.esperar(lambda e: e["dialogo"] and e["dialogo_chave"] == "cancelar", 10)
 t_c = time.time()
 n.cmd("mouse #dialogo-sim 0 0.5 0.5")
-time.sleep(0.3)
-e = n.estado()
-ok(not e["dialogo"] and e["cancelando"] and "Cancelando" in e["inst_estado"],
-   f"cancelar pelo texto do botão: diálogo fecha e 'Cancelando…' aparece em {time.time() - t_c:.1f} s")
-atrasos = []
+# linha do tempo a cada ~20 ms: o diálogo fecha, "Cancelando…" (enquanto o backend encerra os processos) e o estado final
+atrasos, t_fechou, viu_cancelando = [], None, False
 while time.time() - t_c < 120:
     t1 = time.time()
     e = n.estado()
     atrasos.append(time.time() - t1)
-    if e["E"]["instalacao"]["instalacao"]["situacao"] != "em_andamento" and not e["cancelando"]:
+    if t_fechou is None and not e["dialogo"]:
+        t_fechou = time.time() - t_c
+    viu_cancelando |= e["cancelando"] and "Cancelando" in e["inst_estado"]
+    if t_fechou is not None and e["E"]["instalacao"]["instalacao"]["situacao"] != "em_andamento" and not e["cancelando"]:
         break
-    time.sleep(0.2)
+    time.sleep(0.02)
+ok(t_fechou is not None and t_fechou < 0.5,
+   f"cancelar pelo texto do botão: o diálogo fecha em {(t_fechou or 0) * 1000:.0f} ms"
+   f" ({'Cancelando… visto' if viu_cancelando else 'o cancelamento terminou antes da 1ª amostra'})")
 ok(max(atrasos) < 1.0 and e["E"]["instalacao"]["instalacao"]["situacao"] == "instalada" and "mantida" in e["inst_estado"],
    f"durante o cancelamento ({time.time() - t_c:.1f} s) a interface respondeu (pior resposta {max(atrasos) * 1000:.0f} ms) "
    f"e mostra o estado real: {e['inst_estado'][:80]}")

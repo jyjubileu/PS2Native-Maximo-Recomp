@@ -141,6 +141,7 @@ std::string situacao_texto(const std::string& s) {
 
 void render_jogar();
 void render_config();
+extern std::map<std::string, std::string> g_config_pendente;
 void sincronizar_pads();
 
 void render() {
@@ -180,9 +181,21 @@ void atualizar_estado() {
     });
 }
 
+// O RmlUi 6.3 dispara o change de um seletor duas vezes por mudança (WidgetDropDown::OnValueChange chama SetSelection, que
+// regrava o atributo value). Sem filtro, saíam dois /api/config simultâneos: o backup "original" podia ser feito do arquivo já
+// alterado. Um pedido por chave e valor; enquanto ele não volta, a tela mostra o valor pedido (um /api/estado mais antigo
+// não o desfaz).
+std::map<std::string, std::string> g_config_pendente;
+int g_config_pedidos = 0;
 void gravar_config(const std::string& chave, const std::string& valor) {
+    auto it = g_config_pendente.find(chave);
+    if (it != g_config_pendente.end() && it->second == valor) return;
+    g_config_pendente[chave] = valor;
+    ++g_config_pedidos;
     g_back.pedir("/api/config", "{\"chave\":" + json::aspas(chave) + ",\"valor\":" + json::aspas(valor) + "}",
-                 [](bool ok, const json::Valor& d, const std::string& erro) {
+                 [chave, valor](bool ok, const json::Valor& d, const std::string& erro) {
+                     auto p = g_config_pendente.find(chave);
+                     if (p != g_config_pendente.end() && p->second == valor) g_config_pendente.erase(p);
                      if (ok) g_E.o["config"] = d;
                      else aviso(erro);
                      render();  // em erro, volta ao valor real do arquivo
@@ -217,6 +230,7 @@ void pedir_simples(const char* rota) {
 
 // ---------- aba Jogar, modal e diálogo de confirmação (REX-NATIVE-03, B2; app.js da v0.3.2) ----------
 bool g_destino_editado = false, g_cancelando = false;
+Uint32 g_evt_teste = 0;  // canal de teste (--teste): evento dos comandos do stdin
 std::string g_teste_resposta;          // canal de teste (--teste)
 Rml::Element* g_teste_alvo = nullptr;
 
@@ -495,7 +509,9 @@ void render_config() {
     Rml::ElementList cs;
     g.doc->QuerySelectorAll(cs, "[data-chave]");
     for (auto* e : cs) {
-        const std::string k = e->GetAttribute<Rml::String>("data-chave", ""), val = v[k].str();
+        const std::string k = e->GetAttribute<Rml::String>("data-chave", "");
+        const auto pend = g_config_pendente.find(k);
+        const std::string val = pend != g_config_pendente.end() ? pend->second : v[k].str();
         if (auto* s = dynamic_cast<Rml::ElementFormControlSelect*>(e)) {
             std::string x = val;
             if (x.empty()) x = k == "language" ? "english" : s->GetOption(0) ? s->GetOption(0)->GetAttribute<Rml::String>("value", "") : "";
@@ -923,6 +939,10 @@ public:
     void ProcessEvent(Rml::Event& ev) override {
         Rml::Element* e = ev.GetTargetElement();
         if (e && e->GetId() == "j-destino" && !g_render) g_destino_editado = true;
+        if (g_evt_teste && e && e->HasAttribute("data-chave"))  // diagnóstico (--teste): cada change de um seletor
+            std::printf("[change] %s=%s render=%d estado=%d t=%llu\n", e->GetAttribute<Rml::String>("data-chave", "").c_str(),
+                        ev.GetParameter<Rml::String>("value", "").c_str(), int(g_render), int(g_estado), (unsigned long long)SDL_GetTicks()),
+                std::fflush(stdout);
         if (g_render || !e || !e->HasAttribute("data-chave") || !g_estado) return;
         gravar_config(e->GetAttribute<Rml::String>("data-chave", ""), ev.GetParameter<Rml::String>("value", ""));
     }
@@ -991,7 +1011,6 @@ bool salvar_captura(const char* arquivo) {
 // ---------- canal de teste (--teste, REX-NATIVE-03 B4): o lugar do CDP do WebView2 nos testes de janela ----------
 // Cada linha do stdin é um comando; cada resposta é uma linha "[teste] {json}" no stdout. Sem rede: só os pipes do teste.
 //   estado | clicar <id> | aba <pagina> | focar <id> | valor <id> <texto> | tecla tab|esc|enter|espaco | atualizar
-Uint32 g_evt_teste = 0;
 std::mutex g_teste_mx;
 std::deque<std::string> g_teste_fila;
 
@@ -1045,7 +1064,7 @@ std::string teste_estado() {
            ",\"resposta\":" + json::aspas(g_teste_resposta) + ",\"hover\":" + json::aspas(descrever(g.ctx->GetHoverElement())) +
            ",\"hover_no_alvo\":" + sn(g_teste_alvo && g.ctx->GetHoverElement() && g.doc->Contains(g_teste_alvo) &&
                                       (g_teste_alvo == g.ctx->GetHoverElement() || g_teste_alvo->Contains(g.ctx->GetHoverElement()))) +
-           ",\"cancelando\":" + sn(g_cancelando) + ",\"inst_estado\":" + teste_html("j-inst-estado") +
+           ",\"config_pedidos\":" + std::to_string(g_config_pedidos) + ",\"cancelando\":" + sn(g_cancelando) + ",\"inst_estado\":" + teste_html("j-inst-estado") +
            ",\"E\":" + (g_estado ? json::escrever(g_E) : std::string("null")) + "}";
 }
 void teste_visiveis(const std::string& sel, Rml::ElementList& out) {
@@ -1080,6 +1099,16 @@ void teste_comando(const std::string& l) {
             r += (i ? ",[" : "[") + num(p.x, 1) + "," + num(p.y, 1) + "," + num(t.x, 1) + "," + num(t.y, 1) + "," + json::aspas(descrever(v[i])) + "]";
         }
         return teste_responder("{\"caixas\":" + r + "]}");
+    }
+    if (c == "opcao") {  // opcao <id do select> <índice>: clica no meio do texto da opção da lista aberta (fora do DOM)
+        auto* sel = dynamic_cast<Rml::ElementFormControlSelect*>(el(a1.c_str()));
+        Rml::Element* o = sel ? sel->GetOption(std::atoi(resto.c_str())) : nullptr;
+        if (!o || !sel->IsSelectBoxVisible()) return teste_responder("{\"ok\":false}");
+        g_teste_alvo = o;
+        const auto p = o->GetAbsoluteOffset(Rml::BoxArea::Border), t = o->GetBox().GetSize(Rml::BoxArea::Border);
+        const float x = p.x + t.x * 0.3f, y = p.y + t.y * 0.5f;
+        teste_mouse(SDL_EVENT_MOUSE_MOTION, x, y), teste_mouse(SDL_EVENT_MOUSE_BUTTON_DOWN, x, y), teste_mouse(SDL_EVENT_MOUSE_BUTTON_UP, x, y);
+        return teste_responder("{\"ok\":true}");
     }
     if (c == "mouse" || c == "mover") {  // mouse <seletor> <índice> <fx> <fy>: aponta (e clica) numa fração da caixa
         Rml::ElementList v;
