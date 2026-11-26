@@ -45,7 +45,8 @@ pad.start = start
 
 # (passo, conferências); "foco~" = o foco está dentro da página (não é uma aba nem vazio)
 ROTEIRO = [
-    ("conectar", {"pads": "1"}),
+    ("base", {}),  # passo neutro: quantos controles físicos o launcher já abriu
+    ("conectar", {"pads+": 1}),
     ("baixo", {"foco": "aba:inicio", "navegando": "1"}),
     ("rb", {"foco": "aba:jogar", "aba": "jogar"}),
     ("rb", {"foco": "aba:graficos", "aba": "graficos"}),
@@ -74,11 +75,11 @@ ROTEIRO = [
     ("jogo1", {"pads": "0"}),
     ("lb", {"foco": "aba:jogar"}),  # jogo aberto: o controle não age
     ("a", {"foco": "aba:jogar", "dialogo": "0", "modal": "0"}),
-    ("jogo0", {"pads": "1"}),
+    ("jogo0", {"pads+": 1}),
     ("lb", {"foco": "aba:inicio"}),
-    ("desconectar", {"pads": "0", "foco": "aba:inicio"}),
+    ("desconectar", {"pads+": 0, "foco": "aba:inicio"}),
     ("rb", {"foco": "aba:inicio"}),
-    ("conectar", {"pads": "1"}),
+    ("conectar", {"pads+": 1}),
     ("rb", {"foco": "aba:jogar"}),
     ("mouse", {"navegando": "0"}),
     ("tecla-esq", {"foco": "aba:inicio", "navegando": "1"}),
@@ -123,10 +124,14 @@ def main() -> int:
 
         conferir(r.returncode == 0, f"saiu com 0 (saiu com {r.returncode})")
         conferir(len(linhas) == len(ROTEIRO), f"{len(ROTEIRO)} passos executados ({len(linhas)})")
+        base = int(dict(re.findall(r"(\w+)=(\S+)", linhas[0])).get("pads", 0)) if linhas else 0
+        print(f"  controles físicos já abertos: {base}")
         for (passo, esperado), linha in zip(ROTEIRO, linhas):
             campos = dict(re.findall(r"(\w+)=(\S+)", linha))
             for k, v in esperado.items():
-                if k == "foco~":
+                if k == "pads+":
+                    conferir(int(campos.get("pads", -1)) == base + v, f"{passo}: pads={base + v} ({campos.get('pads')}; {base} físico(s))")
+                elif k == "foco~":
                     f = campos.get("foco", "-")
                     conferir(f != "-" and not f.startswith("aba:") and campos.get("aba") == v, f"{passo}: foco na página {v} ({f})")
                 else:
