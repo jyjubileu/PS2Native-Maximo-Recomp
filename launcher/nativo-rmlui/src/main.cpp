@@ -231,6 +231,8 @@ void pedir_simples(const char* rota) {
 // ---------- aba Jogar, modal e diálogo de confirmação (REX-NATIVE-03, B2; app.js da v0.3.2) ----------
 bool g_destino_editado = false, g_cancelando = false;
 Uint32 g_evt_teste = 0;  // canal de teste (--teste): evento dos comandos do stdin
+bool g_teste_mouse = false;  // o teste assumiu o mouse: só valem os eventos injetados (marca kMouseTeste)
+constexpr SDL_MouseID kMouseTeste = 0x52455854;  // "REXT"
 std::string g_teste_resposta;          // canal de teste (--teste)
 Rml::Element* g_teste_alvo = nullptr;
 
@@ -1079,8 +1081,8 @@ void teste_mouse(SDL_EventType tipo, float px, float py) {  // px em pixels da j
     const float d = SDL_GetWindowPixelDensity(g.janela);
     SDL_Event e{};
     e.type = tipo;
-    if (tipo == SDL_EVENT_MOUSE_MOTION) e.motion.windowID = SDL_GetWindowID(g.janela), e.motion.x = px / d, e.motion.y = py / d;
-    else e.button.windowID = SDL_GetWindowID(g.janela), e.button.button = SDL_BUTTON_LEFT, e.button.down = tipo == SDL_EVENT_MOUSE_BUTTON_DOWN,
+    if (tipo == SDL_EVENT_MOUSE_MOTION) e.motion.windowID = SDL_GetWindowID(g.janela), e.motion.which = kMouseTeste, e.motion.x = px / d, e.motion.y = py / d;
+    else e.button.windowID = SDL_GetWindowID(g.janela), e.button.which = kMouseTeste, e.button.button = SDL_BUTTON_LEFT, e.button.down = tipo == SDL_EVENT_MOUSE_BUTTON_DOWN,
          e.button.clicks = 1, e.button.x = px / d, e.button.y = py / d;
     SDL_PushEvent(&e);
 }
@@ -1104,6 +1106,7 @@ void teste_comando(const std::string& l) {
         auto* sel = dynamic_cast<Rml::ElementFormControlSelect*>(el(a1.c_str()));
         Rml::Element* o = sel ? sel->GetOption(std::atoi(resto.c_str())) : nullptr;
         if (!o || !sel->IsSelectBoxVisible()) return teste_responder("{\"ok\":false}");
+        g_teste_mouse = true;
         g_teste_alvo = o;
         const auto p = o->GetAbsoluteOffset(Rml::BoxArea::Border), t = o->GetBox().GetSize(Rml::BoxArea::Border);
         const float x = p.x + t.x * 0.3f, y = p.y + t.y * 0.5f;
@@ -1117,6 +1120,7 @@ void teste_comando(const std::string& l) {
         float fx = 0.5f, fy = 0.5f;
         std::sscanf(resto.c_str(), "%d %f %f", &i, &fx, &fy);
         if (i < 0 || i >= int(v.size())) return teste_responder("{\"ok\":false}");
+        g_teste_mouse = true;
         g_teste_alvo = v[i];
         const auto p = v[i]->GetAbsoluteOffset(Rml::BoxArea::Border), t = v[i]->GetBox().GetSize(Rml::BoxArea::Border);
         const float x = p.x + t.x * fx, y = p.y + t.y * fy;
@@ -1328,6 +1332,12 @@ int main(int argc, char** argv) {
             }
             if (ev.type == g_evt_backend) {  // respostas do backend: entregues aqui, na thread gráfica
                 g_back.processar();
+                tem = SDL_PollEvent(&ev);
+                continue;
+            }
+            // Teste com o mouse injetado: o mouse real de quem usa o computador não interfere (só no --teste).
+            if (g_teste_mouse && ((ev.type == SDL_EVENT_MOUSE_MOTION && ev.motion.which != kMouseTeste) ||
+                                  ((ev.type == SDL_EVENT_MOUSE_BUTTON_DOWN || ev.type == SDL_EVENT_MOUSE_BUTTON_UP) && ev.button.which != kMouseTeste))) {
                 tem = SDL_PollEvent(&ev);
                 continue;
             }
