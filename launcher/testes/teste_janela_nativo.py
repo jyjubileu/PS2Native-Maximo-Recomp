@@ -328,6 +328,31 @@ ok(n.esperar(lambda e: e["dialogo"] and e["dialogo_chave"] == "cancelar", 10), "
 vistos.append(n.estado())
 n.cmd("tecla esc"); time.sleep(1.5)
 ok(not n.estado()["dialogo"] and situacao(n) == "em_andamento", "Esc no diálogo de cancelar mantém a instalação")
+# cancelar de fato, com o mouse no texto do botão (o caminho do relato manual): resposta imediata e interface responsiva
+n.cmd("clicar btn-cancelar")
+n.esperar(lambda e: e["dialogo"] and e["dialogo_chave"] == "cancelar", 10)
+t_c = time.time()
+n.cmd("mouse #dialogo-sim 0 0.5 0.5")
+time.sleep(0.3)
+e = n.estado()
+ok(not e["dialogo"] and e["cancelando"] and "Cancelando" in e["inst_estado"],
+   f"cancelar pelo texto do botão: diálogo fecha e 'Cancelando…' aparece em {time.time() - t_c:.1f} s")
+atrasos = []
+while time.time() - t_c < 120:
+    t1 = time.time()
+    e = n.estado()
+    atrasos.append(time.time() - t1)
+    if e["E"]["instalacao"]["instalacao"]["situacao"] != "em_andamento" and not e["cancelando"]:
+        break
+    time.sleep(0.2)
+ok(max(atrasos) < 1.0 and e["E"]["instalacao"]["instalacao"]["situacao"] == "instalada" and "mantida" in e["inst_estado"],
+   f"durante o cancelamento ({time.time() - t_c:.1f} s) a interface respondeu (pior resposta {max(atrasos) * 1000:.0f} ms) "
+   f"e mostra o estado real: {e['inst_estado'][:80]}")
+n.cmd("clicar btn-reinstalar")
+n.esperar(lambda e: e["dialogo"], 10)
+n.cmd("clicar dialogo-sim")
+n.esperar(lambda e: e["E"]["instalacao"]["instalacao"]["situacao"] == "em_andamento"
+          and e["E"]["instalacao"]["instalacao"]["etapa"] != "verificar", 300)
 filhos = J.descendentes(p.pid)
 u32.PostMessageW(h, J.WM_CLOSE, 0, 0)  # Alt+F4
 ok(n.esperar(lambda e: e["dialogo"] and e["dialogo_chave"] == "fechar", 10), "fechar com instalação em andamento abre o diálogo")

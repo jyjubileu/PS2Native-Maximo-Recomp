@@ -216,7 +216,9 @@ void pedir_simples(const char* rota) {
 }
 
 // ---------- aba Jogar, modal e diálogo de confirmação (REX-NATIVE-03, B2; app.js da v0.3.2) ----------
-bool g_destino_editado = false;
+bool g_destino_editado = false, g_cancelando = false;
+std::string g_teste_resposta;          // canal de teste (--teste)
+Rml::Element* g_teste_alvo = nullptr;
 
 std::string num(double v, int casas) {
     char b[32];
@@ -327,6 +329,7 @@ void render_jogar() {
     if (!inst["erro"].str().empty() && !ok) msg += " " + inst["erro"].str();
     if (!inst["aviso"].str().empty()) msg += " " + inst["aviso"].str();
     if (!disponivel) msg = "Instalação disponível só na distribuição do launcher (MaximoReX-Native.exe da pasta do programa).";
+    if (g_cancelando && andando) msg = "Cancelando a instalação… aguardando os processos de compilação encerrarem.";
     if (auto* e = el("j-inst-estado")) e->SetClassNames("iso-estado " + situacao_classe(sit)), e->SetInnerRML(esc(msg));
     // progresso real (o backend publica etapa e fração juntas: correção de corrida da v0.3.2)
     classe("j-inst-progresso", "oculto", !andando);
@@ -349,6 +352,7 @@ void render_jogar() {
         classe(id, "desabilitado", !disponivel || rodando);
     }
     classe("btn-cancelar", "oculto", !andando);
+    classe("btn-cancelar", "desabilitado", g_cancelando);
     classe("j-destino", "desabilitado", andando);
     classe("btn-pasta", "desabilitado", andando);
     if (auto* d = el("j-destino")) andando ? d->SetAttribute("disabled", "") : d->RemoveAttribute("disabled");
@@ -403,7 +407,10 @@ void cancelar_instalacao() {
     confirmar("cancelar", true, [](bool sim) {
         if (!sim) return;
         if (g_E["instalacao"]["instalacao"]["situacao"].str() != "em_andamento") return atualizar_estado();  // terminou enquanto decidia
+        g_cancelando = true;
+        render_jogar();
         g_back.pedir("/api/instalacao/cancelar", "{}", [](bool ok, const json::Valor&, const std::string& erro) {
+            g_cancelando = false;
             if (!ok) aviso(erro);
             atualizar_estado();
         });
@@ -880,7 +887,7 @@ public:
             if (id == "jan-fechar") return pedir_fechar();
             if (id == "dialogo-sim") return fechar_dialogo(true);
             if (id == "dialogo-nao") return fechar_dialogo(false);
-            if (id == "dialogo" || g_dlg.aberto) return;
+            if (g_dlg.aberto) continue;  // sobe até #dialogo-sim/#dialogo-nao: o alvo pode ser o <span> do rótulo
             if (id == "modal-fechar") return classe("modal", "visivel", false);
             if (modal_aberto()) continue;
             if (e->IsClassSet("aba")) return selecionar_aba(e->GetAttribute<Rml::String>("data-pagina", "inicio"));  // nunca sob diálogo ou modal
@@ -936,7 +943,7 @@ void carregar_documento() {
     g.doc->AddEventListener(Rml::EventId::Click, &g_ouvinte);
     g.doc->AddEventListener(Rml::EventId::Change, &g_ouvinte_mudanca);
     g.doc->Show();
-    g_config_montada = false, g_lista = {}, g_dlg.anterior = nullptr;  // F5: elementos novos
+    g_config_montada = false, g_lista = {}, g_dlg.anterior = nullptr, g_teste_alvo = nullptr;  // F5: elementos novos
     selecionar_aba(g.pagina);
     ajustar_layout();
     render();  // F5: os dados do backend voltam ao documento recarregado
@@ -1035,7 +1042,28 @@ std::string teste_estado() {
            ",\"tela\":" + teste_caixa("tela") + ",\"barra\":" + teste_caixa("barra-titulo") +
            ",\"barra_visivel\":" + sn(el("barra-titulo") && el("barra-titulo")->IsVisible(true)) +
            ",\"rodape\":" + teste_html("rodape-versao") + ",\"aviso\":" + teste_html("aviso") +
+           ",\"resposta\":" + json::aspas(g_teste_resposta) + ",\"hover\":" + json::aspas(descrever(g.ctx->GetHoverElement())) +
+           ",\"hover_no_alvo\":" + sn(g_teste_alvo && g.ctx->GetHoverElement() && g.doc->Contains(g_teste_alvo) &&
+                                      (g_teste_alvo == g.ctx->GetHoverElement() || g_teste_alvo->Contains(g.ctx->GetHoverElement()))) +
+           ",\"cancelando\":" + sn(g_cancelando) + ",\"inst_estado\":" + teste_html("j-inst-estado") +
            ",\"E\":" + (g_estado ? json::escrever(g_E) : std::string("null")) + "}";
+}
+void teste_visiveis(const std::string& sel, Rml::ElementList& out) {
+    Rml::ElementList todos;
+    g.doc->QuerySelectorAll(todos, sel);
+    for (auto* e : todos) {
+        const auto t = e->GetBox().GetSize(Rml::BoxArea::Border);
+        if (e->IsVisible(true) && t.x > 0 && t.y > 0) out.push_back(e);
+    }
+}
+void teste_mouse(SDL_EventType tipo, float px, float py) {  // px em pixels da janela; o SDL usa coordenadas lógicas
+    const float d = SDL_GetWindowPixelDensity(g.janela);
+    SDL_Event e{};
+    e.type = tipo;
+    if (tipo == SDL_EVENT_MOUSE_MOTION) e.motion.windowID = SDL_GetWindowID(g.janela), e.motion.x = px / d, e.motion.y = py / d;
+    else e.button.windowID = SDL_GetWindowID(g.janela), e.button.button = SDL_BUTTON_LEFT, e.button.down = tipo == SDL_EVENT_MOUSE_BUTTON_DOWN,
+         e.button.clicks = 1, e.button.x = px / d, e.button.y = py / d;
+    SDL_PushEvent(&e);
 }
 void teste_comando(const std::string& l) {
     const size_t s1 = l.find(' ');
@@ -1043,6 +1071,40 @@ void teste_comando(const std::string& l) {
     const size_t s2 = arg.find(' ');
     const std::string a1 = arg.substr(0, s2), resto = s2 == std::string::npos ? "" : arg.substr(s2 + 1);
     if (c == "estado") return teste_responder(teste_estado());
+    if (c == "caixas") {  // caixas (px da janela) dos elementos visíveis de um seletor
+        Rml::ElementList v;
+        teste_visiveis(a1, v);
+        std::string r = "[";
+        for (size_t i = 0; i < v.size(); ++i) {
+            const auto p = v[i]->GetAbsoluteOffset(Rml::BoxArea::Border), t = v[i]->GetBox().GetSize(Rml::BoxArea::Border);
+            r += (i ? ",[" : "[") + num(p.x, 1) + "," + num(p.y, 1) + "," + num(t.x, 1) + "," + num(t.y, 1) + "," + json::aspas(descrever(v[i])) + "]";
+        }
+        return teste_responder("{\"caixas\":" + r + "]}");
+    }
+    if (c == "mouse" || c == "mover") {  // mouse <seletor> <índice> <fx> <fy>: aponta (e clica) numa fração da caixa
+        Rml::ElementList v;
+        teste_visiveis(a1, v);
+        int i = 0;
+        float fx = 0.5f, fy = 0.5f;
+        std::sscanf(resto.c_str(), "%d %f %f", &i, &fx, &fy);
+        if (i < 0 || i >= int(v.size())) return teste_responder("{\"ok\":false}");
+        g_teste_alvo = v[i];
+        const auto p = v[i]->GetAbsoluteOffset(Rml::BoxArea::Border), t = v[i]->GetBox().GetSize(Rml::BoxArea::Border);
+        const float x = p.x + t.x * fx, y = p.y + t.y * fy;
+        teste_mouse(SDL_EVENT_MOUSE_MOTION, x, y);
+        if (c == "mouse") teste_mouse(SDL_EVENT_MOUSE_BUTTON_DOWN, x, y), teste_mouse(SDL_EVENT_MOUSE_BUTTON_UP, x, y);
+        return teste_responder("{\"ok\":true,\"x\":" + num(x, 1) + ",\"y\":" + num(y, 1) + "}");
+    }
+    if (c == "hover") {  // elemento sob o ponteiro e se ele é o alvo do último mouse/mover (ou está dentro dele)
+        Rml::Element* h = g.ctx->GetHoverElement();
+        const bool dentro = g_teste_alvo && h && g.doc->Contains(g_teste_alvo) && (h == g_teste_alvo || g_teste_alvo->Contains(h));
+        return teste_responder("{\"hover\":" + json::aspas(descrever(h)) + ",\"no_alvo\":" + (dentro ? "true" : "false") + "}");
+    }
+    if (c == "confirmar") {  // abre um diálogo do Maximo ReX; a resposta aparece em "resposta"
+        g_teste_resposta.clear();
+        confirmar(a1, false, [](bool sim) { g_teste_resposta = sim ? "sim" : "nao"; });
+        return teste_responder("{\"ok\":true}");
+    }
     bool ok = true;
     if (c == "clicar") {
         if (auto* e = el(a1.c_str())) e->Click();
@@ -1126,7 +1188,7 @@ int main(int argc, char** argv) {
     // Instância única, menos nos modos de captura e de roteiro (várias execuções de teste seguidas).
     if (!captura && g_rot.passos.empty() && g.hover.empty() && g.abrir.empty()) {
         CreateMutexW(nullptr, TRUE, L"Local\\MaximoReX-Native-Launcher");
-        if (GetLastError() == ERROR_ALREADY_EXISTS) {
+        if (GetLastError() == ERROR_ALREADY_EXISTS && !g_evt_teste) {  // --teste roda mesmo com o launcher do jogador aberto
             EnumWindows(trazer_janela, 0);
             return 0;
         }
