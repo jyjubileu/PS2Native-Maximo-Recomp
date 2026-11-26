@@ -75,6 +75,23 @@ public:
     }
 };
 
+// Leitura dos arquivos da interface (RML, RCSS, fontes) com caminho UTF-8: o FileInterface padrão do RmlUi usa fopen, que
+// no Windows não abre caminhos com acentos ("Pasta Ação"): a tela ficava vazia. REX-NATIVE-04 (instalação portátil).
+std::wstring largo(const std::string& s) {
+    std::wstring w(MultiByteToWideChar(CP_UTF8, 0, s.c_str(), -1, nullptr, 0), L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, s.c_str(), -1, w.data(), int(w.size()));
+    if (!w.empty() && w.back() == L'\0') w.pop_back();
+    return w;
+}
+class Arquivos final : public Rml::FileInterface {
+public:
+    Rml::FileHandle Open(const Rml::String& caminho) override { return reinterpret_cast<Rml::FileHandle>(_wfopen(largo(caminho).c_str(), L"rb")); }
+    void Close(Rml::FileHandle f) override { std::fclose(reinterpret_cast<FILE*>(f)); }
+    size_t Read(void* b, size_t n, Rml::FileHandle f) override { return std::fread(b, 1, n, reinterpret_cast<FILE*>(f)); }
+    bool Seek(Rml::FileHandle f, long o, int origem) override { return std::fseek(reinterpret_cast<FILE*>(f), o, origem) == 0; }
+    size_t Tell(Rml::FileHandle f) override { return size_t(std::ftell(reinterpret_cast<FILE*>(f))); }
+};
+
 struct App {
     SDL_Window* janela = nullptr;
     Rml::Context* ctx = nullptr;
@@ -1256,6 +1273,8 @@ int main(int argc, char** argv) {
     SystemInterface_SDL sistema(g.janela);
     Rml::SetRenderInterface(&render);
     Rml::SetSystemInterface(&sistema);
+    static Arquivos arquivos;
+    Rml::SetFileInterface(&arquivos);
     Rml::Initialise();
     // Fontes do próprio Windows, lidas da pasta do sistema (não são redistribuídas).
     const char* windir = std::getenv("WINDIR");
@@ -1280,14 +1299,12 @@ int main(int argc, char** argv) {
     }
     if (!g.sem_backend) {
         if (g.python.empty()) g.python = raiz + "ferramentas\\python\\python.exe";
-        auto largo = [](const std::string& s) {
-            std::wstring w(MultiByteToWideChar(CP_UTF8, 0, s.c_str(), -1, nullptr, 0), L'\0');
-            MultiByteToWideChar(CP_UTF8, 0, s.c_str(), -1, w.data(), int(w.size()));
-            if (!w.empty() && w.back() == L'\0') w.pop_back();
+        auto largo_b = [](const std::string& s) {  // caminho para o CreateProcessW, com barras invertidas
+            std::wstring w = largo(s);
             for (auto& c : w) if (c == L'/') c = L'\\';
             return w;
         };
-        if (g_back.iniciar(largo(g.python), largo(g.launcher + "/launcher.py"), largo(g.launcher), g_evt_backend)) atualizar_estado();
+        if (g_back.iniciar(largo_b(g.python), largo_b(g.launcher + "/launcher.py"), largo_b(g.launcher), g_evt_backend)) atualizar_estado();
         else aviso("O backend do launcher não iniciou (Python não encontrado em " + g.python + ").");
     }
 
