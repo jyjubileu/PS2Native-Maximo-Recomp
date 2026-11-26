@@ -89,10 +89,8 @@
 				<div class="iso-estado" id="j-iso-estado"/>
 				<div class="barra oculto" id="j-iso-barra"><div class="barra-cheia" id="j-iso-barra-int"/></div>
 				<h3>2. Pasta de instalação</h3>
-				<div class="campo-iso">
-					<input type="text" id="j-destino" spellcheck="false"/>
-					<div class="btn" id="btn-pasta"><span>Procurar…</span></div>
-				</div>
+				<!-- instalação portátil (REX-NATIVE-04): pasta fixa jogo\ ao lado do exe, sem escolha -->
+				<div class="campo-fixo" id="j-destino"/>
 				<div class="nota" id="j-espaco"/>
 				<h3>3. Instalar</h3>
 				<div class="iso-estado" id="j-inst-estado"/>

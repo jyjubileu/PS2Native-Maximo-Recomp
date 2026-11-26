@@ -334,9 +334,14 @@ void render_jogar() {
     if (auto* b = el("j-iso-barra-int")) b->SetProperty("width", num(iso["progresso"].num() * 100, 1) + "%");
     classe("btn-verificar", "desabilitado", ie == "verificando");
     // pasta e espaço
-    if (!g_destino_editado) definir_input("j-destino", inst["destino"].str().empty() ? inst["destino_padrao"].str() : inst["destino"].str());
-    texto("j-espaco", inst["livre_mb"].nulo() ? "" : "Espaço livre: " + num(inst["livre_mb"].num() / 1024, 1) + " GB · necessário: " +
-                                                     inst["necessario_mb"].str() + " MB (o jogo instalado ocupa ~130 MB)");
+    // instalação portátil: a pasta é fixa (jogo\ ao lado do exe) e só é mostrada
+    texto("j-destino", inst["destino"].str().empty() ? inst["destino_padrao"].str() : inst["destino"].str());
+    const bool gravavel = !inst["gravavel"].nulo() ? inst["gravavel"].verdade() : true;
+    texto("j-espaco", (inst["portatil"].verdade() ? std::string("Instalação portátil: o jogo, os saves e os logs ficam nesta pasta, ao lado do "
+                                                                "MaximoReX-Native.exe; a pasta inteira pode ser movida. ")
+                                                   : std::string()) +
+                          (inst["livre_mb"].nulo() ? "" : "Espaço livre: " + num(inst["livre_mb"].num() / 1024, 1) + " GB · necessário: " +
+                                                              inst["necessario_mb"].str() + " MB (o jogo instalado ocupa ~130 MB)"));
     // situação da instalação
     std::string msg = situacao_texto(sit);
     if (msg.empty()) msg = sit;
@@ -365,13 +370,10 @@ void render_jogar() {
         bool vis = false;
         for (const auto& x : sits) vis |= x == sit;
         classe(id, "oculto", !vis);
-        classe(id, "desabilitado", !disponivel || rodando);
+        classe(id, "desabilitado", !disponivel || rodando || !gravavel);
     }
     classe("btn-cancelar", "oculto", !andando);
     classe("btn-cancelar", "desabilitado", g_cancelando);
-    classe("j-destino", "desabilitado", andando);
-    classe("btn-pasta", "desabilitado", andando);
-    if (auto* d = el("j-destino")) andando ? d->SetAttribute("disabled", "") : d->RemoveAttribute("disabled");
     // Memory Card e execução
     texto("j-cartao", sv["cartao"].str().empty() ? "—" : sv["cartao"].str());
     texto("j-cartao-info", sv["cartao_existe"].verdade() ? num(sv["tamanho"].num() / 1048576, 1) + " MB · modificado em " + sv["modificado"].str()
@@ -397,14 +399,6 @@ void procurar_iso() {  // seletor nativo do Windows, aberto pelo backend como na
         if (d["caminho"].str().empty()) return;
         if (auto* i = dynamic_cast<Rml::ElementFormControlInput*>(el("j-iso"))) i->SetValue(d["caminho"].str());
         verificar();
-    });
-}
-void escolher_pasta() {
-    g_back.pedir("/api/pasta/escolher", "{}", [](bool ok, const json::Valor& d, const std::string& erro) {
-        if (!ok) return aviso(erro);
-        if (d["caminho"].str().empty()) return;
-        if (auto* i = dynamic_cast<Rml::ElementFormControlInput*>(el("j-destino"))) i->SetValue(d["caminho"].str());
-        g_destino_editado = true;
     });
 }
 void iniciar_instalacao(const std::string& modo) {
@@ -704,7 +698,6 @@ void pad_confirmar() {
     if (!f || std::find(c.begin(), c.end(), f) == c.end()) return focar(foco_padrao());
     if (auto* s = dynamic_cast<Rml::ElementFormControlSelect*>(f)) return abrir_lista(s);
     if (f->GetId() == "j-iso") return procurar_iso();  // sem teclado: o seletor nativo
-    if (f->GetId() == "j-destino") return escolher_pasta();
     f->Click();  // mesmo caminho do mouse (diálogo, modal, abas, botões, chaves)
 }
 void pad_voltar() {
@@ -914,7 +907,6 @@ public:
             if (id == "btn-abrir-saves-2") return pedir_simples("/api/saves/abrir");
             if (id == "btn-procurar") return procurar_iso();
             if (id == "btn-verificar") return verificar();
-            if (id == "btn-pasta") return escolher_pasta();
             if (id == "btn-cancelar") return cancelar_instalacao();
             if (e->HasAttribute("data-modo")) return iniciar_instalacao(e->GetAttribute<Rml::String>("data-modo", ""));
             if (id == "btn-notas") return modal("Notas da versão — Base 3", kNotas);

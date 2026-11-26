@@ -233,6 +233,9 @@ input.text { flex: 1; height: 36dp; padding: 8dp 12dp; border: 1dp #77737b; bord
 	color: #f6f3ee; font-size: 15dp; cursor: text; }
 input.text:focus { border-color: #e3263f; }
 input.text.desabilitado { opacity: 0.5; }
+/* pasta de instalação portátil: só leitura, com o mesmo contorno dos campos (REX-NATIVE-04) */
+.campo-fixo { height: 36dp; padding: 8dp 12dp; border: 1dp #4a4750; border-radius: 6dp; background-color: #12131b99;
+	color: #d8d3d9; font-size: 14dp; white-space: nowrap; overflow: hidden; }
 .iso-estado { margin-top: 10dp; min-height: 22dp; }
 .iso-estado.ok { color: #8fe3a5; }
 .iso-estado.alerta { color: #ffc874; }

@@ -137,9 +137,12 @@ def ipc() -> int:
     from rexlauncher import instalador
 
     ambiente.EXECUTAVEL = "MaximoReX-Native.exe"
-    ambiente.LOG_DIR.mkdir(parents=True, exist_ok=True)
-    logging.basicConfig(filename=ambiente.LOG_DIR / time.strftime("launcher-%Y%m%d-%H%M%S-ipc.log"),
-                        level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s", encoding="utf-8")
+    try:  # pasta portátil sem permissão de escrita: o launcher abre sem log e mostra a pendência (REX-NATIVE-04)
+        ambiente.LOG_DIR.mkdir(parents=True, exist_ok=True)
+        logging.basicConfig(filename=ambiente.LOG_DIR / time.strftime("launcher-%Y%m%d-%H%M%S-ipc.log"),
+                            level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s", encoding="utf-8")
+    except OSError:
+        logging.basicConfig(handlers=[logging.NullHandler()])
     logging.info("launcher %s (ReX Native, IPC por pipes)", ambiente.LAUNCHER_VERSAO)
 
     # Os pipes ficam com cópias privadas (os.dup não é herdável); o stdin e o stdout do processo passam a ser NUL, para

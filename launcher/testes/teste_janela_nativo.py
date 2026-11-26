@@ -35,7 +35,7 @@ SR = os.environ.get("SystemRoot", r"C:\Windows")
 ENV = {k: v for k, v in os.environ.items() if not k.upper().startswith(("FENIX", "PS2_"))}
 ENV.update(PATH=os.pathsep.join([SR + r"\System32", SR, SR + r"\System32\WindowsPowerShell\v1.0"]),
            REX_LAUNCHER_DATA=str(BASE / "dados"))
-DESTINO = BASE / "Jogos Ação" / "Máximo ReX"
+DESTINO = DIST / "jogo"  # instalação portátil (REX-NATIVE-04): pasta fixa ao lado do exe
 ISO = BASE / "ISOs Ação" / "Máximo vs Zin.iso"  # caminho com espaço e acento
 resultados = []
 u32 = J.u32
@@ -268,7 +268,7 @@ n.cmd("aba jogar")
 n.cmd(f"valor j-iso {ISO}")
 n.cmd("clicar btn-verificar")
 ok(n.esperar(lambda e: e["E"]["instalacao"]["iso"]["estado"] == "verificada", 120), "ISO conferida pela interface (caminho com espaço e acento)")
-n.cmd(f"valor j-destino {DESTINO}")
+ok(n.estado()["E"]["instalacao"]["instalacao"]["destino"] == str(DESTINO), "pasta de instalação portátil: jogo, ao lado do exe")
 n.cmd("clicar btn-instalar")
 amostras, t_inst = [], time.time()
 while time.time() - t_inst < 1200:

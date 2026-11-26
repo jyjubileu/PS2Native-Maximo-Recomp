@@ -168,6 +168,10 @@ class Trabalho:
             # plano conforme o modo e o que já existe
             build = d / "build"
             pronto_bm = estado.get("build_maximo_ok") and (build / "runner.json").is_file()
+            movida = _build_movida(build)
+            if movida:  # o CMake grava caminhos absolutos: compilar de novo nesta pasta exige recomeçar a build
+                self._escrever(f"a instalação foi movida ou copiada (a build era de {movida}): "
+                               "se for preciso compilar, a build recomeça nesta pasta")
             if self.modo == "reparar" and verificar_instalacao(d)["ok"]:
                 self._escrever("instalação íntegra: nada a reparar")
                 completo = True
@@ -184,10 +188,11 @@ class Trabalho:
                                                                    encoding="utf-8")
                     reinstalando, pronto_bm = True, False
                     estado["etapas_ok"] = []
-                elif self.modo in ("retomar", "reparar") and pronto_bm and (build / "native" / "build.ninja").is_file():
+                elif self.modo in ("retomar", "reparar") and pronto_bm and not movida and (build / "native" / "build.ninja").is_file():
                     self._escrever("build_maximo.py já concluído: retomando nos ganchos (o Ninja recompila só o que falta)")
                 elif build.exists():
-                    self._escrever("build anterior incompleta: movida para descartadas\\ para recomeçar do início")
+                    self._escrever("build anterior " + ("de outra pasta" if movida else "incompleta")
+                                   + ": movida para descartadas\\ para recomeçar do início")
                     _descartar(build)
                     pronto_bm = False
                     estado["etapas_ok"] = []
@@ -263,6 +268,18 @@ class Trabalho:
 # ---------- funções do módulo ----------
 _trabalho: Trabalho | None = None
 _lock = threading.Lock()
+
+
+def _build_movida(build: Path) -> str:
+    """Pasta de origem da build, se ela foi compilada em outro lugar (CMAKE_CACHEFILE_DIR do CMakeCache); senão ''."""
+    try:
+        for linha in (build / "native" / "CMakeCache.txt").read_text(encoding="utf-8", errors="replace").splitlines():
+            if linha.startswith("CMAKE_CACHEFILE_DIR:"):
+                origem = Path(linha.split("=", 1)[1].strip()).parent
+                return "" if os.path.normcase(str(origem)) == os.path.normcase(str(build)) else str(origem)
+    except OSError:
+        pass
+    return ""
 
 
 def _matar_arvore(pid: int) -> None:
@@ -420,6 +437,14 @@ def verificar_instalacao(d: Path) -> dict:
 
 
 def validar_destino(texto: str) -> Path:
+    if ambiente.PORTATIL:  # instalação portátil: a pasta é sempre jogo\ ao lado do exe; o texto é ignorado
+        d = ambiente.INSTALACAO_DIR
+        if d.is_file():
+            raise ValueError(f"Há um arquivo no lugar da pasta {d}.")
+        if not ambiente.gravavel(d):
+            raise ValueError("A pasta do launcher não permite gravação (por exemplo, dentro de Arquivos de Programas). "
+                             "Mova a pasta do Maximo ReX para um local seu, como Documentos ou outra unidade.")
+        return d
     if not texto or not texto.strip():
         raise ValueError("Escolha a pasta de instalação.")
     d = Path(texto.strip().strip('"'))
@@ -467,11 +492,22 @@ def em_andamento() -> bool:
     return bool(_trabalho and _trabalho.thread.is_alive())
 
 
+_gravavel = {"t": 0.0, "ok": True}
+
+
+def _gravavel_cache() -> bool:
+    """Permissão de escrita da pasta portátil, conferida no máximo a cada 10 s (o estado é pedido a cada 1,5 s)."""
+    if time.time() - _gravavel["t"] > 10:
+        _gravavel.update(t=time.time(), ok=ambiente.gravavel(ambiente.DIST_DIR / "dados"))
+    return _gravavel["ok"]
+
+
 def estado() -> dict:
     """Situação da instalação da pasta escolhida, para a interface."""
     d = preferencias.destino()
     rec = ambiente.recursos()
     base = {"disponivel": rec is not None, "destino": str(d) if d else "", "destino_padrao": ambiente.destino_padrao(),
+            "portatil": ambiente.PORTATIL, "gravavel": _gravavel_cache() if ambiente.PORTATIL else True,
             "etapas": [{"id": e, "rotulo": r} for e, r, _ in ETAPAS], "necessario_mb": ESPACO_NECESSARIO // 2**20}
     if d:
         try:
@@ -496,7 +532,10 @@ def estado() -> dict:
     if situacao == "em_andamento":
         situacao = "interrompida"  # o launcher foi fechado no meio
         est.setdefault("erro", "A instalação foi interrompida (o launcher foi fechado).")
+    log = est.get("log", "")
+    if log and d and not Path(log).is_file() and (d / "logs" / Path(log).name).is_file():
+        log = str(d / "logs" / Path(log).name)  # instalação movida: o log está na pasta logs\ atual
     return {**base, "situacao": situacao, "etapa": est.get("etapa"), "rotulo": ROTULO.get(est.get("etapa") or "", ""),
-            "erro": est.get("erro"), "aviso": est.get("aviso"), "log": est.get("log", ""), "fim": est.get("fim"),
+            "erro": est.get("erro"), "aviso": est.get("aviso"), "log": log, "fim": est.get("fim"),
             "duracao_s": est.get("duracao_s"), "base": est.get("base"), "commit": est.get("commit"),
             "launcher": est.get("launcher"), "pode_retomar": situacao in ("interrompida", "falhou")}
