@@ -187,11 +187,17 @@ void render() {
     sincronizar_pads();  // com o jogo aberto, o launcher solta o controle
 }
 
+// O backend atende cada pedido numa thread: duas respostas de /api/estado podem chegar fora de ordem (o estado inclui um
+// tasklist). Uma resposta pedida antes da última aplicada é velha e é descartada; senão a tela regredia, por exemplo, para
+// "ISO verificando" logo depois da conferência, com o JOGAR desabilitado (REX-NATIVE-04). As mudanças locais do estado
+// (configuração gravada, jogo iniciado) também valem como "aplicadas".
+Uint64 g_estado_pedido = 0, g_estado_aplicado = 0;
 void atualizar_estado() {
     g_prox_estado = ~Uint64(0);  // nenhum novo pedido até esta resposta chegar
-    g_back.pedir("/api/estado", "{}", [](bool ok, const json::Valor& d, const std::string& erro) {
-        if (ok) g_E = d, g_estado = true, render();
-        else aviso(erro);
+    const Uint64 seq = ++g_estado_pedido;
+    g_back.pedir("/api/estado", "{}", [seq](bool ok, const json::Valor& d, const std::string& erro) {
+        if (ok && seq > g_estado_aplicado) g_estado_aplicado = seq, g_E = d, g_estado = true, render();
+        else if (!ok) aviso(erro);
         const bool ocupado = g_estado && (g_E["instalacao"]["iso"]["estado"].str() == "verificando" || g_E["jogo"]["rodando"].verdade() ||
                                           g_E["instalacao"]["instalacao"]["situacao"].str() == "em_andamento");
         g_prox_estado = SDL_GetTicks() + (ocupado ? 1500 : 15000);  // como a v0.3.2: frequente só com algo acontecendo
@@ -213,7 +219,7 @@ void gravar_config(const std::string& chave, const std::string& valor) {
                  [chave, valor](bool ok, const json::Valor& d, const std::string& erro) {
                      auto p = g_config_pendente.find(chave);
                      if (p != g_config_pendente.end() && p->second == valor) g_config_pendente.erase(p);
-                     if (ok) g_E.o["config"] = d;
+                     if (ok) g_E.o["config"] = d, g_estado_aplicado = g_estado_pedido;  // estados pedidos antes são velhos
                      else aviso(erro);
                      render();  // em erro, volta ao valor real do arquivo
                  });
@@ -235,6 +241,7 @@ void jogar() {
             json::Valor v;
             v.tipo = json::Valor::Tipo::booleano, v.b = true;
             g_E.o["jogo"].o["rodando"] = v;
+            g_estado_aplicado = g_estado_pedido;
             sincronizar_pads();
         }
         atualizar_estado();

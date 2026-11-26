@@ -383,8 +383,14 @@ except subprocess.TimeoutExpired:
     saiu = False
 ok(saiu, "Fechar mesmo assim: saída limpa durante a reinstalação")
 time.sleep(2)
-vivos = set(filhos) & set(J.processos())
-ok(not vivos, f"backend e processos da instalação encerrados ({len(filhos)} processos filhos, {len(vivos)} vivos)")
+vivos2 = {filhos[p][0] for p in set(filhos) & set(J.processos())}
+for _ in range(8):  # taskkill /T /F é assíncrono numa árvore grande (compilação em andamento)
+    vivos = set(filhos) & set(J.processos())
+    if not vivos:
+        break
+    time.sleep(1)
+ok(not vivos, f"backend e processos da instalação encerrados ({len(filhos)} processos filhos; vivos aos 2 s: "
+   f"{sorted(vivos2) or 'nenhum'}; aos 10 s: {sorted(filhos[p][0] for p in vivos) or 'nenhum'})")
 estado = json.loads((DESTINO / "instalacao.json").read_text(encoding="utf-8"))
 ok(estado.get("estado") == "instalada" and exe_jogo.is_file(), f"reinstalação interrompida: instalação anterior mantida ({estado.get('aviso')})")
 ok({q.name: sha(q) for q in saves.iterdir() if q.is_file()} == hashes_saves, "saves e configurações intactos")

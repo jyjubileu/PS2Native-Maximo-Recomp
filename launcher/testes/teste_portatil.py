@@ -8,7 +8,9 @@ Abre o exe como um atalho (diretório de trabalho diferente), confere a ISO de d
 move a pasta inteira (mesma unidade e outra unidade) e JOGA de novo sem recompilar, repara depois da mudança, interrompe
 uma reinstalação matando o launcher e retoma, confere a pasta sem permissão de escrita (ACL de teste, removida no fim), a
 integridade da distribuição e que nada foi gravado fora da pasta portátil. No fim a pasta volta para o lugar de origem.
-Saves e configurações são conferidos por SHA-256 depois de cada operação.
+Saves e configurações são fotografados (SHA-256) imediatamente antes de cada operação do launcher (mover, reparar,
+cancelar, retomar) e comparados logo depois, sem partida no meio: o próprio jogo grava os saves ao rodar.
+Rodar com um Python FORA da pasta testada (ex.: o da bancada): o Windows não deixa mover a DLL de um interpretador em uso.
 """
 import ctypes
 import hashlib
@@ -54,10 +56,24 @@ def foto_local():
     return sorted((str(p), p.stat().st_mtime_ns) for p in LOCAL.rglob("*")) if LOCAL.exists() else []
 
 
+ABERTOS = []
+
+
+def _encerrar_abertos():  # o teste nunca deixa um launcher aberto segurando os arquivos da pasta (nem se quebrar)
+    for p in ABERTOS:
+        if p.poll() is None:
+            subprocess.run(["taskkill", "/T", "/F", "/PID", str(p.pid)], capture_output=True)
+
+
+import atexit  # noqa: E402
+atexit.register(_encerrar_abertos)
+
+
 class Nativo:
     def __init__(self, dist, cwd=SR + r"\System32"):  # como um atalho com "Iniciar em" diferente da pasta do exe
         self.p = subprocess.Popen([str(dist / "MaximoReX-Native.exe"), "--teste"], env=ENV, cwd=cwd,
                                   stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        ABERTOS.append(self.p)
         self.f = queue.Queue()
         threading.Thread(target=self._ler, daemon=True).start()
         self.esperar(lambda e: True, 40)
@@ -100,6 +116,15 @@ class Nativo:
 
 
 def jogo_pids():
+    for _ in range(4):  # a 1ª consulta CIM de uma sessão às vezes volta vazia
+        d = _jogo_pids()
+        if d:
+            return d
+        time.sleep(1.5)
+    return []
+
+
+def _jogo_pids():
     r = subprocess.run(["powershell", "-NoProfile", "-Command",
                         "Get-CimInstance Win32_Process -Filter \"Name='ps2run.exe'\" | Select-Object ProcessId,ExecutablePath | ConvertTo-Json -Compress"],
                        capture_output=True, text=True)
@@ -108,6 +133,8 @@ def jogo_pids():
 
 
 def jogar(n, dist, rotulo):
+    n.cmd("aba inicio")  # o JOGAR grande fica na aba Início (numa aba escondida o clique não age, como para o jogador)
+    time.sleep(0.5)
     n.cmd("clicar btn-jogar")
     rodou = n.esperar(lambda e: e["E"]["jogo"]["rodando"], 30)
     time.sleep(6)
@@ -152,12 +179,13 @@ pref = json.loads((dist / "dados" / "launcher-settings.json").read_text(encoding
 ok(pref["iso"] == "ISO do jogo\\Máximo vs Army of Zin.iso" and not Path(pref["iso"]).is_absolute(),
    f"launcher-settings.json guarda a ISO relativa à pasta: {pref['iso']!r}")
 ok(n.inst()["pronto"], "pronto para jogar")
-saves0 = foto_saves(dist)
 jogar(n, dist, "na pasta original")
 n.fechar()
 
 # ---------- 3. mudança de pasta (mesma unidade, espaços e acentos) ----------
+saves0 = foto_saves(dist)
 dist = mover(dist, MOVIDA)
+ok(foto_saves(dist) == saves0, "saves e configurações intactos depois de mover")
 n = Nativo(dist)
 i = n.inst()
 ok(i["instalacao"]["destino"] == str(dist / "jogo") and i["instalacao"]["situacao"] == "instalada" and i["pronto"],
@@ -166,22 +194,26 @@ jogar(n, dist, "depois de mover a pasta")
 n.fechar()
 ok((dist / "jogo" / "build" / "native" / "ps2run.exe").stat().st_mtime_ns == marca_exe and sha(dist / "jogo" / "instalacao.json") == instjson,
    "sem recompilar nem regravar a instalação ao mover")
-ok(foto_saves(dist) == saves0, "saves e configurações intactos depois de mover")
 
 # ---------- 4. outra unidade ----------
 if OUTRA:
+    saves0 = foto_saves(dist)
     dist = mover(dist, OUTRA)
+    ok(foto_saves(dist) == saves0, "saves intactos noutra unidade")
     n = Nativo(dist)
     i = n.inst()
     ok(i["instalacao"]["situacao"] == "instalada" and i["pronto"], f"noutra unidade ({dist}): instalação reconhecida e pronta")
     jogar(n, dist, "noutra unidade")
     n.fechar()
-    ok(foto_saves(dist) == saves0, "saves intactos noutra unidade")
     dist = mover(dist, MOVIDA)
 else:
     print("(sem outra unidade: mudança de unidade não testada)")
 
 # ---------- 5. reparar depois da mudança: a build recomeça na pasta nova ----------
+saves0 = foto_saves(dist)
+cache = (dist / "jogo" / "build" / "native" / "CMakeCache.txt").read_text(encoding="utf-8", errors="replace")
+origem = next(l.split("=", 1)[1].strip() for l in cache.splitlines() if l.startswith("CMAKE_CACHEFILE_DIR:"))
+esperar_mudanca = os.path.normcase(str(Path(origem).parent)) != os.path.normcase(str(dist / "jogo" / "build"))
 exe = dist / "jogo" / "build" / "native" / "ps2run.exe"
 exe.rename(exe.with_name("ps2run.exe.teste-portatil"))
 n = Nativo(dist)
@@ -191,8 +223,11 @@ n.esperar(lambda e: e["E"]["instalacao"]["instalacao"]["situacao"] == "em_andame
 ok(n.esperar(lambda e: e["E"]["instalacao"]["instalacao"]["situacao"] == "instalada", 900) and exe.is_file(),
    "reparar depois de mover: instalação refeita na pasta nova")
 log = Path(n.inst()["instalacao"]["log"]).read_text(encoding="utf-8", errors="replace")
-ok("foi movida ou copiada" in log and any((dist / "jogo" / "descartadas").iterdir()),
-   "o reparo detectou a mudança (CMake) e guardou a build anterior em descartadas")
+if esperar_mudanca:
+    ok("foi movida ou copiada" in log and "de outra pasta" in log,
+       f"o reparo detectou a mudança (build compilada em {origem}) e guardou a build anterior em descartadas")
+else:  # a build já era desta pasta (histórico da cópia de teste): reparo incremental, sem falsa detecção
+    ok("foi movida ou copiada" not in log, "a build já era desta pasta: reparo incremental, sem detectar mudança")
 ok(foto_saves(dist) == saves0, "saves intactos depois do reparo")
 
 # ---------- 6. reinstalar e cancelar (rollback) ----------
@@ -232,7 +267,8 @@ n.fechar()
 usuario = os.environ.get("USERNAME", "")
 alvos = [dist / "dados", dist / "jogo"]
 for a in alvos:
-    subprocess.run(["icacls", str(a), "/deny", f"{usuario}:(OI)(CI)(W,AD,WD)"], capture_output=True)
+    # só gravação: o "W" do icacls inclui SYNCHRONIZE, que a leitura também exige (uma pasta só leitura de verdade lê)
+    subprocess.run(["icacls", str(a), "/deny", f"{usuario}:(OI)(CI)(WD,AD,WEA,WA,DC)"], capture_output=True)
 try:
     n = Nativo(dist)
     e = n.estado()
