@@ -55,7 +55,7 @@ namespace {
 
 // Bump when recomp/codegen.cpp or recomp/analysis.cpp change what they write for the same code in a way the headers do not show: an
 // old library would otherwise still be loaded (the cache also drops libraries of another runner version by the stamp).
-constexpr const char *kGeneratorVersion = "ee-live 3";
+constexpr const char *kGeneratorVersion = "ee-live 4-fluidez";
 
 using Clock = lb::Clock;
 
@@ -77,6 +77,7 @@ struct BgJob {
     bool sparse = false;                  // a loaded program (not a window): checked by the first words of its functions
     std::vector<std::uint32_t> candidates;   // pointers into the image that were found in memory when the quick library was made
     std::vector<std::uint32_t> entries;      // the entry points the quick library was made from
+    std::uint32_t text_begin = 0, text_end = 0;   // not 0: the text of the overlay in the window (overlay_text), found by the emulation thread: the worker must not read memory
     // Filled in by the worker before the state turns kBuilt or kFailed.
     fs::path library;
     std::string error;
@@ -446,6 +447,9 @@ Built build_library(recomp::LiveRequest request, const std::string &what, bool b
                            (background ? "b" : "") + (quick ? "q" : "");
     request.prefix = "m_" + request.name + "_" + id + "_";
     request.stamp = g->stamp;
+    // Every dense window request (miss, quick, normal flags, background) gets the same checks: a word that only a guess took for code
+    // is checked with its entry, not as a whole-image check (the heap changes and the library would be refused).
+    request.guess_checks_soft = !request.sparse_checks;
     b.work = g->cache / ("work-" + id);
     const fs::path src = b.work / "src";
     std::error_code error;
@@ -530,6 +534,8 @@ void worker_main() {
         request.sparse_checks = job->sparse;
         request.candidates = job->candidates;
         request.entries = job->entries;
+        request.text_begin = job->text_begin;
+        request.text_end = job->text_end;
         add_window_entries(request, job->static_calls, job->known_entries);
         const Built built = g->quitting.load() || job->cancel.load() ? Built{} : build_library(request, "the window " + job->name, true, &job->urgent, &job->cancel, job->quick, job->upgrade);
         job->timing = built.timing;
@@ -590,7 +596,7 @@ void enqueue(const std::shared_ptr<BgJob> &job) {
 
 // A window with a quick library: the same code again with the normal flags, in the background. The game goes on meanwhile; at a frame
 // boundary the better library is switched in, and it runs from then on (dispatch.cpp, ranks).
-void queue_upgrade(std::uint32_t base, const std::string &name, std::vector<std::uint8_t> image, bool sparse = false, std::vector<std::uint32_t> candidates = {}, std::vector<std::uint32_t> entries = {}) {
+void queue_upgrade(std::uint32_t base, const std::string &name, std::vector<std::uint8_t> image, bool sparse = false, std::vector<std::uint32_t> candidates = {}, std::vector<std::uint32_t> entries = {}, std::uint32_t text_begin = 0, std::uint32_t text_end = 0) {
     if (!g->two_step || !g->background || !g->fast.count(name) || g->bg_failures >= 2) return;
     for (const std::shared_ptr<BgJob> &j : g->active)
         if (j->upgrade && j->name == name) return;
@@ -603,6 +609,8 @@ void queue_upgrade(std::uint32_t base, const std::string &name, std::vector<std:
     job->sparse = sparse;
     job->candidates = std::move(candidates);
     job->entries = std::move(entries);
+    job->text_begin = text_begin;
+    job->text_end = text_end;
     if (g->verbose) say("window 0x%08X (image %s): the quick library is in use, making it again with the normal flags in the background", base, name.c_str());
     enqueue(job);
 }
@@ -668,7 +676,7 @@ void finish_background(const std::shared_ptr<BgJob> &job) {
     say("switched in the background translation of window 0x%08X (image %s, %u KiB%s): settled at frame %llu, ready %.1f s later (translate %.1f, compile %.1f, link %.1f), %zu entry points%s%s, %zu instructions, %zu files",
         job->base, job->name.c_str(), size / 1024, job->quick ? ", quick" : "", static_cast<unsigned long long>(job->frame), lb::seconds_since(job->queued), job->timing.generate, job->timing.compile, job->timing.link, job->entry_points,
         job->static_calls ? " (calls of the program included)" : "", job->known_entries ? " (entries.txt included)" : "", job->code, job->files);
-    if (job->quick) queue_upgrade(job->base, job->name, job->image);
+    if (job->quick) queue_upgrade(job->base, job->name, job->image, false, {}, {}, job->text_begin, job->text_end);
 }
 
 // The emulation thread: every finished background build, in the order they finished.
@@ -791,6 +799,46 @@ bool inside_started(std::uint32_t base, std::uint32_t extent, const std::vector<
     return false;
 }
 
+// The text of the overlay that the window image [base, base + image.size()) holds a piece of. An overlay of the game starts with a 0x40
+// byte header ("MWo3", its own address, the sizes of text, data and bss, the end), then text, then data: a window is the memory the game
+// wrote, so it holds the data of the overlay (and of the heap after it) as well, and a word there that decodes as code is not code. The
+// header is looked for from 1 MiB below the window (an overlay larger than a window starts before it). With pc_or_0 the text has to hold
+// that address; without, the header nearest to the window wins. begin/end are cut to the image. False (and nothing changed) when no
+// valid header is there: the image is then analysed as a whole. Reads memory outside the image, so only the emulation thread may call it.
+bool overlay_text(std::uint32_t base, const std::vector<std::uint8_t> &image, std::uint32_t &begin, std::uint32_t &end, std::uint32_t pc_or_0) {
+    constexpr std::uint32_t kMagic = 0x336F574Du;   // "MWo3"
+    constexpr std::uint32_t kHeader = 0x40, kLookBack = 0x100000, kMaxText = 0x1000000;
+    const std::uint64_t image_end = static_cast<std::uint64_t>(base) + image.size();
+    if (image_end > kRamSize) return false;
+    const auto word = [&](std::uint64_t at, std::uint32_t &out) {
+        if (at + 4 > kRamSize) return false;
+        if (at >= base && at + 4 <= image_end) std::memcpy(&out, image.data() + (at - base), 4);
+        else std::memcpy(&out, g_ram + at, 4);
+        return true;
+    };
+    const std::uint32_t first = base > kLookBack ? (base - kLookBack + 15u) & ~15u : 0u;
+    bool found = false;
+    std::uint64_t best_distance = 0;
+    for (std::uint64_t h = first; h < image_end; h += 16) {
+        std::uint32_t magic = 0, load = 0, text = 0, data = 0, fin = 0, fin2 = 0;
+        if (!word(h, magic) || magic != kMagic) continue;
+        if (!word(h + 8, load) || !word(h + 0x0C, text) || !word(h + 0x10, data) || !word(h + 0x18, fin) || !word(h + 0x1C, fin2)) continue;
+        if (load != h || !text || (text & 3u) || (data & 3u) || text > kMaxText) continue;
+        const std::uint64_t total = h + kHeader + static_cast<std::uint64_t>(text) + data;
+        if (total != fin || fin2 != fin || total > kRamSize) continue;
+        const std::uint64_t text_begin = h + kHeader, text_end = text_begin + text;
+        if (text_begin >= image_end || text_end <= base) continue;   // does not touch this image
+        if (pc_or_0 && (pc_or_0 < text_begin || pc_or_0 >= text_end)) continue;
+        const std::uint64_t distance = h > base ? h - base : base - h;
+        if (found && distance >= best_distance) continue;
+        found = true;
+        best_distance = distance;
+        begin = static_cast<std::uint32_t>(std::max<std::uint64_t>(text_begin, base));
+        end = static_cast<std::uint32_t>(std::min<std::uint64_t>(text_end, image_end));
+    }
+    return found;
+}
+
 // The content of window `base` (extent bytes) has stopped changing. Starts translating it in the background unless something serves it.
 // False when it has to wait for the worker (the window is looked at again at the next look).
 bool start_background(Watch &w, std::uint32_t base, std::uint32_t extent) {
@@ -802,7 +850,10 @@ bool start_background(Watch &w, std::uint32_t base, std::uint32_t extent) {
         if (!g->fast.count(name)) return true;
         if (g->active.size() >= kMaxActive) return false;
         ++w.jobs;
-        queue_upgrade(base, name, std::vector<std::uint8_t>(g_ram + base, g_ram + base + extent));
+        std::vector<std::uint8_t> image(g_ram + base, g_ram + base + extent);
+        std::uint32_t text_begin = 0, text_end = 0;
+        if (!overlay_text(base, image, text_begin, text_end, 0)) text_begin = text_end = 0;
+        queue_upgrade(base, name, std::move(image), false, {}, {}, text_begin, text_end);
         return true;
     }
     if (w.jobs >= kJobsPerWindow) return true;
@@ -816,6 +867,12 @@ bool start_background(Watch &w, std::uint32_t base, std::uint32_t extent) {
     if (g->whole.count(job->name) || !g->bg_seen.insert(job->name).second) return true;   // done before (a library of the cache, or an earlier job)
     job->frame = ps2::frame_count();
     job->quick = g->two_step;
+    if (!overlay_text(base, job->image, job->text_begin, job->text_end, 0)) {
+        job->text_begin = job->text_end = 0;
+        if (g->verbose) say("window 0x%08X: no valid overlay header, all of the image is analysed", base);
+    } else if (g->verbose) {
+        say("window 0x%08X: overlay text 0x%08X-0x%08X", base, job->text_begin, job->text_end);
+    }
     ++w.jobs;
     g->started.push_back({base, extent, units});
     if (g->verbose) say("window 0x%08X settled (%u KiB, image %s): translating it in the background while the game goes on", base, extent / 1024, job->name.c_str());
@@ -1133,14 +1190,18 @@ void limit_to_new_code(recomp::LiveRequest &request) {
 // Functions of the program itself that a translated image calls (jal, j) and nothing translated serves. The build never reached them,
 // because only this code calls them (Tekken 5: the loader program's library, called by the game it loads: 47 stops of 0.2 to 1 s).
 // They are translated right after the image, in one more library, instead of one stop each; their addresses go to entries.txt.
-void translate_program_calls(const std::vector<std::uint8_t> &image, std::uint32_t base) {
+// `calls` are the targets of j/jal of the words the analysis took for code (LiveResult::outside_calls): a word of the heap or of the
+// overlay's data that happens to decode as a jump is not a call.
+void translate_program_calls(const std::vector<std::uint32_t> &calls) {
+    ensure_analysis();
+    if (!g->program_analysis) return;   // nothing says where the program's code is
+    const auto [code_begin, code_end] = g->program_analysis->code_range();
     std::map<std::size_t, std::vector<std::uint32_t>> by_segment;
-    for (std::size_t at = 0; at + 4 <= image.size(); at += 4) {
+    for (const std::uint32_t target : calls) {
+        if (target < code_begin || target >= code_end || target >= kRamSize) continue;
         std::uint32_t word;
-        std::memcpy(&word, image.data() + at, 4);
-        if ((word >> 26) != 2u && (word >> 26) != 3u) continue;
-        const std::uint32_t target = ((base + static_cast<std::uint32_t>(at) + 4u) & 0xF0000000u) | ((word & 0x03FFFFFFu) << 2);
-        if (target - base < image.size()) continue;
+        std::memcpy(&word, g_ram + target, 4);
+        if (!word) continue;
         for (std::size_t k = 0; k < g->segments.size(); ++k)
             if (target - g->segments[k].first < g->segments[k].second) {
                 by_segment[k].push_back(target);
@@ -1265,6 +1326,17 @@ bool translate_missing(std::uint32_t pc) {
     request.focused = region || whole_done || force_focus;
     request.sparse_checks = flat;
     if (region) limit_to_new_code(request);
+    std::uint32_t overlay_begin = 0, overlay_end = 0;   // the text of the overlay in the window, when it has a header
+    if (!region && !flat) {
+        if (overlay_text(base, image, overlay_begin, overlay_end, pc)) {
+            request.text_begin = overlay_begin;
+            request.text_end = overlay_end;
+            if (g->verbose) say("overlay text 0x%08X-0x%08X in window 0x%08X", overlay_begin, overlay_end, base);
+        } else {
+            overlay_begin = overlay_end = 0;
+            if (g->verbose) say("no valid overlay header for window 0x%08X: all of the image is analysed", base);
+        }
+    }
     const auto pointers_began = Clock::now();
     request.candidates = pointers_into(base, size);
     if (g->verbose && region) say("%zu pointers into the program's code, %zu of them follow a return", request.candidates.size(), function_starts(request.candidates).size());
@@ -1310,8 +1382,12 @@ bool translate_missing(std::uint32_t pc) {
             lb::seconds_since(began) - entries_s - built.timing.generate - built.timing.compile - built.timing.link - lb::seconds_since(load_began));
     say("switched in after %.1f s%s (translate %.1f, compile %.1f, link %.1f): %zu entry points%s%s, %zu pointers found in memory, %zu instructions, %zu files", lb::seconds_since(began), quick ? " (quick)" : "", built.timing.generate, built.timing.compile, built.timing.link,
         built.generated.accepted.size(), static_calls ? " (calls of the program included)" : "", known_entries ? " (entries.txt included)" : "", request.candidates.size(), built.generated.code, built.files);
-    if (g->verbose) say("looking for pointers in memory took %.3f s", pointers_s);
-    if (!region) translate_program_calls(image, base);
+    if (g->verbose) {
+        say("looking for pointers in memory took %.3f s", pointers_s);
+        if (!request.sparse_checks)
+            say("checks: %zu hard, %zu soft groups with %zu words, %zu code words not in any group became hard", built.generated.hard_checks, built.generated.soft_groups, built.generated.soft_words, built.generated.uncovered_to_hard);
+    }
+    if (!region) translate_program_calls(built.generated.outside_calls);
     if (flat) g->flat_started.insert(base);
     if (!request.focused) {
         g->whole.insert(name);
@@ -1319,7 +1395,7 @@ bool translate_missing(std::uint32_t pc) {
         write_marker(name, quick);
     }
     if (!flat) remember(name, base, image, {pc}, region);   // a loaded program is not an overlay of the build: eerecomp checks those word for word
-    if (quick) queue_upgrade(base, name, std::move(image), flat, std::move(request.candidates), std::move(request.entries));
+    if (quick) queue_upgrade(base, name, std::move(image), flat, std::move(request.candidates), std::move(request.entries), overlay_begin, overlay_end);
     return true;
 }
 
