@@ -15,6 +15,9 @@ namespace {
 constexpr const char *kRenderers[] = {"auto", "dx12", "vulkan", "cpu"};
 constexpr const char *kSync[] = {"auto", "fifo", "immediate"};
 constexpr const char *kAntiAliasing[] = {"off", "fxaa", "smaa"};
+constexpr const char *kAoModes[] = {"off", "ssao"};
+constexpr const char *kAoQualities[] = {"low", "medium", "high"};
+constexpr const char *kAoDebugs[] = {"off", "depth", "ao"};
 constexpr const char *kWeaponSwitches[] = {"original", "radial", "dpad"};
 constexpr const char *kPadKeys[] = {"select", "l3", "r3", "start", "up", "right", "down", "left",
                                    "l2", "r2", "l1", "r1", "triangle", "circle", "cross", "square"};
@@ -135,6 +138,11 @@ bool read_option(Preferences &p, std::string_view key, std::string_view value) {
     }
     if (key == "area_reduction") return flag(value, p.area_reduction);
     if (key == "sharp_reduction") return flag(value, p.sharp_reduction);
+    if (key == "ao_mode") return option(value, kAoModes, p.ao_mode);
+    if (key == "ao_quality") return option(value, kAoQualities, p.ao_quality);
+    if (key == "ao_intensity") return number(value, ps2::rexao::kIntensityMin, ps2::rexao::kIntensityMax, p.ao_intensity);
+    if (key == "ao_radius") return number(value, ps2::rexao::kRadiusMin, ps2::rexao::kRadiusMax, p.ao_radius);
+    if (key == "ao_debug") return option(value, kAoDebugs, p.ao_debug);
     if (key == "language") {
         static constexpr const char *kLanguages[] = {"english", "french", "spanish", "german", "italian"};
         if (std::find(std::begin(kLanguages), std::end(kLanguages), value) == std::end(kLanguages)) return false;
@@ -239,6 +247,11 @@ bool save(const std::string &path, const Preferences &p, std::string &why) {
         << "cas_strength = " << p.cas_strength << '\n'
         << "area_reduction = " << (p.area_reduction ? "on" : "off") << '\n'
         << "sharp_reduction = " << (p.sharp_reduction ? "on" : "off") << '\n'
+        << "ao_mode = " << kAoModes[static_cast<int>(p.ao_mode)] << '\n'
+        << "ao_quality = " << kAoQualities[static_cast<int>(p.ao_quality)] << '\n'
+        << "ao_intensity = " << p.ao_intensity << '\n'
+        << "ao_radius = " << p.ao_radius << '\n'
+        << "ao_debug = " << kAoDebugs[static_cast<int>(p.ao_debug)] << '\n'
         << "default_keys = " << (p.default_keys ? "on" : "off") << '\n';
     if (p.aspect >= 0) out << "aspect = " << (p.aspect ? "16:9" : "4:3") << '\n';
     if (!p.language.empty()) out << "language = " << p.language << '\n';

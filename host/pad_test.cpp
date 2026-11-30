@@ -255,6 +255,25 @@ int settings_test(const std::string &path) {
         check(rexsettings::save(sharp_path, off, why) && rexsettings::load(sharp_path).sharp_reduction, "sharp_reduction = on survives saving and loading");
     }
     {
+        const auto ao_path = path + "/ao-roundtrip.ini";
+        const auto none = rexsettings::load(ao_path);
+        check(none.ao_mode == ps2::rexao::Mode::off && none.ao_intensity == ps2::rexao::Settings{}.intensity, "a profile without a choice leaves ReX Lighting off");
+        auto ao = rexsettings::Preferences{};
+        ao.ao_mode = ps2::rexao::Mode::ssao;
+        ao.ao_quality = ps2::rexao::Quality::high;
+        ao.ao_intensity = 70;
+        ao.ao_radius = 150;
+        ao.ao_debug = ps2::rexao::Debug::ao;
+        check(rexsettings::save(ao_path, ao, why), "ReX Lighting settings save");
+        const auto back = rexsettings::load(ao_path);
+        check(back.ao_mode == ps2::rexao::Mode::ssao && back.ao_quality == ps2::rexao::Quality::high && back.ao_intensity == 70 &&
+                  back.ao_radius == 150 && back.ao_debug == ps2::rexao::Debug::ao,
+              "ao_mode, ao_quality, ao_intensity, ao_radius and ao_debug survive saving and loading");
+        std::ofstream(ps2::os::path(ao_path)) << "ao_mode = gtao\nao_intensity = 900\n";
+        const auto bad = rexsettings::load(ao_path);
+        check(bad.ao_mode == ps2::rexao::Mode::off && bad.ao_intensity == ps2::rexao::Settings{}.intensity, "invalid ReX Lighting values fall back to the defaults");
+    }
+    {
         // The launcher writes `language = ...` before starting the game (docs/maximo-rex/boot-moderno.md).
         const auto language_path = path + "/language-roundtrip.ini";
         check(rexsettings::load(language_path).language.empty(), "a profile without a language leaves it to the default (English)");

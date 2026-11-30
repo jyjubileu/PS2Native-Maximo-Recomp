@@ -33,6 +33,10 @@ void image_data(const std::uint8_t *data, std::size_t bytes);
 void local_copy(const State &s);
 void load_clut(std::uint64_t tex0, std::uint64_t texclut);
 void flush();
+// REX-LIGHTING-05: the game camera's projection as read at the last vblank (fx, fy, centre x, centre y, Z offset, Z constant), in
+// order with the drawing; ReX Lighting uses it once it is plausible and stable, the older fixed model otherwise.
+inline constexpr int kCameraValues = 6;
+void camera(const float values[kCameraValues]);
 void texflush();
 void wait_idle();
 void download(std::uint8_t *memory, std::uint32_t offset = 0, std::uint32_t bytes = kMemorySize);

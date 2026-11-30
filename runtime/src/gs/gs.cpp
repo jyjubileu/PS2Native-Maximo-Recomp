@@ -10,6 +10,7 @@
 #endif
 
 #include "ps2/hitch.hpp"
+#include "ps2/memory.hpp"
 #include "ps2/os.hpp"
 #include "ps2/state.hpp"
 #include "ps2/system.hpp"
@@ -57,6 +58,13 @@ constexpr std::uint64_t kFinishDelay = 1000; // EE cycles from the FINISH write 
 #ifdef PS2_GPU
 bool gpu_on() { return gpu::mode() != gpu::Mode::off; }
 bool cpu_raster() { return gpu::mode() != gpu::Mode::primary; }
+// REX-LIGHTING-05: the main camera's projection (SLES_517.59, object at 0x313770: fx, fy, centre x/y, Z offset, Z constant;
+// ReverseEngineering\Lighting\CAMERA-PROJECAO.md). Read only, on the emulation thread at the vblank, so it is never torn by the
+// game's own writes, and handed to the renderer in order with the frame's drawing. The renderer checks the values (gpu::camera).
+void camera_projection(float out[gpu::kCameraValues]) {
+    static constexpr std::uint32_t kAt[gpu::kCameraValues] = {0x313780u, 0x313794u, 0x3137A0u, 0x3137A4u, 0x3137A8u, 0x3137B8u};
+    for (int i = 0; i < gpu::kCameraValues; ++i) std::memcpy(&out[i], PS2_RAM + kAt[i], 4);
+}
 #else
 constexpr bool gpu_on() { return false; }
 constexpr bool cpu_raster() { return true; }
@@ -1234,11 +1242,20 @@ void vblank(bool start) {
     if (start) {
         g_odd_field = !g_odd_field;
         raise(8);
+#ifdef PS2_GPU
+        float camera[gpu::kCameraValues];
+        camera_projection(camera);
+        if (queue::active()) queue::post(queue::kVblank, static_cast<std::uint32_t>(frame_count()), 0, camera, sizeof camera);
+#else
         if (queue::active()) queue::post(queue::kVblank, static_cast<std::uint32_t>(frame_count()), 0, nullptr, 0);
+#endif
         else {
             trace::frame_start(frame_count());
 #ifdef PS2_GPU
-            if (gpu_on()) gpu::flush();
+            if (gpu_on()) {
+                gpu::camera(camera);
+                gpu::flush();
+            }
 #endif
         }
     }
@@ -1451,7 +1468,14 @@ Rendered render_pending(const std::function<void(const DisplayRegs &)> &on_prese
         case queue::kVblank:
             trace::frame_start(h.arg0);
 #ifdef PS2_GPU
-            if (gpu_on()) gpu::flush();
+            if (gpu_on()) {
+                if (h.bytes == sizeof(float) * gpu::kCameraValues) {
+                    float camera[gpu::kCameraValues];
+                    std::memcpy(camera, payload, sizeof camera);
+                    gpu::camera(camera);
+                }
+                gpu::flush();
+            }
 #endif
             break;
         case queue::kPresent: {

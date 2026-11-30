@@ -2,10 +2,12 @@
 #include "hwdraw.hpp"
 #include "overlay.hpp"
 #include "postaa.hpp"
+#include "rexao.hpp"
 #include "setup.hpp"
 #include "tiles.hpp"
 #include "ps2/hitch.hpp"
 #include "ps2/os.hpp"
+#include "ps2/rexao.hpp"
 #include "ps2/system.hpp"
 #include "ps2/video.hpp"
 
@@ -51,8 +53,11 @@ namespace ps2::gs::gpu {
 
 namespace {
 
-enum Pipeline { kUpload, kCopyRead, kCopyWrite, kLoadClut, kDisplay, kRaster, kResolve, kSnapshot, kDecode, kPipelines };
-const char *const kEntryPoints[kPipelines] = {"upload", "copy_read", "copy_write", "load_clut", "display", "raster", "resolve", "snapshot", "decode"};
+// kAoDepth..kAoApply: ReX Lighting (rexao.wgsl). Built from a separate module on first use or during explicit startup warmup.
+enum Pipeline { kUpload, kCopyRead, kCopyWrite, kLoadClut, kDisplay, kRaster, kResolve, kSnapshot, kDecode, kAoDepth, kAoMain, kAoBlur, kAoApply, kPipelines };
+const char *const kEntryPoints[kPipelines] = {"upload", "copy_read", "copy_write", "load_clut", "display", "raster", "resolve", "snapshot", "decode",
+                                              "rexao_depth", "rexao_main", "rexao_blur", "rexao_apply"};
+constexpr bool is_ao(int p) { return p >= kAoDepth && p <= kAoApply; }
 
 constexpr std::uint32_t kParamStride = 256;
 constexpr std::uint32_t kClutSlots = 2048;
@@ -2034,6 +2039,7 @@ void profile_submit() {
         if (i < n) cd.timestampWrites = &writes;
         WGPUComputePassEncoder pass = wgpuCommandEncoderBeginComputePass(enc, &cd);
         wgpuComputePassEncoderSetPipeline(pass, pipeline_of(c));
+        if (is_ao(c.pipeline)) wgpuComputePassEncoderSetBindGroup(pass, 1, rexao::group(), 0, nullptr);  // ReX Lighting's planes
         const std::uint32_t offset = c.param * kParamStride;
         wgpuComputePassEncoderSetBindGroup(pass, 0, g_group, 1, &offset);
         wgpuComputePassEncoderDispatchWorkgroups(pass, c.x, c.y, 1);
@@ -2200,6 +2206,7 @@ void submit(WGPUTextureView present_view = nullptr) {
             wgpuComputePassEncoderSetPipeline(pass, pipeline_of(c));
             current = c.pipeline;
             current_mip = c.mip;
+            if (is_ao(c.pipeline)) wgpuComputePassEncoderSetBindGroup(pass, 1, rexao::group(), 0, nullptr);  // ReX Lighting's planes
         }
         const std::uint32_t offset = c.param * kParamStride;
         {
@@ -3203,6 +3210,16 @@ static std::string find_dxc() {
 
 static const char *g_dx12_compiler = nullptr;  // "DXC" or "FXC" once Direct3D 12 is open
 
+static bool build_rexao_programs() {
+    if (!rexao::built()) {
+        WGPUComputePipeline programs[rexao::kPasses];
+        if (rexao::build(g_device, g_layout, g_scale, programs)) {
+            for (int i = 0; i < rexao::kPasses; ++i) g_pipelines[kAoDepth + i] = programs[i];
+        }
+    }
+    return rexao::usable();
+}
+
 // One try at starting a graphics API: an instance, an adapter and a device. On failure everything made is released again and false comes
 // back, so the next API can be tried. A software adapter (Direct3D's WARP) is only taken when software_ok: a real graphics chip on
 // another API is better.
@@ -3544,6 +3561,25 @@ bool init(Mode m) {
         delete g_raster_mip_thread;
         g_raster_mip_thread = nullptr;
     }
+    for (int i = kAoDepth; i <= kAoApply; ++i) {
+        if (g_pipelines[i]) wgpuComputePipelineRelease(g_pipelines[i]);
+        g_pipelines[i] = nullptr;
+    }
+    rexao::release();
+#ifndef __EMSCRIPTEN__
+    // The bundled wgpu-native shares error scopes on the device. Prewarm before starting the mipmap worker.
+    // REX-LIGHTING integration: warm up by itself when SSAO is already on at start (rex-settings.ini read by the host
+    // before init_graphics, or REX_AO=1 without the window); with it off nothing changes. REX_AO_WARMUP=1|0 forces it.
+    const std::string ao_warmup = os::env("REX_AO_WARMUP");
+    const bool warm_ao = ao_warmup.empty() ? ps2::rexao::get().mode == ps2::rexao::Mode::ssao : ao_warmup == "1";
+    if (warm_ao && !hw::enabled() && !g_bench.configured) {
+        const auto start = std::chrono::steady_clock::now();
+        const std::uint64_t pal_field_plane = 320ull * 128ull * g_scale * g_scale;
+        const bool ready = build_rexao_programs() && rexao::ensure(g_device, pal_field_plane);
+        const auto elapsed = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start);
+        std::fprintf(stderr, "[rexao] startup warmup %s in %.1f ms\n", ready ? "ready" : "unavailable", elapsed.count());
+    }
+#endif
     g_raster_mip = nullptr;
     g_raster_mip_ready.store(true, std::memory_order_release);  // nothing to wait for unless the thread below starts
     // the module is released by whoever finishes last: this function after the plain programs, the thread after its one
@@ -3564,10 +3600,11 @@ bool init(Mode m) {
     }
 #endif
     for (int i = 0; i < kPipelines; ++i) {
+        if (is_ao(i)) continue;  // ReX Lighting uses its own module
         g_pipelines[i] = make_pipeline(i, false);
         if (!g_pipelines[i]) return false;
     }
-    std::fprintf(stderr, "[gpu] %d shaders compiled in %.0f ms\n", kPipelines, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - compile_start).count());
+    std::fprintf(stderr, "[gpu] %d shaders compiled in %.0f ms\n", kAoDepth, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - compile_start).count());
 #ifdef __EMSCRIPTEN__
     if (has_mip) build_mip();  // the browser build has no threads
 #endif
@@ -3581,6 +3618,236 @@ bool init(Mode m) {
     g_current_mode = m;
     return true;
 }
+
+// ---- ReX Lighting (REX-LIGHTING-01): ambient occlusion from the game's depth, written into the scene's colour before the HUD.
+//
+// The passes run in the command stream, at the point where the 3D scene is finished and its depth is still in memory:
+//   A. before the first draw that reads the scene's Z buffer as a texture, or draws into its memory as colour (the depth fog of
+//      Maximo: Z -> alpha copy, #16236 of frame 4119; the 16:9 scene's Z copy, #22398 of frame 5275), so fog, rain, particles and
+//      the other transparencies drawn after it are laid over the occlusion and not darkened by it;
+//   B. otherwise, before the full-picture sprite that clears the Z buffer (ZTST ALWAYS, ATST NEVER with AFAIL ZB_ONLY, z = 0:
+//      #18078 of frame 4119, #23399 of frame 5275), which comes after the 3D scene and before the HUD.
+// The HUD is drawn after both, so it is never darkened and its pixels never feed the depth. Off by default; off with the card
+// path (PS2_GPU_HW) and while a frame is captured for PS2_GPU_BENCH.
+static_assert(kPipelines <= 16, "HitchWork counts 16 kinds of command");
+namespace aohook {
+struct Scene {
+    bool valid = false;
+    std::uint32_t fbp = 0, fbw = 0, fpsm = 0, zbp = 0, zpsm = 0;
+    int x0 = 0, y0 = 0, x1 = -1, y1 = -1;  // the scissor of the scene's depth-tested draws (the picture)
+};
+Scene g_scene;
+bool g_applied = false;
+std::uint64_t g_frame = ~0ull;
+::ps2::rexao::Settings g_settings;  // read once per frame
+bool g_logged = false;
+
+// REX-LIGHTING-05: the game camera's projection (gs.cpp reads it at each vblank; CAMERA-PROJECAO.md). The game projects
+// x = 2048 + fx X/Z (GS pixels), y = 2048 + fy Y/Z (rows of the picture it draws), z = K/Z + offset, so the view depth is
+// K / (z - offset). Taken only when every value is plausible and two vblanks in a row agree (a half-written object never gets
+// through); until then, or when the values leave the range, the effect keeps the 04's fixed model (FOV 60, fy = fx, K/z).
+struct Camera {
+    float fx = 0, fy = 0, cx = 0, cy = 0, offset = 0, k = 0;
+    bool operator==(const Camera &) const = default;
+};
+Camera g_cam_seen;       // the last vblank's values
+Camera g_cam;            // the values in use, when g_cam_ok
+bool g_cam_ok = false;
+Camera g_cam_logged;      // what run() last reported (all zero: the fixed model)
+bool g_cam_log_any = false;
+unsigned g_cam_logs = 0;  // log lines about the camera, capped
+
+bool plausible(const Camera &c) {
+    for (float v : {c.fx, c.fy, c.cx, c.cy, c.offset, c.k})
+        if (!std::isfinite(v)) return false;
+    return c.cx == 2048.0f && c.cy == 2048.0f && c.fx >= 64.0f && c.fx <= 4096.0f && c.fy >= 32.0f && c.fy <= 4096.0f &&
+           c.fy >= 0.15f * c.fx && c.fy <= 3.0f * c.fx && c.k >= 1.0e4f && c.k <= 1.0e8f && c.offset <= 0.0f && c.offset >= -65536.0f;
+}
+
+void set_camera(const float v[kCameraValues]) {
+    const Camera c{v[0], v[1], v[2], v[3], v[4], v[5]};
+    const bool stable = c == g_cam_seen;
+    g_cam_seen = c;
+    const bool ok = plausible(c);
+    if (ok && !stable) return;  // wait for a second vblank with the same values
+    g_cam_ok = ok;
+    if (ok) g_cam = c;
+}
+
+// Called by run(): one line each time the projection in use changes (capped), so a session's log shows every switch.
+void log_camera(bool proj) {
+    const Camera now = proj ? g_cam : Camera{};
+    if ((g_cam_log_any && now == g_cam_logged) || g_cam_logs >= 32) return;
+    g_cam_log_any = true;
+    g_cam_logged = now;
+    ++g_cam_logs;
+    const Camera &c = proj ? g_cam : g_cam_seen;
+    std::fprintf(stderr, "[rexao] 05 projection at frame %llu: %s (fx %g fy %g centre %g,%g offset %g K %g)\n",
+                 static_cast<unsigned long long>(frame_count()), proj ? "camera" : g_cam_ok ? "fixed model (REX_AO_PROJ=0)" : "fixed model, camera not valid",
+                 c.fx, c.fy, c.cx, c.cy, c.offset, c.k);
+}
+
+float env_float(const char *name, float fallback) {
+    const std::string v = os::env(name);
+    if (v.empty()) return fallback;
+    char *end = nullptr;
+    const float f = std::strtof(v.c_str(), &end);
+    return end != v.c_str() && std::isfinite(f) ? f : fallback;
+}
+
+std::uint32_t fbits(float f) {
+    std::uint32_t u;
+    std::memcpy(&u, &f, 4);
+    return u;
+}
+
+void run(const Scene &s) {
+    const ::ps2::rexao::Settings &set = g_settings;
+    const int w = s.x1 - s.x0 + 1, h = s.y1 - s.y0 + 1;
+    if (w < 16 || h < 16 || w > 1024 || h > 1024) return;
+    if (!build_rexao_programs()) return;
+    const std::uint32_t hw = (static_cast<std::uint32_t>(w) * g_scale + 1) / 2, hh = (static_cast<std::uint32_t>(h) * g_scale + 1) / 2;
+    // REX-LIGHTING-05 raw Z dump (investigation only): REX_AO_V5_ZDUMP_DIR=<folder>, REX_AO_V5_ZDUMP_FRAMES=f1,f2,... (empty: every
+    // frame). Such a frame gets no occlusion; its Z, exactly as the effect would read it, goes to <folder>/zdump_<frame>.bin.
+    const std::string zdump_dir = os::env("REX_AO_V5_ZDUMP_DIR");
+    bool zdump = !zdump_dir.empty();
+    if (zdump) {
+        const std::string list = "," + os::env("REX_AO_V5_ZDUMP_FRAMES") + ",";
+        zdump = list == ",," || list.find("," + std::to_string(frame_count()) + ",") != std::string::npos;
+    }
+    if (!rexao::ensure(g_device, static_cast<std::uint64_t>(hw) * hh * (zdump ? 2u : 1u))) return;
+
+    g_why = kWhyFlush;
+    emit_all();  // everything drawn so far goes first
+    if (zdump) {
+        const std::uint32_t sw = static_cast<std::uint32_t>(w) * g_scale, sh = static_cast<std::uint32_t>(h) * g_scale;
+        const std::uint32_t rows = h <= 256 ? 2u : 1u;
+        const std::uint32_t p = push_params({s.fbp, s.fbw, s.fpsm, s.zbp, s.zpsm, static_cast<std::uint32_t>(s.x0), static_cast<std::uint32_t>(s.y0),
+                                             static_cast<std::uint32_t>(w), static_cast<std::uint32_t>(h), hw, hh, 0u, 5u, 0u,
+                                             static_cast<std::uint32_t>(frame_count()), rows});
+        g_commands.push_back({kAoApply, (sw + 7) / 8, (sh + 7) / 8, p});
+        submit();
+        std::vector<float> z(static_cast<std::size_t>(sw) * sh);
+        read_back(rexao::buffer(), z.size() * 4, z.data());
+        const std::string path = zdump_dir + "/zdump_" + std::to_string(frame_count()) + ".bin";
+        if (FILE *f = std::fopen(path.c_str(), "wb")) {
+            const std::uint32_t head[4] = {0x35305A52u /* "RZ05" */, sw, sh, rows};
+            std::fwrite(head, 4, 4, f);
+            std::vector<std::uint32_t> u(z.size());
+            for (std::size_t i = 0; i < z.size(); ++i) u[i] = static_cast<std::uint32_t>(z[i]);
+            std::fwrite(u.data(), 4, u.size(), f);
+            std::fclose(f);
+            std::fprintf(stderr, "[rexao] 05 raw Z dump frame %llu: %ux%u, %u rows per line -> %s\n",
+                         static_cast<unsigned long long>(frame_count()), sw, sh, rows, path.c_str());
+        }
+        return;
+    }
+
+    // REX-LIGHTING-05: the game camera's projection when it is valid (set_camera); REX_AO_PROJ=0 forces the fixed model.
+    const bool proj = g_cam_ok && os::env("REX_AO_PROJ") != "0";
+    log_camera(proj);
+    const std::uint32_t rows = h <= 256 ? 2u : 1u;  // a field picture: each of its rows stands for two displayed lines
+    // Calibration (REX-LIGHTING-01.md): K from the vertex fit, the rest are starting values for the visual test, all with overrides.
+    const float k = proj ? g_cam.k : env_float("REX_AO_K", 1026525.0f);
+    const float z_offset = proj ? -g_cam.offset : 0.0f;  // added to the raw Z before K / z
+    const float base_radius = env_float("REX_AO_RADIUS_BASE", 1.0f);
+    const float fov = std::clamp(env_float("REX_AO_FOV", 60.0f), 20.0f, 120.0f);
+    const float fade_start = env_float("REX_AO_FADE_START", 150.0f), fade_end = std::max(env_float("REX_AO_FADE_END", 400.0f), fade_start + 1.0f);
+    const float bias = env_float("REX_AO_BIAS", 0.08f);  // REX-LIGHTING-03: 0.03 showed the terrain's triangle edges, 0.25 erased contact shadows
+    const float focal = static_cast<float>(w) * 0.5f / std::tan(fov * 0.5f * 3.14159265f / 180.0f);
+    const float radius = base_radius * static_cast<float>(set.radius) / 100.0f;
+    const float intensity = static_cast<float>(set.intensity) / 100.0f;
+    const float max_samples = 16.0f * static_cast<float>(g_scale);  // 32 pixels of the GS picture at most
+    const float contrast = std::clamp(env_float("REX_AO_CONTRAST", 1.0f), 0.25f, 4.0f);
+    const std::uint32_t taps = set.quality == ::ps2::rexao::Quality::low ? 8u : set.quality == ::ps2::rexao::Quality::high ? 16u : 12u;
+    std::uint32_t debug = static_cast<std::uint32_t>(set.debug);
+    // REX-LIGHTING-05 defaults: normals from the side that best continues its own slope (2, from 4x up) and a 10 degree angle bias. The
+    // investigation switches stay as overrides (REX_AO_NORMALS 0 = the 04 plane test, REX_AO_ANGLE_BIAS 0 = none, ...).
+    const std::string view5 = os::env("REX_AO_V5_VIEW");
+    if (view5 == "rawz") debug = 3u;
+    else if (view5 == "normal") debug = 4u;
+    const std::uint32_t flags5 = static_cast<std::uint32_t>(std::clamp(env_float("REX_AO_V5_FLAGS", 0.0f), 0.0f, 3.0f));
+    const float focal_x = env_float("REX_AO_FOCAL_X", 0.0f) > 0.0f ? env_float("REX_AO_FOCAL_X", 0.0f) : proj ? g_cam.fx : focal;
+    // displayed lines (0: the horizontal one, as up to the 04); the camera's fy counts rows of the picture it draws
+    const float focal_y = env_float("REX_AO_FOCAL_Y", 0.0f) > 0.0f ? env_float("REX_AO_FOCAL_Y", 0.0f) : proj ? g_cam.fy * static_cast<float>(rows) : 0.0f;
+    const float sin_bias = std::sin(std::clamp(env_float("REX_AO_ANGLE_BIAS", 10.0f), 0.0f, 60.0f) * 3.14159265f / 180.0f);
+    // Side normals only from 4x up: at 1x/2x the fase 4 matrix showed no visible crease gain and 20-44% more change between fields.
+    const float normals_default = g_scale >= 4 ? 2.0f : 0.0f;
+    const std::uint32_t normals5 = static_cast<std::uint32_t>(std::clamp(env_float("REX_AO_NORMALS", normals_default), 0.0f, 2.0f));
+    const std::uint32_t depth5 = static_cast<std::uint32_t>(std::clamp(env_float("REX_AO_DEPTH_MODE", 0.0f), 0.0f, 2.0f));
+    const auto record = [&](std::uint32_t dir) {
+        return push_params({s.fbp, s.fbw, s.fpsm, s.zbp, s.zpsm, static_cast<std::uint32_t>(s.x0), static_cast<std::uint32_t>(s.y0), static_cast<std::uint32_t>(w),
+                            static_cast<std::uint32_t>(h), hw, hh, taps, debug, dir, static_cast<std::uint32_t>(frame_count()), rows, fbits(k), fbits(radius),
+                            fbits(intensity), fbits(bias), fbits(focal_x), fbits(fade_start), fbits(fade_end), fbits(max_samples), fbits(contrast),
+                            flags5, fbits(focal_y), fbits(sin_bias), normals5, depth5, fbits(z_offset)});
+    };
+    const std::uint32_t across = record(0), down = record(1);
+    const std::uint32_t gx = (hw + 7) / 8, gy = (hh + 7) / 8;
+    const std::uint32_t fx = (static_cast<std::uint32_t>(w) * g_scale + 7) / 8, fy = (static_cast<std::uint32_t>(h) * g_scale + 7) / 8;
+    if (debug != 1u && debug != 3u) {  // the depth and raw Z views need only the last pass
+        g_commands.push_back({kAoDepth, gx, gy, across});
+        g_commands.push_back({kAoMain, gx, gy, across});
+        const int rounds = debug == 4u ? 0 : set.quality == ::ps2::rexao::Quality::high ? 2 : 1;  // the normal view is not filtered
+        for (int r = 0; r < rounds; ++r) {
+            g_commands.push_back({kAoBlur, gx, gy, across});
+            g_commands.push_back({kAoBlur, gx, gy, down});
+        }
+    }
+    g_commands.push_back({kAoApply, fx, fy, across});
+    if (!g_logged) {
+        g_logged = true;
+        std::fprintf(stderr, "[rexao] first frame %llu: fbp %u fbw %u psm %02X zbp %u psm %02X picture %d,%d %dx%d scale %u, %u taps, radius %.3f, intensity %.2f, debug %u\n",
+                     static_cast<unsigned long long>(frame_count()), s.fbp, s.fbw, s.fpsm, s.zbp, s.zpsm, s.x0, s.y0, w, h, g_scale, taps, radius, intensity, debug);
+        std::fprintf(stderr, "[rexao] 05 projection %s: focal x %.3f y %.3f, K %.1f, Z offset %.1f; angle bias sin %.4f, normals %u, depth mode %u, flags %u, bias %.3f\n",
+                     proj ? "camera" : "fixed", focal_x, focal_y, k, z_offset, sin_bias, normals5, depth5, flags5, bias);
+    }
+}
+
+// Called by draw() for every shape, before it joins a batch. Cheap when the effect is off: one comparison per shape after the
+// first of each frame.
+void shape(const std::uint32_t *setup, std::uint32_t flags, std::uint32_t prim, int minx, int miny, int maxx, int maxy) {
+    if (frame_count() != g_frame) {
+        g_frame = frame_count();
+        g_settings = ::ps2::rexao::get();
+        g_applied = false;
+    }
+    if (g_settings.mode == ::ps2::rexao::Mode::off && g_settings.debug == ::ps2::rexao::Debug::none) return;
+    if (g_live || g_bench.capturing || hw::enabled()) return;
+    const bool zte = flags & 512u, zmsk = flags & 32u, ate = flags & 64u, tme = flags & 2u;
+    const std::uint32_t ztst = (setup[7] >> 8) & 3u, atst = setup[7] & 7u, afail = (setup[7] >> 4) & 3u;
+    const std::uint32_t fbp = setup[1], fpsm = setup[3], zbp = setup[5], zpsm = setup[6];
+    Scene &sc = g_scene;
+
+    // B: the Z clear that ends the 3D scene
+    if (prim == 6 && zte && ztst == 1 && !zmsk && ate && atst == 0 && afail == 2 && sc.valid && zbp == sc.zbp && fbp == sc.fbp) {
+        const long long area = static_cast<long long>(maxx - minx + 1) * (maxy - miny + 1);
+        const long long scene = static_cast<long long>(sc.x1 - sc.x0 + 1) * (sc.y1 - sc.y0 + 1);
+        if (area * 10 >= scene * 9) {
+            if (!g_applied) run(sc);
+            g_applied = true;
+            sc.valid = false;
+            return;
+        }
+    }
+    if (g_applied) return;
+    // A: the scene's depth is about to be read as a texture or overwritten as colour
+    if (sc.valid && ((tme && setup[12] == sc.zbp) || (fbp == sc.zbp && fpsm < 0x30u))) {
+        run(sc);
+        g_applied = true;
+        return;
+    }
+    // the scene: depth-tested 3D (GEQUAL or GREATER) that writes a 24/32-bit depth into a 24/32-bit colour buffer
+    if (zte && !zmsk && ztst >= 2 && (fpsm == 0x00u || fpsm == 0x01u) && (zpsm == 0x30u || zpsm == 0x31u)) {
+        const int sx0 = static_cast<int>(setup[10] & 0x7FFu), sx1 = static_cast<int>((setup[10] >> 16) & 0x7FFu);
+        const int sy0 = static_cast<int>(setup[11] & 0x7FFu), sy1 = static_cast<int>((setup[11] >> 16) & 0x7FFu);
+        if (!sc.valid || sc.fbp != fbp || sc.zbp != zbp) {
+            sc = Scene{true, fbp, setup[2], fpsm, zbp, zpsm, sx0, sy0, sx1, sy1};
+        } else {
+            sc.x0 = std::min(sc.x0, sx0), sc.y0 = std::min(sc.y0, sy0), sc.x1 = std::max(sc.x1, sx1), sc.y1 = std::max(sc.y1, sy1);
+        }
+    }
+}
+}  // namespace aohook
 
 void draw(const State &st, const Vertex *v, int count) {
     if (g_image.active && !g_image.pending.empty()) flush_image();
@@ -3693,6 +3960,7 @@ void draw(const State &st, const Vertex *v, int count) {
     maxx = std::min(maxx, 2047);
     maxy = std::min(maxy, 2047);
     if (minx > maxx || miny > maxy) return;
+    aohook::shape(setup, flags, prim, minx, miny, maxx, maxy);  // ReX Lighting: may queue the occlusion passes before this shape
     if (stat::g_on) stat::shape(st, attr, v, count, flags, minx, miny, maxx, maxy, cache.tex.lo, cache.tex.hi);
     if (g_batch_log_frame > 1 && frame_count() == g_batch_log_frame) {  // PS2_BATCH_LOG=<frame>: every shape of that frame, for working out how the batches could be cut differently offline
         int r[4] = {0, 0, 0, 0};
@@ -3957,6 +4225,8 @@ void load_clut(std::uint64_t tex0, std::uint64_t texclut) {
 }
 
 void texflush() { ++g_texflushes; }
+
+void camera(const float values[kCameraValues]) { aohook::set_camera(values); }
 
 void flush() {
     if (g_mode == Mode::off) return;

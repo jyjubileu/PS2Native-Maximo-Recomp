@@ -52,6 +52,7 @@
 #include "ps2/crash.hpp"
 #include "ps2/hitch.hpp"
 #include "ps2/os.hpp"
+#include "ps2/rexao.hpp"
 #include "ps2/video.hpp"
 #include "stretch.hpp"
 #ifdef PS2_GPU
@@ -144,6 +145,33 @@ void apply_video_options() {
     if (g_settings.anti_aliasing == AntiAliasing::smaa) options |= ps2::kVideoSMAA;
     if (g_settings.cas) options |= static_cast<std::uint32_t>(g_settings.cas_strength) << ps2::kVideoCasShift;
     ps2::set_video_options(options);
+}
+
+// ReX Lighting (experimental SSAO). REX_AO=0|1 and REX_AO_DEBUG=0|depth|ao win over ao_mode / ao_debug in rex-settings.ini
+// and lock their F1 rows.
+bool ao_mode_locked() { return !ps2::os::env("REX_AO").empty(); }
+bool ao_debug_locked() { return !ps2::os::env("REX_AO_DEBUG").empty(); }
+ps2::rexao::Mode ao_mode_now(const rexsettings::Preferences &p) {
+    const std::string env = ps2::os::env("REX_AO");
+    if (env.empty()) return p.ao_mode;
+    return env != "0" ? ps2::rexao::Mode::ssao : ps2::rexao::Mode::off;
+}
+ps2::rexao::Debug ao_debug_now(const rexsettings::Preferences &p) {
+    const std::string env = ps2::os::env("REX_AO_DEBUG");
+    if (env.empty()) return p.ao_debug;
+    if (env == "depth") return ps2::rexao::Debug::depth;
+    if (env == "ao") return ps2::rexao::Debug::ao;
+    return ps2::rexao::Debug::none;
+}
+
+void apply_lighting() {
+    ps2::rexao::Settings s;
+    s.mode = ao_mode_now(g_settings);
+    s.quality = g_settings.ao_quality;
+    s.intensity = g_settings.ao_intensity;
+    s.radius = g_settings.ao_radius;
+    s.debug = ao_debug_now(g_settings);
+    ps2::rexao::set(ps2::rexao::clamp(s));
 }
 
 // The title shows the speed; for a few seconds after F5, F8 or F9 a message is put in front of it.
@@ -627,6 +655,7 @@ void load_keys() {
     g_keys = rexsettings::keyboard(g_settings, g_legacy_keys);
     if (!g_look_forced) g_look = g_settings.look >= 0 ? g_settings.look : (g_keys.look >= 0 ? g_keys.look : keymap::kDefaultLook);
     apply_video_options();
+    apply_lighting();
     remember_keys_time();
     std::fprintf(stderr, "[keys] %s: %s%zu problem%s; mouse stick %s\n", g_keys_path.c_str(), have ? "read, " : "defaults, ", problems.size(),
                  problems.size() == 1 ? "" : "s", g_keys.mouse_stick == 0 ? "off" : g_keys.mouse_stick == 1 ? "left" : "right");
@@ -1151,6 +1180,7 @@ bool apply_preferences() {
     }
     if (!g_look_forced) g_look = picture_look(g_settings);
     apply_video_options();
+    apply_lighting();
     apply_aspect();
     g_keys = rexsettings::keyboard(g_settings, g_legacy_keys);
     // Clear the old pad sample while F1 still holds the game.
@@ -1277,6 +1307,30 @@ quickmenu::View menu_view(int w, int h) {
             {Command::none, "Saída", std::to_string(w) + " x " + std::to_string(h), "Redimensione a janela para ajustar a saída.", false, false},
             aspect_row(),
         };
+        {
+            constexpr const char *kAoQualityLabels[] = {"Baixa", "Média", "Alta"};
+            constexpr const char *kAoDebugLabels[] = {"Desligada", "Profundidade", "Oclusão"};
+            const char *help = "Experimental. Calculada a partir da profundidade real do jogo; desligada por padrão.";
+            const bool ao_on = ao_mode_now(g_draft) == ps2::rexao::Mode::ssao;
+            const bool ao_free = g_gpu_present && !ao_mode_locked();
+            v.rows.push_back({Command::none, "ReX Lighting", "", "Iluminação experimental calculada pelo ReX.", false, false});
+            v.rows.push_back({Command::ao_mode, "Oclusão ambiente", ao_on ? "SSAO" : "Desligada",
+                              ao_mode_locked() ? "Controlada por REX_AO." : !g_gpu_present ? "Disponível com apresentação WebGPU." : help,
+                              true, ao_free});
+            v.rows.push_back({Command::ao_quality, "Qualidade da oclusão", kAoQualityLabels[static_cast<int>(g_draft.ao_quality)],
+                              "Mais amostras por pixel: mais suave e mais pesada para a GPU.", true, g_gpu_present && ao_on});
+            v.rows.push_back({Command::ao_intensity, "Intensidade da oclusão", std::to_string(g_draft.ao_intensity) + "%",
+                              "Quanto escurece um ponto totalmente ocluído. Passos de " + std::to_string(ps2::rexao::kIntensityStep) + "%.",
+                              true, g_gpu_present && ao_on});
+            v.rows.push_back({Command::ao_radius, "Raio da oclusão", std::to_string(g_draft.ao_radius) + "%",
+                              "Alcance da busca por oclusão. Passos de " + std::to_string(ps2::rexao::kRadiusStep) + "%.",
+                              true, g_gpu_present && ao_on});
+            v.rows.push_back({Command::ao_debug, "Depuração de luz", kAoDebugLabels[static_cast<int>(ao_debug_now(g_draft))],
+                              ao_debug_locked() ? "Controlada por REX_AO_DEBUG." : "Mostra a profundidade ou só a oclusão, para diagnóstico.",
+                              true, g_gpu_present && !ao_debug_locked()});
+            v.rows.push_back({Command::reset_lighting, "Restaurar padrões da iluminação", "",
+                              "Volta as cinco opções de iluminação aos padrões. Use Aplicar para salvar.", false, true});
+        }
         break;
     }
     case Tab::controls:
@@ -1608,6 +1662,31 @@ void menu_command(quickmenu::Selection choice) {
     case Command::sharp_reduction: g_draft.sharp_reduction = !g_draft.sharp_reduction; break;
     case Command::aspect: g_draft.aspect = g_draft.aspect == 1 ? 0 : 1; break;
     case Command::cas_strength: g_draft.cas_strength = std::clamp(g_draft.cas_strength + 5 * step, 0, 100); break;
+    case Command::ao_mode:
+        g_draft.ao_mode = g_draft.ao_mode == ps2::rexao::Mode::off ? ps2::rexao::Mode::ssao : ps2::rexao::Mode::off;
+        break;
+    case Command::ao_quality:
+        g_draft.ao_quality = static_cast<ps2::rexao::Quality>((static_cast<int>(g_draft.ao_quality) + step + 3) % 3);
+        break;
+    case Command::ao_intensity:
+        g_draft.ao_intensity = std::clamp(g_draft.ao_intensity + ps2::rexao::kIntensityStep * step, ps2::rexao::kIntensityMin, ps2::rexao::kIntensityMax);
+        break;
+    case Command::ao_radius:
+        g_draft.ao_radius = std::clamp(g_draft.ao_radius + ps2::rexao::kRadiusStep * step, ps2::rexao::kRadiusMin, ps2::rexao::kRadiusMax);
+        break;
+    case Command::ao_debug:
+        g_draft.ao_debug = static_cast<ps2::rexao::Debug>((static_cast<int>(g_draft.ao_debug) + step + 3) % 3);
+        break;
+    case Command::reset_lighting: {
+        const ps2::rexao::Settings d;
+        g_draft.ao_mode = d.mode;
+        g_draft.ao_quality = d.quality;
+        g_draft.ao_intensity = d.intensity;
+        g_draft.ao_radius = d.radius;
+        g_draft.ao_debug = d.debug;
+        g_key_note = "Padrões da iluminação selecionados. Use Aplicar para salvar.";
+        break;
+    }
     case Command::keyboard:
     case Command::gamepad:
         g_controls_page = choice.command == Command::keyboard ? ControlsPage::keyboard : ControlsPage::gamepad;

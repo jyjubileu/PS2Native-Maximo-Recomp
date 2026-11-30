@@ -1,0 +1,189 @@
+// ReX Lighting (REX-LIGHTING-01): programs and buffer of the experimental ambient occlusion. See rexao.wgsl for the passes and
+// REX-LIGHTING-01.md for the evidence behind the depth reconstruction.
+#include "rexao.hpp"
+
+#ifndef __EMSCRIPTEN__
+#include <webgpu/wgpu.h>  // wgpuDevicePoll
+#endif
+
+#include <algorithm>
+#include <cstdio>
+#include <cstring>
+#include <string>
+
+extern const char kGsShader[];
+extern const char kRexAoShader[];
+
+namespace ps2::gs::gpu::rexao {
+namespace {
+
+constexpr const char *kEntries[kPasses] = {"rexao_depth", "rexao_main", "rexao_blur", "rexao_apply"};
+constexpr std::uint64_t kPlanes = 3;
+// 3 planes of 640 x 512 pixels at scale 4, halved each way: 1280 x 1024 floats per plane (15 MB in all)
+constexpr std::uint64_t kMaxFloatsPerPlane = 1280ull * 1024ull;
+
+bool g_built = false, g_usable = false;
+WGPUBindGroupLayout g_layout = nullptr;
+WGPUPipelineLayout g_pipeline_layout = nullptr;
+WGPUBuffer g_buffer = nullptr;
+WGPUBindGroup g_group = nullptr;
+std::uint64_t g_capacity = 0;
+
+WGPUStringView view(const char *s) { return WGPUStringView{s, std::strlen(s)}; }
+
+// wgpu-native hands back an invalid object, not null, for a shader or pipeline that fails validation; used in a pass it would spoil
+// the whole submit (the picture of that frame). An error scope around the creation tells, as hwdraw.cpp does for its pipelines.
+void push_scope(WGPUDevice device) {
+#ifndef __EMSCRIPTEN__
+    wgpuDevicePushErrorScope(device, WGPUErrorFilter_OutOfMemory);
+    wgpuDevicePushErrorScope(device, WGPUErrorFilter_Validation);
+#else
+    (void)device;
+#endif
+}
+
+bool pop_scope_failed(WGPUDevice device, const char *what) {
+#ifndef __EMSCRIPTEN__
+    bool bad = false;
+    for (int i = 0; i < 2; ++i) {
+        bool done = false;
+        struct Scope { bool *done, *bad; const char *what; } scope{&done, &bad, what};
+        WGPUPopErrorScopeCallbackInfo cb = WGPU_POP_ERROR_SCOPE_CALLBACK_INFO_INIT;
+        cb.mode = WGPUCallbackMode_AllowProcessEvents;
+        cb.callback = [](WGPUPopErrorScopeStatus, WGPUErrorType type, WGPUStringView message, void *u1, void *) {
+            Scope *s = static_cast<Scope *>(u1);
+            if (type != WGPUErrorType_NoError) {
+                *s->bad = true;
+                std::fprintf(stderr, "[rexao] %s: %.*s\n", s->what, static_cast<int>(message.length == WGPU_STRLEN ? std::strlen(message.data) : message.length), message.data);
+            }
+            *s->done = true;
+        };
+        cb.userdata1 = &scope;
+        wgpuDevicePopErrorScope(device, cb);
+        while (!done) wgpuDevicePoll(device, true, nullptr);
+    }
+    return bad;
+#else
+    (void)device, (void)what;
+    return false;
+#endif
+}
+
+}  // namespace
+
+bool build(WGPUDevice device, WGPUBindGroupLayout group0, std::uint32_t scale, WGPUComputePipeline out[kPasses]) {
+    for (int i = 0; i < kPasses; ++i) out[i] = nullptr;
+    if (g_built) return g_usable;
+    g_built = true;
+    push_scope(device);
+
+    WGPUBindGroupLayoutEntry entry = WGPU_BIND_GROUP_LAYOUT_ENTRY_INIT;
+    entry.binding = 0;
+    entry.visibility = WGPUShaderStage_Compute;
+    entry.buffer.type = WGPUBufferBindingType_Storage;
+    WGPUBindGroupLayoutDescriptor ld = WGPU_BIND_GROUP_LAYOUT_DESCRIPTOR_INIT;
+    ld.entryCount = 1;
+    ld.entries = &entry;
+    g_layout = wgpuDeviceCreateBindGroupLayout(device, &ld);
+    const WGPUBindGroupLayout layouts[2] = {group0, g_layout};
+    WGPUPipelineLayoutDescriptor pld = WGPU_PIPELINE_LAYOUT_DESCRIPTOR_INIT;
+    pld.bindGroupLayoutCount = 2;
+    pld.bindGroupLayouts = layouts;
+    g_pipeline_layout = wgpuDeviceCreatePipelineLayout(device, &pld);
+
+    // gs.wgsl's helpers and bindings, then the passes. Always the built-in gs.wgsl (PS2_GS_SHADER experiments do not reach here),
+    // and always with wgpu's run-time checks.
+    const std::string text = std::string(kGsShader) + "\n" + kRexAoShader;
+    WGPUShaderSourceWGSL source = WGPU_SHADER_SOURCE_WGSL_INIT;
+    source.code = WGPUStringView{text.data(), text.size()};
+    WGPUShaderModuleDescriptor md = WGPU_SHADER_MODULE_DESCRIPTOR_INIT;
+    md.nextInChain = &source.chain;
+    WGPUShaderModule module = wgpuDeviceCreateShaderModule(device, &md);
+    if (!module) {
+        pop_scope_failed(device, "shader module");
+        std::fprintf(stderr, "[rexao] shader module FAILED: ambient occlusion stays off\n");
+        return false;
+    }
+    bool ok = true;
+    for (int i = 0; i < kPasses; ++i) {
+        WGPUConstantEntry constant = WGPU_CONSTANT_ENTRY_INIT;
+        constant.key = view("SCALE");
+        constant.value = static_cast<double>(scale);
+        WGPUComputePipelineDescriptor cd = WGPU_COMPUTE_PIPELINE_DESCRIPTOR_INIT;
+        cd.layout = g_pipeline_layout;
+        cd.compute.module = module;
+        cd.compute.entryPoint = view(kEntries[i]);
+        cd.compute.constantCount = 1;
+        cd.compute.constants = &constant;
+        out[i] = wgpuDeviceCreateComputePipeline(device, &cd);
+        if (!out[i]) ok = false;
+    }
+    wgpuShaderModuleRelease(module);
+    if (pop_scope_failed(device, "shader or programs did not build")) ok = false;
+    if (!ok) {
+        for (int i = 0; i < kPasses; ++i)
+            if (out[i]) wgpuComputePipelineRelease(out[i]), out[i] = nullptr;
+        std::fprintf(stderr, "[rexao] programs FAILED: ambient occlusion stays off\n");
+        return false;
+    }
+    g_usable = true;
+    std::fprintf(stderr, "[rexao] ambient occlusion programs built (scale %u)\n", scale);
+    return true;
+}
+
+bool built() { return g_built; }
+bool usable() { return g_usable; }
+std::uint64_t capacity() { return g_capacity; }
+WGPUBindGroup group() { return g_group; }
+WGPUBuffer buffer() { return g_buffer; }
+
+bool ensure(WGPUDevice device, std::uint64_t floats_per_plane) {
+    if (!g_usable || floats_per_plane == 0 || floats_per_plane > kMaxFloatsPerPlane) return false;
+    if (floats_per_plane <= g_capacity && g_group) return true;
+    if (g_group) wgpuBindGroupRelease(g_group), g_group = nullptr;
+    if (g_buffer) wgpuBufferRelease(g_buffer), g_buffer = nullptr;
+    // round up so a small change of picture size does not make a new buffer every time
+    const std::uint64_t floats = (std::max<std::uint64_t>(floats_per_plane, 320ull * 128ull) + 4095ull) & ~4095ull;
+    push_scope(device);
+    WGPUBufferDescriptor bd = WGPU_BUFFER_DESCRIPTOR_INIT;
+    bd.size = floats * kPlanes * 4;
+    bd.usage = WGPUBufferUsage_Storage | WGPUBufferUsage_CopySrc;  // CopySrc: REX-LIGHTING-05 raw Z dump (investigation only)
+    g_buffer = wgpuDeviceCreateBuffer(device, &bd);
+    if (!g_buffer) {
+        pop_scope_failed(device, "planes");
+        g_capacity = 0;
+        return false;
+    }
+    WGPUBindGroupEntry e = WGPU_BIND_GROUP_ENTRY_INIT;
+    e.binding = 0;
+    e.buffer = g_buffer;
+    e.offset = 0;
+    e.size = bd.size;
+    WGPUBindGroupDescriptor gd = WGPU_BIND_GROUP_DESCRIPTOR_INIT;
+    gd.layout = g_layout;
+    gd.entryCount = 1;
+    gd.entries = &e;
+    g_group = wgpuDeviceCreateBindGroup(device, &gd);
+    if (pop_scope_failed(device, "planes or their group") || !g_group) {
+        // the effect stays off from here on: a failure to make 15 MB is not worth a retry every frame
+        if (g_group) wgpuBindGroupRelease(g_group), g_group = nullptr;
+        if (g_buffer) wgpuBufferRelease(g_buffer), g_buffer = nullptr;
+        g_capacity = 0;
+        g_usable = false;
+        std::fprintf(stderr, "[rexao] planes FAILED: ambient occlusion stays off\n");
+        return false;
+    }
+    g_capacity = floats;
+    return true;
+}
+
+void release() {
+    if (g_group) wgpuBindGroupRelease(g_group), g_group = nullptr;
+    if (g_buffer) wgpuBufferRelease(g_buffer), g_buffer = nullptr;
+    if (g_pipeline_layout) wgpuPipelineLayoutRelease(g_pipeline_layout), g_pipeline_layout = nullptr;
+    if (g_layout) wgpuBindGroupLayoutRelease(g_layout), g_layout = nullptr;
+    g_capacity = 0;
+    g_built = g_usable = false;
+}
+
+}  // namespace ps2::gs::gpu::rexao

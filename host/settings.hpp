@@ -1,6 +1,7 @@
 #pragma once
 
 #include "keymap.hpp"
+#include "ps2/rexao.hpp"
 
 #include <array>
 #include <cstdint>
@@ -54,6 +55,12 @@ struct Preferences {
     int cas_strength = 30;
     bool area_reduction = false;
     bool sharp_reduction = true;  // stage 11B: sharpen a reduced picture with the sharp look (F1: "Nitidez na redução")
+    // ReX Lighting (experimental SSAO from the game's depth); defaults come from ps2::rexao::Settings (off).
+    ps2::rexao::Mode ao_mode = ps2::rexao::Settings{}.mode;
+    ps2::rexao::Quality ao_quality = ps2::rexao::Settings{}.quality;
+    int ao_intensity = ps2::rexao::Settings{}.intensity;
+    int ao_radius = ps2::rexao::Settings{}.radius;
+    ps2::rexao::Debug ao_debug = ps2::rexao::Settings{}.debug;
     int aspect = -1;  // -1 not chosen (4:3), 0 4:3, 1 16:9: only a build that can change the shape in play uses it
     std::string language;  // empty: not chosen; english, french, spanish, german or italian (only a modern boot build uses it)
     bool default_keys = false;

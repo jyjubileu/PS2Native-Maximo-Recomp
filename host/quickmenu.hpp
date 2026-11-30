@@ -11,7 +11,8 @@ enum class Tab { graphics, controls, system };
 enum class Command {
     none, resume, save, load, report, look, renderer, scale, sharp_2d, fullscreen, sync, fps, current_field, area_reduction, keys, quit,
     keyboard, gamepad, key_edit, pad_edit, wheel_pad, weapon_switch, deadzone, sensitivity, left_reference_gain, invert, rumble, reset_keys, reset_pad,
-    apply, cancel, defaults, anti_aliasing, cas, cas_strength, sharp_reduction, aspect
+    apply, cancel, defaults, anti_aliasing, cas, cas_strength, sharp_reduction, aspect,
+    ao_mode, ao_quality, ao_intensity, ao_radius, ao_debug, reset_lighting
 };
 
 struct Row {
