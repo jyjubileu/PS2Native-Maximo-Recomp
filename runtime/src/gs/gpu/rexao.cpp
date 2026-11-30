@@ -17,8 +17,7 @@ extern const char kRexAoShader[];
 namespace ps2::gs::gpu::rexao {
 namespace {
 
-constexpr const char *kEntries[kPasses] = {"rexao_depth", "rexao_main", "rexao_blur", "rexao_apply"};
-constexpr std::uint64_t kPlanes = 3;
+constexpr const char *kEntries[kPasses] = {"rexao_depth", "rexao_main", "rexao_blur", "rexao_apply", "rexao_temporal"};
 // 3 planes of 640 x 512 pixels at scale 4, halved each way: 1280 x 1024 floats per plane (15 MB in all)
 constexpr std::uint64_t kMaxFloatsPerPlane = 1280ull * 1024ull;
 
@@ -27,7 +26,8 @@ WGPUBindGroupLayout g_layout = nullptr;
 WGPUPipelineLayout g_pipeline_layout = nullptr;
 WGPUBuffer g_buffer = nullptr;
 WGPUBindGroup g_group = nullptr;
-std::uint64_t g_capacity = 0;
+std::uint64_t g_capacity = 0;  // floats, all planes
+std::uint32_t g_generation = 0;
 
 WGPUStringView view(const char *s) { return WGPUStringView{s, std::strlen(s)}; }
 
@@ -137,16 +137,19 @@ std::uint64_t capacity() { return g_capacity; }
 WGPUBindGroup group() { return g_group; }
 WGPUBuffer buffer() { return g_buffer; }
 
-bool ensure(WGPUDevice device, std::uint64_t floats_per_plane) {
-    if (!g_usable || floats_per_plane == 0 || floats_per_plane > kMaxFloatsPerPlane) return false;
-    if (floats_per_plane <= g_capacity && g_group) return true;
+std::uint32_t generation() { return g_generation; }
+
+bool ensure(WGPUDevice device, std::uint64_t floats_per_plane, std::uint64_t planes) {
+    if (!g_usable || floats_per_plane == 0 || floats_per_plane > kMaxFloatsPerPlane || planes == 0) return false;
+    // round up so a small change of picture size does not make a new buffer every time
+    const std::uint64_t floats = ((std::max<std::uint64_t>(floats_per_plane, 320ull * 128ull) + 4095ull) & ~4095ull) * planes;
+    if (floats <= g_capacity && g_group) return true;
     if (g_group) wgpuBindGroupRelease(g_group), g_group = nullptr;
     if (g_buffer) wgpuBufferRelease(g_buffer), g_buffer = nullptr;
-    // round up so a small change of picture size does not make a new buffer every time
-    const std::uint64_t floats = (std::max<std::uint64_t>(floats_per_plane, 320ull * 128ull) + 4095ull) & ~4095ull;
+    ++g_generation;  // the planes start empty: a temporal history kept in them is gone
     push_scope(device);
     WGPUBufferDescriptor bd = WGPU_BUFFER_DESCRIPTOR_INIT;
-    bd.size = floats * kPlanes * 4;
+    bd.size = floats * 4;
     bd.usage = WGPUBufferUsage_Storage | WGPUBufferUsage_CopySrc;  // CopySrc: REX-LIGHTING-05 raw Z dump (investigation only)
     g_buffer = wgpuDeviceCreateBuffer(device, &bd);
     if (!g_buffer) {

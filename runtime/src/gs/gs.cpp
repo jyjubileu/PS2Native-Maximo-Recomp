@@ -62,8 +62,11 @@ bool cpu_raster() { return gpu::mode() != gpu::Mode::primary; }
 // ReverseEngineering\Lighting\CAMERA-PROJECAO.md). Read only, on the emulation thread at the vblank, so it is never torn by the
 // game's own writes, and handed to the renderer in order with the frame's drawing. The renderer checks the values (gpu::camera).
 void camera_projection(float out[gpu::kCameraValues]) {
-    static constexpr std::uint32_t kAt[gpu::kCameraValues] = {0x313780u, 0x313794u, 0x3137A0u, 0x3137A4u, 0x3137A8u, 0x3137B8u};
-    for (int i = 0; i < gpu::kCameraValues; ++i) std::memcpy(&out[i], PS2_RAM + kAt[i], 4);
+    static constexpr std::uint32_t kAt[6] = {0x313780u, 0x313794u, 0x3137A0u, 0x3137A4u, 0x3137A8u, 0x3137B8u};
+    for (int i = 0; i < 6; ++i) std::memcpy(&out[i], PS2_RAM + kAt[i], 4);
+    // REX-LIGHTING-10: the pose, R (three columns of 3 floats), t and the eye; read for the ReX Temporal pass, a plain copy here
+    static constexpr std::uint32_t kPose[5] = {0x313800u, 0x313810u, 0x313820u, 0x313830u, 0x313840u};
+    for (int i = 0; i < 5; ++i) std::memcpy(&out[6 + 3 * i], PS2_RAM + kPose[i], 12);
 }
 #else
 constexpr bool gpu_on() { return false; }

@@ -35,7 +35,8 @@ void load_clut(std::uint64_t tex0, std::uint64_t texclut);
 void flush();
 // REX-LIGHTING-05: the game camera's projection as read at the last vblank (fx, fy, centre x, centre y, Z offset, Z constant), in
 // order with the drawing; ReX Lighting uses it once it is plausible and stable, the older fixed model otherwise.
-inline constexpr int kCameraValues = 6;
+// REX-LIGHTING-10 adds the pose (R by columns at 0x313800/10/20, t at 0x313830, the eye at 0x313840: 15 floats after the six).
+inline constexpr int kCameraValues = 21;
 void camera(const float values[kCameraValues]);
 void texflush();
 void wait_idle();

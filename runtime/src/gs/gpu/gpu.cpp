@@ -53,11 +53,11 @@ namespace ps2::gs::gpu {
 
 namespace {
 
-// kAoDepth..kAoApply: ReX Lighting (rexao.wgsl). Built from a separate module on first use or during explicit startup warmup.
-enum Pipeline { kUpload, kCopyRead, kCopyWrite, kLoadClut, kDisplay, kRaster, kResolve, kSnapshot, kDecode, kAoDepth, kAoMain, kAoBlur, kAoApply, kPipelines };
+// kAoDepth..kAoTemporal: ReX Lighting (rexao.wgsl). Built from a separate module on first use or during explicit startup warmup.
+enum Pipeline { kUpload, kCopyRead, kCopyWrite, kLoadClut, kDisplay, kRaster, kResolve, kSnapshot, kDecode, kAoDepth, kAoMain, kAoBlur, kAoApply, kAoTemporal, kPipelines };
 const char *const kEntryPoints[kPipelines] = {"upload", "copy_read", "copy_write", "load_clut", "display", "raster", "resolve", "snapshot", "decode",
-                                              "rexao_depth", "rexao_main", "rexao_blur", "rexao_apply"};
-constexpr bool is_ao(int p) { return p >= kAoDepth && p <= kAoApply; }
+                                              "rexao_depth", "rexao_main", "rexao_blur", "rexao_apply", "rexao_temporal"};
+constexpr bool is_ao(int p) { return p >= kAoDepth && p <= kAoTemporal; }
 
 constexpr std::uint32_t kParamStride = 256;
 constexpr std::uint32_t kClutSlots = 2048;
@@ -2101,6 +2101,114 @@ void draw_blit(WGPURenderPassEncoder pass, WGPURenderPipeline pipeline) {
     wgpuRenderPassEncoderDraw(pass, 3, 1, 0, 0);
 }
 
+// REX-LIGHTING-08 (Lighting 06, fase 2), investigation only: the picture exactly as the window shows it (after the deinterlace mix,
+// SMAA/FXAA and the sharpening of a reduction), read back from the surface texture inside the runner; the desktop is never
+// captured. REX_AO_PRESENT_DUMP=<folder>, REX_AO_PRESENT_FRAMES=a,b,c-d (frame numbers of frame_count() at the present; empty:
+// none). Unset, nothing here runs and the surface keeps its usual usage. A dumped present goes the synchronous way (no submit
+// thread), which only changes timing.
+namespace pdump {
+bool g_supported = false;        // the surface can be a copy source (set from the capabilities)
+WGPUBuffer g_buffer = nullptr;
+std::uint64_t g_size = 0;
+std::uint32_t g_width = 0, g_height = 0, g_row = 0;
+bool g_pending = false;
+std::uint64_t g_frame = 0;
+
+const std::string &folder() {
+    static const std::string dir = os::env("REX_AO_PRESENT_DUMP");
+    return dir;
+}
+bool enabled() { return !folder().empty(); }
+bool wanted(std::uint64_t frame) {
+    if (!enabled() || !g_supported) return false;
+    static const std::vector<std::pair<std::uint64_t, std::uint64_t>> ranges = [] {
+        std::vector<std::pair<std::uint64_t, std::uint64_t>> r;
+        const std::string list = os::env("REX_AO_PRESENT_FRAMES");
+        std::size_t at = 0;
+        while (at < list.size()) {
+            std::size_t end = list.find(',', at);
+            if (end == std::string::npos) end = list.size();
+            const std::string item = list.substr(at, end - at);
+            const std::size_t dash = item.find('-');
+            const std::uint64_t a = std::strtoull(item.c_str(), nullptr, 10);
+            const std::uint64_t b = dash == std::string::npos ? a : std::strtoull(item.c_str() + dash + 1, nullptr, 10);
+            if (!item.empty()) r.emplace_back(a, std::max(a, b));
+            at = end + 1;
+        }
+        return r;
+    }();
+    for (const auto &[a, b] : ranges)
+        if (frame >= a && frame <= b) return true;
+    return false;
+}
+
+// recorded right after the present pass, into the same encoder
+void record(WGPUCommandEncoder enc, WGPUTexture texture, std::uint32_t width, std::uint32_t height) {
+    g_pending = false;
+    if (!texture || !width || !height) return;
+    const std::uint32_t row = (width * 4u + 255u) & ~255u;
+    const std::uint64_t size = static_cast<std::uint64_t>(row) * height;
+    if (size > g_size) {
+        if (g_buffer) wgpuBufferRelease(g_buffer);
+        WGPUBufferDescriptor bd = WGPU_BUFFER_DESCRIPTOR_INIT;
+        bd.size = size;
+        bd.usage = WGPUBufferUsage_CopyDst | WGPUBufferUsage_MapRead;
+        g_buffer = wgpuDeviceCreateBuffer(g_device, &bd);
+        g_size = g_buffer ? size : 0;
+        if (!g_buffer) return;
+    }
+    WGPUTexelCopyTextureInfo src = WGPU_TEXEL_COPY_TEXTURE_INFO_INIT;
+    src.texture = texture;
+    WGPUTexelCopyBufferInfo dst = WGPU_TEXEL_COPY_BUFFER_INFO_INIT;
+    dst.buffer = g_buffer;
+    dst.layout.offset = 0;
+    dst.layout.bytesPerRow = row;
+    dst.layout.rowsPerImage = height;
+    const WGPUExtent3D extent{width, height, 1};
+    wgpuCommandEncoderCopyTextureToBuffer(enc, &src, &dst, &extent);
+    g_width = width, g_height = height, g_row = row;
+    g_frame = frame_count();
+    g_pending = true;
+}
+
+// after the submit: map, convert to RGB and write <folder>/present_<frame>.ppm (P6, the whole surface, bars included)
+void write() {
+    if (!g_pending) return;
+    g_pending = false;
+    bool done = false;
+    WGPUBufferMapCallbackInfo cb = WGPU_BUFFER_MAP_CALLBACK_INFO_INIT;
+    cb.mode = WGPUCallbackMode_AllowProcessEvents;
+    cb.callback = [](WGPUMapAsyncStatus status, WGPUStringView, void *flag, void *) {
+        if (status != WGPUMapAsyncStatus_Success) std::fprintf(stderr, "[rexao] present dump: map failed %d\n", static_cast<int>(status));
+        *static_cast<bool *>(flag) = true;
+    };
+    cb.userdata1 = &done;
+    const std::uint64_t bytes = static_cast<std::uint64_t>(g_row) * g_height;
+    wgpuBufferMapAsync(g_buffer, WGPUMapMode_Read, 0, bytes, cb);
+    wait_until(done);
+    const auto *p = static_cast<const std::uint8_t *>(wgpuBufferGetConstMappedRange(g_buffer, 0, bytes));
+    if (p) {
+        const bool bgra = g_surface_format == WGPUTextureFormat_BGRA8Unorm || g_surface_format == WGPUTextureFormat_BGRA8UnormSrgb;
+        std::vector<std::uint8_t> rgb(static_cast<std::size_t>(g_width) * g_height * 3);
+        for (std::uint32_t y = 0; y < g_height; ++y)
+            for (std::uint32_t x = 0; x < g_width; ++x) {
+                const std::uint8_t *s = p + static_cast<std::size_t>(y) * g_row + x * 4u;
+                std::uint8_t *d = rgb.data() + (static_cast<std::size_t>(y) * g_width + x) * 3;
+                d[0] = bgra ? s[2] : s[0], d[1] = s[1], d[2] = bgra ? s[0] : s[2];
+            }
+        const std::string path = folder() + "/present_" + std::to_string(g_frame) + ".ppm";
+        if (FILE *f = std::fopen(path.c_str(), "wb")) {
+            std::fprintf(f, "P6\n%u %u\n255\n", g_width, g_height);
+            std::fwrite(rgb.data(), 1, rgb.size(), f);
+            std::fclose(f);
+            std::fprintf(stderr, "[rexao] present dump frame %llu: %ux%u format %d video %08X -> %s\n", static_cast<unsigned long long>(g_frame),
+                         g_width, g_height, static_cast<int>(g_surface_format), static_cast<unsigned>(ps2::video_options()), path.c_str());
+        }
+    }
+    wgpuBufferUnmap(g_buffer);
+}
+}  // namespace pdump
+
 // Browsers copy writes above about 1 MiB through a slower path, so large uploads go in pieces.
 void submit(WGPUTextureView present_view = nullptr) {
     const auto write_blit = [] {  // present()'s parameters, when this submit does not hand them to the job
@@ -2136,8 +2244,9 @@ void submit(WGPUTextureView present_view = nullptr) {
         ++g_hitch_now.submits;
     }
     // the submit thread takes the writes, finish, submit and present (post above); a present only with its surface texture (present())
+    const bool present_dump = present_view && pdump::enabled() && pdump::wanted(frame_count());  // REX-LIGHTING-08, investigation only
     const bool async = post::enabled() && !g_live && !hwcache::g_on && !ps2::hitch::on() && !g_bench.configured && !hw::g_memlog
-        && (!present_view || post::g_present_texture);
+        && (!present_view || post::g_present_texture) && !present_dump;
     post::g_presented_async = false;
     const bool post_writes = async && post::mode() == 1;
     const bool post_blit = post::g_blit_pending && post_writes && present_view;
@@ -2280,6 +2389,7 @@ void submit(WGPUTextureView present_view = nullptr) {
         }
         wgpuRenderPassEncoderEnd(rp);
         wgpuRenderPassEncoderRelease(rp);
+        if (present_dump) pdump::record(enc, post::g_present_texture, g_surface_width, g_surface_height);
     }
     if (async) {
         post::Job &j = post::slot();
@@ -2348,6 +2458,7 @@ void submit(WGPUTextureView present_view = nullptr) {
         wgpuDevicePoll(g_device, false, nullptr);
 #endif
     }
+    if (present_dump) pdump::write();
     }
     g_commands.clear();
     g_command_info.clear();
@@ -3561,7 +3672,7 @@ bool init(Mode m) {
         delete g_raster_mip_thread;
         g_raster_mip_thread = nullptr;
     }
-    for (int i = kAoDepth; i <= kAoApply; ++i) {
+    for (int i = kAoDepth; i <= kAoTemporal; ++i) {
         if (g_pipelines[i]) wgpuComputePipelineRelease(g_pipelines[i]);
         g_pipelines[i] = nullptr;
     }
@@ -3664,7 +3775,43 @@ bool plausible(const Camera &c) {
            c.fy >= 0.15f * c.fx && c.fy <= 3.0f * c.fx && c.k >= 1.0e4f && c.k <= 1.0e8f && c.offset <= 0.0f && c.offset >= -65536.0f;
 }
 
+// REX-LIGHTING-10 (ReX Temporal): the camera pose of the last vblank, R[row][col] at r[3 row + col] (the game keeps R by columns), the
+// translation t (view = R world + t) and the eye (= -R^T t). Taken whenever it is a rotation and the eye agrees with it; unlike the
+// projection it changes every frame, so it never waits for a second vblank.
+struct Pose {
+    bool ok = false;
+    double r[9] = {}, t[3] = {}, eye[3] = {};
+};
+Pose g_pose;
+
+void set_pose(const float *p) {
+    Pose n;
+    for (int c = 0; c < 3; ++c)
+        for (int r = 0; r < 3; ++r) n.r[3 * r + c] = p[3 * c + r];
+    for (int i = 0; i < 3; ++i) n.t[i] = p[9 + i], n.eye[i] = p[12 + i];
+    bool finite = true;
+    for (int i = 0; i < 15; ++i) finite = finite && std::isfinite(p[i]);
+    if (finite) {
+        double ortho = 0.0, err = 0.0;
+        for (int i = 0; i < 3; ++i) {
+            double rt = 0.0;  // (R^T t)[i]
+            for (int k = 0; k < 3; ++k) rt += n.r[3 * k + i] * n.t[k];
+            err = std::max(err, std::fabs(n.eye[i] + rt));
+            for (int j = 0; j < 3; ++j) {
+                double s = i == j ? -1.0 : 0.0;  // (R^T R - I)[i][j]
+                for (int k = 0; k < 3; ++k) s += n.r[3 * k + i] * n.r[3 * k + j];
+                ortho = std::max(ortho, std::fabs(s));
+            }
+        }
+        const double det = n.r[0] * (n.r[4] * n.r[8] - n.r[5] * n.r[7]) - n.r[1] * (n.r[3] * n.r[8] - n.r[5] * n.r[6]) +
+                           n.r[2] * (n.r[3] * n.r[7] - n.r[4] * n.r[6]);
+        n.ok = ortho < 2.0e-3 && std::fabs(det - 1.0) < 2.0e-3 && err < 0.05;
+    }
+    g_pose = n;
+}
+
 void set_camera(const float v[kCameraValues]) {
+    set_pose(v + 6);  // the projection below keeps its own rule: only its six values are compared
     const Camera c{v[0], v[1], v[2], v[3], v[4], v[5]};
     const bool stable = c == g_cam_seen;
     g_cam_seen = c;
@@ -3701,6 +3848,142 @@ std::uint32_t fbits(float f) {
     return u;
 }
 
+// REX-LIGHTING-08 (Lighting 06, fase 2): the experimental spatial switches, read once (investigation runs set them before start).
+struct Spatial {
+    std::uint32_t flags = 0, extent = 0, upsample = 0;
+    float sigma = 0.0f, normal_pow = 8.0f;
+    int rounds = 0;
+    bool any = false;
+};
+const Spatial &spatial() {
+    static const Spatial s = [] {
+        Spatial r;
+        r.flags = (os::env("REX_AO_BLUR_V") == "1" ? 1u : 0u) | (os::env("REX_AO_BLUR_PLANE") == "1" ? 2u : 0u) |
+                  (os::env("REX_AO_BLUR_NORMAL") == "1" ? 4u : 0u);
+        r.sigma = std::clamp(env_float("REX_AO_BLUR_SIGMA", 0.0f), 0.0f, 8.0f);
+        r.extent = static_cast<std::uint32_t>(std::clamp(env_float("REX_AO_BLUR_EXTENT", 0.0f), 0.0f, 8.0f));
+        r.rounds = static_cast<int>(std::clamp(env_float("REX_AO_BLUR_ROUNDS", 0.0f), 0.0f, 4.0f));
+        r.upsample = os::env("REX_AO_UPSAMPLE") == "1" ? 1u : 0u;
+        r.normal_pow = std::clamp(env_float("REX_AO_NORMAL_POW", 8.0f), 1.0f, 64.0f);
+        r.any = r.flags || r.sigma > 0.0f || r.extent || r.rounds || r.upsample;
+        return r;
+    }();
+    return s;
+}
+
+// REX-LIGHTING-10 (Lighting 06, ReX Temporal, 06b): REX_AO_TEMPORAL=1 blends the filtered AO with the previous frame's, reprojected with
+// the game camera's pose (rexao_temporal in rexao.wgsl). Off by default and then nothing below changes what is drawn. Since 06c
+// (REX-LIGHTING-15) the switch is rexao::Settings::temporal (F1, rex-settings.ini ao_temporal; REX_AO_TEMPORAL still wins); the
+// tuning below is read once. REX_AO_TEMPORAL_ALPHA (0.02-1, 0.15) is the weight of the current frame once the history is old.
+struct Temporal {
+    float alpha = 0.15f, margin = 0.02f, tolerance = 0.01f;
+    std::uint32_t clamp_mode = 0;  // REX_AO_TEMPORAL_CLAMP: 0 keep the age, 1 restart it where clamped, 2 no clamp
+};
+const Temporal &temporal() {
+    static const Temporal t = [] {
+        Temporal r;
+        r.alpha = std::clamp(env_float("REX_AO_TEMPORAL_ALPHA", 0.15f), 0.02f, 1.0f);
+        r.margin = std::clamp(env_float("REX_AO_TEMPORAL_MARGIN", 0.02f), 0.0f, 1.0f);
+        r.clamp_mode = static_cast<std::uint32_t>(std::clamp(env_float("REX_AO_TEMPORAL_CLAMP", 0.0f), 0.0f, 2.0f)) |
+                       (os::env("REX_AO_TEMPORAL_VIEW") == "age" ? 16u : 0u);  // diagnostic: the history's age as the picture
+        return r;
+    }();
+    return t;
+}
+
+// What the last frame that ran the temporal pass looked like; any difference voids the history (the planes are then rewritten with
+// the current AO only).
+struct TemporalPrev {
+    bool have = false, proj = false;
+    std::uint64_t frame = 0;
+    Pose pose;
+    Camera cam;
+    float phase = 0.0f;
+    std::uint32_t settings[5] = {}, geometry[9] = {}, generation = 0;
+};
+TemporalPrev g_tprev;
+std::uint32_t g_tping = 0;       // which of the two history planes (H 4/5, Dp 6/7) is read; the other is written
+unsigned g_tdiscard_logs = 0;    // capped, like the camera log
+
+// the angle of R_now R_before^T in degrees; each R is first made orthonormal (one Gram-Schmidt pass over its columns: the arccos of
+// the trace amplifies the game's 1e-4 error)
+double rotation_degrees(const Pose &a, const Pose &b) {
+    const auto ortho = [](const double *r, double *o) {
+        double c0[3] = {r[0], r[3], r[6]}, c1[3] = {r[1], r[4], r[7]};
+        const double l0 = std::sqrt(c0[0] * c0[0] + c0[1] * c0[1] + c0[2] * c0[2]);
+        for (double &x : c0) x /= l0;
+        const double d = c1[0] * c0[0] + c1[1] * c0[1] + c1[2] * c0[2];
+        for (int i = 0; i < 3; ++i) c1[i] -= d * c0[i];
+        const double l1 = std::sqrt(c1[0] * c1[0] + c1[1] * c1[1] + c1[2] * c1[2]);
+        for (double &x : c1) x /= l1;
+        const double c2[3] = {c0[1] * c1[2] - c0[2] * c1[1], c0[2] * c1[0] - c0[0] * c1[2], c0[0] * c1[1] - c0[1] * c1[0]};
+        for (int i = 0; i < 3; ++i) o[3 * i] = c0[i], o[3 * i + 1] = c1[i], o[3 * i + 2] = c2[i];
+    };
+    double ra[9], rb[9];
+    ortho(a.r, ra);
+    ortho(b.r, rb);
+    double trace = 0.0;
+    for (int i = 0; i < 3; ++i)
+        for (int k = 0; k < 3; ++k) trace += ra[3 * i + k] * rb[3 * i + k];  // tr(Ra Rb^T)
+    return std::acos(std::clamp((trace - 1.0) * 0.5, -1.0, 1.0)) * 180.0 / 3.14159265358979323846;
+}
+
+// REX-LIGHTING-08: REX_AO_TRACE=1 writes one line per frame with the effect on (to REX_AO_TRACE_FILE, else stderr as "[aotrace]"):
+// the trigger (A = the Z read as a texture, C = the Z memory drawn as colour, B = the Z clear, - = none), the picture's rectangle,
+// fields (rows per displayed line), frame and Z buffers, the projection in use and whether it changed since the last traced frame or
+// is waiting for a second vblank, the scene's depth-tested draws, and the 3D drawn into the same Z after the effect (late: drawn
+// without occlusion; zw = writes Z, with its bounds). Investigation only; nothing changes in what is drawn.
+struct Trace {
+    std::uint64_t frame = ~0ull;
+    char trigger = '-';
+    bool ran = false, proj = false;
+    Camera cam;
+    std::uint32_t rows = 0, hw = 0, hh = 0, fbp = 0, zbp = 0;
+    int x0 = 0, y0 = 0, x1 = -1, y1 = -1;
+    std::uint32_t scene_draws = 0, late_zwrite = 0, late_ztest = 0;
+    int lx0 = 1 << 20, ly0 = 1 << 20, lx1 = -1, ly1 = -1;
+    // 06b: the pose, the field phase used and the frame's parity, whether the temporal pass ran, why its history was dropped
+    Pose pose;
+    float phase = 0.0f;
+    int odd_frame = 0, temporal = 0;
+    const char *discard = "-";
+};
+Trace g_trace;
+Camera g_trace_cam;
+bool g_trace_cam_any = false;
+
+bool trace_on() {
+    static const bool on = os::env("REX_AO_TRACE") == "1";
+    return on;
+}
+
+void trace_flush() {
+    const Trace &t = g_trace;
+    if (t.frame == ~0ull) return;
+    static FILE *out = [] {
+        const std::string path = os::env("REX_AO_TRACE_FILE");
+        FILE *f = path.empty() ? nullptr : std::fopen(path.c_str(), "w");
+        if (f) std::fprintf(f, "# frame trig ran x0 y0 w h rows hw hh fbp zbp proj fx fy offset K cam_change pending scene_draws late_zwrite late_ztest late_box "
+                         "pose_ok eye_x eye_y eye_z r00 r01 r02 r10 r11 r12 r20 r21 r22 phase odd_frame temporal discard\n");
+        return f;
+    }();
+    const bool change = t.ran && g_trace_cam_any && !(t.cam == g_trace_cam);
+    const bool pending = !(g_cam_seen == g_cam) || !g_cam_ok;
+    char box[64] = "-";
+    if (t.late_zwrite) std::snprintf(box, sizeof box, "%d,%d-%d,%d", t.lx0, t.ly0, t.lx1, t.ly1);
+    char line[1024];
+    const int n = std::snprintf(line, sizeof line, "%llu %c %d %d %d %d %d %u %u %u %u %u %s %g %g %g %g %d %d %u %u %u %s",
+                  static_cast<unsigned long long>(t.frame), t.trigger, t.ran ? 1 : 0, t.x0, t.y0, t.x1 - t.x0 + 1, t.y1 - t.y0 + 1, t.rows, t.hw, t.hh,
+                  t.fbp, t.zbp, t.ran ? (t.proj ? "cam" : "fixed") : "-", t.cam.fx, t.cam.fy, t.cam.offset, t.cam.k, change ? 1 : 0, pending ? 1 : 0,
+                  t.scene_draws, t.late_zwrite, t.late_ztest, box);
+    const Pose &p = t.pose;
+    std::snprintf(line + n, sizeof line - n, " %d %.4f %.4f %.4f %.5f %.5f %.5f %.5f %.5f %.5f %.5f %.5f %.5f %g %d %d %s", p.ok ? 1 : 0, p.eye[0], p.eye[1],
+                  p.eye[2], p.r[0], p.r[1], p.r[2], p.r[3], p.r[4], p.r[5], p.r[6], p.r[7], p.r[8], t.phase, t.odd_frame, t.temporal, t.discard);
+    if (out) std::fprintf(out, "%s\n", line), std::fflush(out);
+    else std::fprintf(stderr, "[aotrace] %s\n", line);
+    if (t.ran) g_trace_cam = t.cam, g_trace_cam_any = true;
+}
+
 void run(const Scene &s) {
     const ::ps2::rexao::Settings &set = g_settings;
     const int w = s.x1 - s.x0 + 1, h = s.y1 - s.y0 + 1;
@@ -3715,7 +3998,20 @@ void run(const Scene &s) {
         const std::string list = "," + os::env("REX_AO_V5_ZDUMP_FRAMES") + ",";
         zdump = list == ",," || list.find("," + std::to_string(frame_count()) + ",") != std::string::npos;
     }
-    if (!rexao::ensure(g_device, static_cast<std::uint64_t>(hw) * hh * (zdump ? 2u : 1u))) return;
+    // (08: the filter's normal weight keeps the normals in a fourth plane, so it needs the larger buffer too)
+    // (10: ReX Temporal keeps 8 planes: the 3 above, 3 the filter's normal, 4/5 the history H, 6/7 its depth Dp; not with the Z dump)
+    const bool want_temporal = set.temporal && !zdump;
+    // 06c: the F1 switch; turning it back on finds a gap in the frames and starts a new history ("not the frame after ...")
+    static bool s_temporal_logged = false;
+    if (want_temporal != s_temporal_logged) {
+        s_temporal_logged = want_temporal;
+        std::fprintf(stderr, "[rexao] 06c temporal %s at frame %llu\n", want_temporal ? "on" : "off", static_cast<unsigned long long>(frame_count()));
+    }
+    if (want_temporal) {
+        if (!rexao::ensure(g_device, static_cast<std::uint64_t>(hw) * hh, 8)) return;
+    } else if (!rexao::ensure(g_device, static_cast<std::uint64_t>(hw) * hh * (zdump || (spatial().flags & 4u) ? 2u : 1u))) {
+        return;
+    }
 
     g_why = kWhyFlush;
     emit_all();  // everything drawn so far goes first
@@ -3775,11 +4071,17 @@ void run(const Scene &s) {
     const float normals_default = g_scale >= 4 ? 2.0f : 0.0f;
     const std::uint32_t normals5 = static_cast<std::uint32_t>(std::clamp(env_float("REX_AO_NORMALS", normals_default), 0.0f, 2.0f));
     const std::uint32_t depth5 = static_cast<std::uint32_t>(std::clamp(env_float("REX_AO_DEPTH_MODE", 0.0f), 0.0f, 2.0f));
+    // REX-LIGHTING-08 (Lighting 06, fase 2) experimental spatial switches, all off by default (slots 31-35 stay zero, the c13 shader
+    // paths): REX_AO_BLUR_V=1 vertical taps in field rows, REX_AO_BLUR_PLANE=1 depth weight against the centre's plane,
+    // REX_AO_BLUR_NORMAL=1 normal weight (REX_AO_NORMAL_POW, 8), REX_AO_BLUR_SIGMA, REX_AO_BLUR_EXTENT (1-8), REX_AO_BLUR_ROUNDS (1-4,
+    // default by quality) and REX_AO_UPSAMPLE=1.
+    const Spatial &sp = spatial();
     const auto record = [&](std::uint32_t dir) {
         return push_params({s.fbp, s.fbw, s.fpsm, s.zbp, s.zpsm, static_cast<std::uint32_t>(s.x0), static_cast<std::uint32_t>(s.y0), static_cast<std::uint32_t>(w),
                             static_cast<std::uint32_t>(h), hw, hh, taps, debug, dir, static_cast<std::uint32_t>(frame_count()), rows, fbits(k), fbits(radius),
                             fbits(intensity), fbits(bias), fbits(focal_x), fbits(fade_start), fbits(fade_end), fbits(max_samples), fbits(contrast),
-                            flags5, fbits(focal_y), fbits(sin_bias), normals5, depth5, fbits(z_offset)});
+                            flags5, fbits(focal_y), fbits(sin_bias), normals5, depth5, fbits(z_offset),
+                            sp.flags, sp.sigma > 0.0f ? fbits(sp.sigma) : 0u, sp.extent, sp.upsample, sp.flags & 4u ? fbits(sp.normal_pow) : 0u});
     };
     const std::uint32_t across = record(0), down = record(1);
     const std::uint32_t gx = (hw + 7) / 8, gy = (hh + 7) / 8;
@@ -3787,20 +4089,110 @@ void run(const Scene &s) {
     if (debug != 1u && debug != 3u) {  // the depth and raw Z views need only the last pass
         g_commands.push_back({kAoDepth, gx, gy, across});
         g_commands.push_back({kAoMain, gx, gy, across});
-        const int rounds = debug == 4u ? 0 : set.quality == ::ps2::rexao::Quality::high ? 2 : 1;  // the normal view is not filtered
+        int rounds = debug == 4u ? 0 : set.quality == ::ps2::rexao::Quality::high ? 2 : 1;  // the normal view is not filtered
+        if (debug != 4u && sp.rounds > 0) rounds = sp.rounds;  // REX-LIGHTING-08 REX_AO_BLUR_ROUNDS
         for (int r = 0; r < rounds; ++r) {
             g_commands.push_back({kAoBlur, gx, gy, across});
             g_commands.push_back({kAoBlur, gx, gy, down});
         }
     }
-    g_commands.push_back({kAoApply, fx, fy, across});
+    // REX-LIGHTING-10 ReX Temporal: after the last filter pass, before the apply; the apply then reads the AO from plane 2.
+    // Field phase phi (in field rows): the picture of an odd field sits half a field row lower. gs.cpp's odd field (the one blit's
+    // regs.odd_field comes from) is only known at present time, after the drawing, and run() is queued with the drawing, so it is not
+    // available here: the frame number's parity is used (REX-LIGHTING-10: odd frames gave +0.5 in 21/21 pairs). A frame picture
+    // (rows 1) has no field to correct. Both are in the trace (odd_frame, phase).
+    const bool odd_frame = (frame_count() & 1ull) != 0;
+    // REX_AO_TEMPORAL_PHASE=invert|none (diagnostic): the parity was measured at 50 Hz only; lets the 60 Hz runs check it
+    static const std::string phase_mode = os::env("REX_AO_TEMPORAL_PHASE");
+    const bool odd_phase = phase_mode == "invert" ? !odd_frame : odd_frame;
+    const float phase = rows == 2u && odd_phase && phase_mode != "none" ? 0.5f : 0.0f;
+    std::uint32_t apply_param = across;
+    const char *discard = "-";
+    const bool run_temporal = want_temporal && (debug == 0u || debug == 2u);  // 2: AO Debug shows the blended AO (measures it without textures)
+    if (run_temporal) {
+        const Temporal &tp = temporal();
+        TemporalPrev &pv = g_tprev;
+        const std::uint32_t settings[5] = {static_cast<std::uint32_t>(set.mode), static_cast<std::uint32_t>(set.quality),
+                                           static_cast<std::uint32_t>(set.intensity), static_cast<std::uint32_t>(set.radius), debug};
+        // (not fbp: the game flips two colour buffers every frame, 2240 / 0 in the 4x3 checkpoint, and the planes do not depend on it)
+        const std::uint32_t geometry[9] = {static_cast<std::uint32_t>(s.x0), static_cast<std::uint32_t>(s.y0), static_cast<std::uint32_t>(w),
+                                           static_cast<std::uint32_t>(h), rows, hw, hh, s.zbp, g_scale};
+        const Pose &now = g_pose, &old = pv.pose;
+        double eye_moved = 0.0;
+        for (int i = 0; i < 3; ++i) eye_moved += (now.eye[i] - old.eye[i]) * (now.eye[i] - old.eye[i]);
+        if (!pv.have) discard = "first frame";
+        else if (pv.frame + 1 != frame_count()) discard = "not the frame after the last one with the effect";
+        else if (std::memcmp(settings, pv.settings, sizeof settings) != 0) discard = "settings changed";
+        else if (!proj || !pv.proj || !now.ok || !old.ok) discard = "pose invalid or fixed projection";
+        else if (std::sqrt(eye_moved) > 1.0) discard = "eye moved more than 1.0";
+        else if (rotation_degrees(now, old) > 10.0) discard = "rotation over 10 degrees";
+        else if (!(g_cam == pv.cam)) discard = "projection changed";
+        else if (std::memcmp(geometry, pv.geometry, sizeof geometry) != 0) discard = "picture changed";
+        else if (rexao::generation() != pv.generation) discard = "plane buffer remade";
+        if (discard[0] != '-' && g_tdiscard_logs < 32) {
+            ++g_tdiscard_logs;
+            std::fprintf(stderr, "[rexao] 06b discard frame %llu: %s\n", static_cast<unsigned long long>(frame_count()), discard);
+        }
+        // M = R_before R_now^T and b = t_before - M t_now, in double: the view position now -> the view position before
+        double m[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1}, b[3] = {};
+        if (now.ok && old.ok) {
+            for (int r = 0; r < 3; ++r)
+                for (int c = 0; c < 3; ++c) {
+                    m[3 * r + c] = 0.0;
+                    for (int k = 0; k < 3; ++k) m[3 * r + c] += old.r[3 * r + k] * now.r[3 * c + k];
+                }
+            for (int r = 0; r < 3; ++r) b[r] = old.t[r] - (m[3 * r] * now.t[0] + m[3 * r + 1] * now.t[1] + m[3 * r + 2] * now.t[2]);
+        }
+        const std::uint32_t read = g_tping, write = 1u - g_tping;
+        std::array<std::uint32_t, kParamStride / 4> rec = g_param_records[across];
+        rec[36] = 1u;
+        rec[37] = fbits(tp.alpha);
+        rec[38] = fbits(phase);
+        rec[39] = fbits(pv.phase);
+        for (int i = 0; i < 9; ++i) rec[40 + i] = fbits(static_cast<float>(m[i]));
+        for (int i = 0; i < 3; ++i) rec[49 + i] = fbits(static_cast<float>(b[i]));
+        rec[52] = fbits(pv.cam.fx);
+        rec[53] = fbits(pv.cam.fy);  // the camera's own fy: rows of the picture, not times rows
+        rec[54] = discard[0] == '-' ? 1u : 0u;
+        rec[55] = 2u;
+        rec[56] = 4u + read, rec[57] = 4u + write, rec[58] = 6u + read, rec[59] = 6u + write;
+        rec[60] = fbits(tp.margin);
+        rec[61] = fbits(tp.tolerance);
+        rec[62] = fbits(g_cam.fy);
+        rec[63] = tp.clamp_mode;
+        g_param_records.push_back(rec);
+        apply_param = static_cast<std::uint32_t>(g_param_records.size() - 1);
+        g_commands.push_back({kAoTemporal, gx, gy, apply_param});
+        pv.have = true, pv.proj = proj, pv.frame = frame_count(), pv.pose = now, pv.cam = g_cam, pv.phase = phase;
+        std::memcpy(pv.settings, settings, sizeof settings);
+        std::memcpy(pv.geometry, geometry, sizeof geometry);
+        pv.generation = rexao::generation();
+        g_tping = write;
+    }
+    g_commands.push_back({kAoApply, fx, fy, apply_param});
     if (!g_logged) {
         g_logged = true;
         std::fprintf(stderr, "[rexao] first frame %llu: fbp %u fbw %u psm %02X zbp %u psm %02X picture %d,%d %dx%d scale %u, %u taps, radius %.3f, intensity %.2f, debug %u\n",
                      static_cast<unsigned long long>(frame_count()), s.fbp, s.fbw, s.fpsm, s.zbp, s.zpsm, s.x0, s.y0, w, h, g_scale, taps, radius, intensity, debug);
         std::fprintf(stderr, "[rexao] 05 projection %s: focal x %.3f y %.3f, K %.1f, Z offset %.1f; angle bias sin %.4f, normals %u, depth mode %u, flags %u, bias %.3f\n",
                      proj ? "camera" : "fixed", focal_x, focal_y, k, z_offset, sin_bias, normals5, depth5, flags5, bias);
+        if (sp.any)
+            std::fprintf(stderr, "[rexao] 08 spatial: filter flags %u (vertical %u, plane %u, normal %u pow %g), sigma %g, extent %u, rounds %d, upsample %u\n",
+                         sp.flags, sp.flags & 1u, (sp.flags >> 1) & 1u, (sp.flags >> 2) & 1u, sp.normal_pow, sp.sigma, sp.extent, sp.rounds, sp.upsample);
+        if (want_temporal)
+            std::fprintf(stderr, "[rexao] 06b temporal: alpha %g clamp %g mode %u tol %g, pose %s, phase from frame parity\n", temporal().alpha,
+                         temporal().margin, temporal().clamp_mode, temporal().tolerance, g_pose.ok ? "valid" : "not valid yet");
     }
+    g_trace.pose = g_pose;
+    g_trace.phase = phase;
+    g_trace.odd_frame = odd_frame ? 1 : 0;
+    g_trace.temporal = run_temporal ? 1 : 0;
+    g_trace.discard = discard;
+    g_trace.ran = true;
+    g_trace.proj = proj;
+    g_trace.cam = proj ? g_cam : Camera{};
+    g_trace.rows = rows;
+    g_trace.hw = hw, g_trace.hh = hh;
 }
 
 // Called by draw() for every shape, before it joins a batch. Cheap when the effect is off: one comparison per shape after the
@@ -3810,6 +4202,11 @@ void shape(const std::uint32_t *setup, std::uint32_t flags, std::uint32_t prim, 
         g_frame = frame_count();
         g_settings = ::ps2::rexao::get();
         g_applied = false;
+        if (trace_on()) {  // REX-LIGHTING-08: the last frame's line, then a fresh record (only frames with the effect on)
+            trace_flush();
+            g_trace = Trace{};
+            if (g_settings.mode != ::ps2::rexao::Mode::off || g_settings.debug != ::ps2::rexao::Debug::none) g_trace.frame = g_frame;
+        }
     }
     if (g_settings.mode == ::ps2::rexao::Mode::off && g_settings.debug == ::ps2::rexao::Debug::none) return;
     if (g_live || g_bench.capturing || hw::enabled()) return;
@@ -3817,27 +4214,47 @@ void shape(const std::uint32_t *setup, std::uint32_t flags, std::uint32_t prim, 
     const std::uint32_t ztst = (setup[7] >> 8) & 3u, atst = setup[7] & 7u, afail = (setup[7] >> 4) & 3u;
     const std::uint32_t fbp = setup[1], fpsm = setup[3], zbp = setup[5], zpsm = setup[6];
     Scene &sc = g_scene;
+    const auto trace_trigger = [&](char which) {
+        if (!trace_on() || g_trace.trigger != '-') return;
+        g_trace.trigger = which;
+        g_trace.fbp = sc.fbp, g_trace.zbp = sc.zbp;
+        g_trace.x0 = sc.x0, g_trace.y0 = sc.y0, g_trace.x1 = sc.x1, g_trace.y1 = sc.y1;
+    };
 
     // B: the Z clear that ends the 3D scene
     if (prim == 6 && zte && ztst == 1 && !zmsk && ate && atst == 0 && afail == 2 && sc.valid && zbp == sc.zbp && fbp == sc.fbp) {
         const long long area = static_cast<long long>(maxx - minx + 1) * (maxy - miny + 1);
         const long long scene = static_cast<long long>(sc.x1 - sc.x0 + 1) * (sc.y1 - sc.y0 + 1);
         if (area * 10 >= scene * 9) {
-            if (!g_applied) run(sc);
+            if (!g_applied) trace_trigger('B'), run(sc);
             g_applied = true;
             sc.valid = false;
             return;
         }
     }
-    if (g_applied) return;
+    if (g_applied) {
+        // REX-LIGHTING-08 trace: 3D triangles drawn into the effect's Z after it ran (not occluded by it)
+        if (trace_on() && zte && ztst >= 2 && prim >= 3 && prim <= 5 && zbp == g_trace.zbp && g_trace.trigger != '-') {
+            if (!zmsk) {
+                ++g_trace.late_zwrite;
+                g_trace.lx0 = std::min(g_trace.lx0, minx), g_trace.ly0 = std::min(g_trace.ly0, miny);
+                g_trace.lx1 = std::max(g_trace.lx1, maxx), g_trace.ly1 = std::max(g_trace.ly1, maxy);
+            } else {
+                ++g_trace.late_ztest;
+            }
+        }
+        return;
+    }
     // A: the scene's depth is about to be read as a texture or overwritten as colour
     if (sc.valid && ((tme && setup[12] == sc.zbp) || (fbp == sc.zbp && fpsm < 0x30u))) {
+        trace_trigger(tme && setup[12] == sc.zbp ? 'A' : 'C');
         run(sc);
         g_applied = true;
         return;
     }
     // the scene: depth-tested 3D (GEQUAL or GREATER) that writes a 24/32-bit depth into a 24/32-bit colour buffer
     if (zte && !zmsk && ztst >= 2 && (fpsm == 0x00u || fpsm == 0x01u) && (zpsm == 0x30u || zpsm == 0x31u)) {
+        if (trace_on()) ++g_trace.scene_draws;
         const int sx0 = static_cast<int>(setup[10] & 0x7FFu), sx1 = static_cast<int>((setup[10] >> 16) & 0x7FFu);
         const int sy0 = static_cast<int>(setup[11] & 0x7FFu), sy1 = static_cast<int>((setup[11] >> 16) & 0x7FFu);
         if (!sc.valid || sc.fbp != fbp || sc.zbp != zbp) {
@@ -4425,6 +4842,7 @@ void configure_surface() {
     config.device = g_device;
     config.format = g_surface_format;
     config.usage = WGPUTextureUsage_RenderAttachment;
+    if (pdump::enabled() && pdump::g_supported) config.usage |= WGPUTextureUsage_CopySrc;  // REX-LIGHTING-08 present dump only
     config.width = std::max(g_surface_width, 1u);
     config.height = std::max(g_surface_height, 1u);
     config.presentMode = g_present_mode;
@@ -4498,6 +4916,11 @@ bool attach_surface(const SurfaceTarget &target) {
             g_surface_format = caps.formats[i];
             break;
         }
+    if (pdump::enabled()) {
+        pdump::g_supported = (caps.usages & WGPUTextureUsage_CopySrc) != 0;
+        std::fprintf(stderr, "[rexao] present dump to %s: %s\n", pdump::folder().c_str(),
+                     pdump::g_supported ? "the surface can be copied" : "UNAVAILABLE (the surface cannot be a copy source)");
+    }
     g_immediate_present = false;
     for (std::size_t i = 0; i < caps.presentModeCount; ++i)
         g_immediate_present |= caps.presentModes[i] == WGPUPresentMode_Immediate;

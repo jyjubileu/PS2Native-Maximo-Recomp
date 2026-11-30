@@ -25,6 +25,7 @@ Settings from_env() {
     if (const std::string v = env("REX_AO"); !v.empty()) s.mode = v != "0" ? Mode::ssao : Mode::off;
     if (const std::string v = env("REX_AO_DEBUG"); !v.empty()) s.debug = v == "depth" ? Debug::depth : v == "ao" ? Debug::ao : Debug::none;
     if (const std::string v = env("REX_AO_QUALITY"); !v.empty()) s.quality = v == "low" ? Quality::low : v == "high" ? Quality::high : Quality::medium;
+    s.temporal = env("REX_AO_TEMPORAL") == "1";
     s.intensity = number(env("REX_AO_INTENSITY"), s.intensity);
     s.radius = number(env("REX_AO_RADIUS"), s.radius);
     return clamp(s);

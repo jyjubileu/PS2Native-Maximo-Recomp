@@ -61,6 +61,7 @@ struct Preferences {
     int ao_intensity = ps2::rexao::Settings{}.intensity;
     int ao_radius = ps2::rexao::Settings{}.radius;
     ps2::rexao::Debug ao_debug = ps2::rexao::Settings{}.debug;
+    bool ao_temporal = ps2::rexao::Settings{}.temporal;  // REX-LIGHTING-15 (F1: "Filtragem temporal")
     int aspect = -1;  // -1 not chosen (4:3), 0 4:3, 1 16:9: only a build that can change the shape in play uses it
     std::string language;  // empty: not chosen; english, french, spanish, german or italian (only a modern boot build uses it)
     bool default_keys = false;

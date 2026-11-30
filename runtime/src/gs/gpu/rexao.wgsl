@@ -27,6 +27,15 @@
 // debug 3 writes the raw 24-bit Z into RGB, debug 4 the reconstructed normal.
 // REX-LIGHTING-05: 30 Z offset (float) added to the raw Z before K / z. With the game camera's projection (gpu.cpp) the view
 // depth is d = K / (z + 926), fx and fy come from the camera; the fixed model of the 04 sends 0 here.
+// REX-LIGHTING-08 (Lighting 06, fase 2) experimental spatial switches, all zero = the c13 behaviour (gpu.cpp, REX_AO_BLUR_* and
+// REX_AO_UPSAMPLE): 31 filter flags (bit 0 vertical taps counted in field rows, as many as across; bit 1 depth weight against the
+// centre's own plane instead of its depth; bit 2 normal weight, which makes rexao_main keep the normal in plane 3), 32 filter sigma
+// (float, 0 = 2.5), 33 filter half extent in samples (0 = 4), 34 upsample mode (1 = normalised by the matching weight, nearest
+// matching cell where none match, no fade at silhouettes), 35 normal weight exponent (float).
+// REX-LIGHTING-10 ReX Temporal (rexao_temporal; all zero = off): 36 on, 37 alpha min (f), 38 phi now, 39 phi before (f, field rows),
+// 40-48 M = R_before R_now^T (row r, column c at 40 + 3 r + c), 49-51 b = t_before - M t_now (f), 52 fx before, 53 fy before (f, field
+// rows), 54 history valid, 55 plane rexao_apply reads the AO from (2), 56 H read, 57 H write, 58 Dp read, 59 Dp write (planes),
+// 60 clamp margin, 61 depth tolerance (f), 62 fy now in field rows (f; 26 is fy * rows), 63 clamp mode (0 keep the age, 1 restart it, 2 none).
 
 @group(1) @binding(0) var<storage, read_write> rexao_buf: array<f32>;
 
@@ -40,7 +49,8 @@ fn rexao_n() -> u32 {
     return prm(9u) * prm(10u);
 }
 
-// the buffer holds three half-resolution planes: 0 depth, 1 occlusion, 2 filter scratch
+// the buffer holds three half-resolution planes: 0 depth, 1 occlusion, 2 filter scratch (08: 3 the packed normal, only with the
+// normal weight of the filter, when gpu.cpp makes the buffer twice as large)
 fn rexao_at(plane: u32, hx: u32, hy: u32) -> u32 {
     return plane * rexao_n() + hy * prm(9u) + hx;
 }
@@ -211,6 +221,9 @@ fn rexao_main(@builtin(global_invocation_id) gid: vec3<u32>) {
     if (gid.x >= hw || gid.y >= hh) {
         return;
     }
+    if ((prm(31u) & 4u) != 0u) {
+        rexao_put(3u, gid.x, gid.y, 0.0);  // 08: no normal (alpha 0) until one is found below
+    }
     let d = rexao_get(0u, gid.x, gid.y);
     if (d <= 0.0) {
         rexao_put(1u, gid.x, gid.y, 1.0);
@@ -269,6 +282,11 @@ fn rexao_main(@builtin(global_invocation_id) gid: vec3<u32>) {
     n = n / nl;
     if (dot(n, p) > 0.0) {
         n = -n;  // facing the camera
+    }
+    if ((prm(31u) & 4u) != 0u) {
+        // 08: the normal for the filter's normal weight. The top byte is fixed at 0x40 so the stored bits are always an ordinary
+        // float (never NaN or denormal, which the card may not keep); 0 = no normal.
+        rexao_put(3u, gid.x, gid.y, bitcast<f32>(pack4x8unorm(vec4<f32>(n * 0.5 + 0.5, 64.0 / 255.0))));
     }
     if (prm(12u) == 4u) {
         // 05 normal view: packed into the occlusion plane, the filter is skipped for this view
@@ -342,11 +360,99 @@ fn rexao_main(@builtin(global_invocation_id) gid: vec3<u32>) {
     rexao_put(1u, gid.x, gid.y, compressed);
 }
 
+// 08: one cell's depth along the filter's axis (0 outside the picture or sky)
+fn rexao_axis_depth(x: i32, y: i32, hw: u32, hh: u32) -> f32 {
+    if (x < 0 || y < 0 || x >= i32(hw) || y >= i32(hh)) {
+        return 0.0;
+    }
+    return max(rexao_get(0u, u32(x), u32(y)), 0.0);
+}
+
+fn rexao_normal_at(hx: u32, hy: u32) -> vec4<f32> {
+    return unpack4x8unorm(bitcast<u32>(rexao_get(3u, hx, hy)));
+}
+
+// 08 (Lighting 06, fase 2): the bilateral filter with the experimental switches of prm 31-33 and 35. Never reached with all of them
+// zero, so the c13 filter below stays as it was.
+fn rexao_blur_x(gid: vec3<u32>, hw: u32, hh: u32) {
+    let down = prm(13u) != 0u;
+    let src = select(1u, 2u, down);
+    let dst = select(2u, 1u, down);
+    let dc = rexao_get(0u, gid.x, gid.y);
+    if (dc <= 0.0) {
+        rexao_put(dst, gid.x, gid.y, 1.0);
+        return;
+    }
+    let flags = prm(31u);
+    let sigma = select(2.5, rexao_f(32u), rexao_f(32u) > 0.0);
+    let reach = select(4, i32(prm(33u)), prm(33u) > 0u);
+    // bit 0: vertical taps in field rows, as many as across (the c13 counts them in displayed lines, so a field picture gets half)
+    let rows_v = down && (flags & 1u) == 0u;
+    let step = select(1, i32(prm(15u)), rows_v);
+    let extent = reach / step;
+    let limit = max(min(0.025 * dc, 0.75 * rexao_f(17u)) + 2.0 * rexao_depth_step(dc), 1e-6);
+    let cx = i32(gid.x);
+    let cy = i32(gid.y);
+    let ax = select(1, 0, down);
+    let ay = select(0, 1, down);
+    // bit 1: the centre's own plane along the axis (inverse depth is linear on a projected plane); minmod of the two one-sided
+    // slopes, so a crease or a silhouette next to the centre gives no slope and the test falls back to the plain depth difference
+    var slope = 0.0;
+    if ((flags & 2u) != 0u) {
+        let da = rexao_axis_depth(cx - ax, cy - ay, hw, hh);
+        let db = rexao_axis_depth(cx + ax, cy + ay, hw, hh);
+        let ic = 1.0 / dc;
+        if (da > 0.0 && db > 0.0 && abs(da - dc) <= 4.0 * limit && abs(db - dc) <= 4.0 * limit) {
+            let sa = ic - 1.0 / da;
+            let sb = 1.0 / db - ic;
+            slope = select(0.0, select(sb, sa, abs(sa) < abs(sb)), sa * sb > 0.0);
+        }
+    }
+    let use_normal = (flags & 4u) != 0u;
+    let nc = rexao_normal_at(gid.x, gid.y);
+    let npow = max(rexao_f(35u), 1.0);
+    var total = 0.0;
+    var weight = 0.0;
+    for (var t = -extent; t <= extent; t = t + 1) {
+        let x = cx + t * ax;
+        let y = cy + t * ay;
+        if (x < 0 || y < 0 || x >= i32(hw) || y >= i32(hh)) {
+            continue;
+        }
+        let di = rexao_get(0u, u32(x), u32(y));
+        if (di <= 0.0) {
+            continue;
+        }
+        let dist = f32(t * step);
+        let g = exp(-dist * dist / (2.0 * sigma * sigma));
+        var expected = dc;
+        if (slope != 0.0) {
+            let inv = 1.0 / dc + slope * f32(t);
+            expected = select(dc, 1.0 / inv, inv > 0.0);
+        }
+        var w = g * max(0.0, 1.0 - abs(di - expected) / limit);
+        if (use_normal && nc.w > 0.2) {
+            let ni = rexao_normal_at(u32(x), u32(y));
+            if (ni.w > 0.2) {
+                let c = dot(nc.xyz * 2.0 - 1.0, ni.xyz * 2.0 - 1.0);
+                w = w * pow(max(c, 0.0), npow);
+            }
+        }
+        total = total + rexao_get(src, u32(x), u32(y)) * w;
+        weight = weight + w;
+    }
+    rexao_put(dst, gid.x, gid.y, select(1.0, total / weight, weight > 1e-6));
+}
+
 @compute @workgroup_size(8, 8)
 fn rexao_blur(@builtin(global_invocation_id) gid: vec3<u32>) {
     let hw = prm(9u);
     let hh = prm(10u);
     if (gid.x >= hw || gid.y >= hh) {
+        return;
+    }
+    if (prm(31u) != 0u || prm(32u) != 0u || prm(33u) != 0u) {
+        rexao_blur_x(gid, hw, hh);
         return;
     }
     let down = prm(13u) != 0u;
@@ -385,6 +491,119 @@ fn rexao_blur(@builtin(global_invocation_id) gid: vec3<u32>) {
         weight = weight + w;
     }
     rexao_put(dst, gid.x, gid.y, select(1.0, total / weight, weight > 1e-6));
+}
+
+// 10 (REX-LIGHTING-10, ReX Temporal, rexao_temporal): runs after the last rexao_blur, only with prm 36 set. Reads the filtered AO
+// (plane 1), reprojects each half-resolution cell into the previous frame with the game camera's pose, blends it with the history
+// there (neighbourhood-clamped, depth-gated) and writes the result to plane 2, which rexao_apply then reads (prm 55). History
+// planes ping-pong: H holds f32(age) * 2 + ao (age 0..15, decode age = floor(v / 2)), Dp the cell's depth. Everything is half
+// resolution; the full-resolution upsample in rexao_apply is unchanged.
+fn rexao_temporal_cell(plane: u32, x: u32, y: u32) -> vec2<f32> {
+    let v = rexao_get(plane, x, y);
+    let age = floor(v * 0.5);
+    return vec2<f32>(age, v - 2.0 * age);
+}
+
+@compute @workgroup_size(8, 8)
+fn rexao_temporal(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let hw = prm(9u);
+    let hh = prm(10u);
+    if (gid.x >= hw || gid.y >= hh) {
+        return;
+    }
+    let out_plane = prm(55u);
+    let h_read = prm(56u);
+    let h_write = prm(57u);
+    let d_read = prm(58u);
+    let d_write = prm(59u);
+    let cur = rexao_get(1u, gid.x, gid.y);
+    let d = rexao_get(0u, gid.x, gid.y);
+    rexao_put(d_write, gid.x, gid.y, d);
+    if (d <= 0.0) {
+        rexao_put(out_plane, gid.x, gid.y, cur);
+        rexao_put(h_write, gid.x, gid.y, 1.0);  // age 0, unoccluded
+        rexao_put(d_write, gid.x, gid.y, REXAO_SKY);
+        return;
+    }
+    var age = 0.0;
+    var hist = cur;
+    var found = false;
+    if (prm(54u) != 0u) {
+        // the cell's view-space position with the field phase taken out (the picture's y includes phi), then into the previous frame
+        var v = rexao_pos(f32(gid.x), f32(gid.y), d);
+        v.y = v.y - rexao_f(38u) / rexao_f(62u) * d;
+        let vp = vec3<f32>(dot(vec3<f32>(rexao_f(40u), rexao_f(41u), rexao_f(42u)), v) + rexao_f(49u),
+                           dot(vec3<f32>(rexao_f(43u), rexao_f(44u), rexao_f(45u)), v) + rexao_f(50u),
+                           dot(vec3<f32>(rexao_f(46u), rexao_f(47u), rexao_f(48u)), v) + rexao_f(51u));
+        if (vp.z > 1e-3) {
+            let s = f32(SCALE);
+            let xp = f32(prm(7u)) * 0.5 + rexao_f(52u) * vp.x / vp.z;
+            let yp = f32(prm(8u)) * 0.5 + rexao_f(53u) * vp.y / vp.z + rexao_f(39u);
+            let hx = (xp * s - 1.0) * 0.5;
+            let hy = (yp * s - 1.0) * 0.5;
+            if (hx >= 0.0 && hy >= 0.0 && hx <= f32(hw - 1u) && hy <= f32(hh - 1u)) {
+                let x0 = u32(hx);
+                let y0 = u32(hy);
+                let x1 = min(x0 + 1u, hw - 1u);
+                let y1 = min(y0 + 1u, hh - 1u);
+                let ax = hx - f32(x0);
+                let ay = hy - f32(y0);
+                let tol = max(rexao_f(61u) * vp.z, 2.0 * rexao_depth_step(vp.z));
+                var total = 0.0;
+                var weight = 0.0;
+                var youngest = 15.0;
+                for (var j = 0u; j < 4u; j = j + 1u) {
+                    let qx = select(x0, x1, (j & 1u) != 0u);
+                    let qy = select(y0, y1, (j & 2u) != 0u);
+                    let bw = select(1.0 - ax, ax, (j & 1u) != 0u) * select(1.0 - ay, ay, (j & 2u) != 0u);
+                    let dq = rexao_get(d_read, qx, qy);
+                    if (dq <= 0.0 || abs(dq - vp.z) >= tol) {
+                        continue;
+                    }
+                    let e = rexao_temporal_cell(h_read, qx, qy);
+                    total = total + e.y * bw;
+                    weight = weight + bw;
+                    youngest = min(youngest, e.x);
+                }
+                if (weight >= 0.25) {
+                    found = true;
+                    hist = total / weight;
+                    age = youngest;
+                }
+            }
+        }
+    }
+    var ao = cur;
+    if (found) {
+        // clamp the history to the current 3 x 3 neighbourhood, so what the scene no longer shows cannot ghost; outside it, restart
+        var mn = cur;
+        var mx = cur;
+        for (var dy = -1; dy <= 1; dy = dy + 1) {
+            for (var dx = -1; dx <= 1; dx = dx + 1) {
+                let nx = clamp(i32(gid.x) + dx, 0, i32(hw) - 1);
+                let ny = clamp(i32(gid.y) + dy, 0, i32(hh) - 1);
+                let n = rexao_get(1u, u32(nx), u32(ny));
+                mn = min(mn, n);
+                mx = max(mx, n);
+            }
+        }
+        let margin = rexao_f(60u);
+        // prm 63 (REX_AO_TEMPORAL_CLAMP): 0 keep the clamped history and its age (the usual TAA rule), 1 restart the age where the clamp
+        // cut (the first 06b build: with this noisy AO it threw the history away almost everywhere), 2 no clamp
+        let mode = prm(63u) & 3u;
+        let clamped = select(clamp(hist, mn - margin, mx + margin), hist, mode == 2u);
+        if (mode == 1u && clamped != hist) {
+            age = 0.0;
+        }
+        let alpha = max(1.0 / (age + 1.0), rexao_f(37u));
+        ao = mix(clamped, cur, alpha);
+    }
+    ao = clamp(ao, 0.0, 1.0);
+    let stored_age = select(0.0, min(age + 1.0, 15.0), prm(54u) != 0u);
+    // prm 63 bit 4 (REX_AO_TEMPORAL_VIEW=age, diagnostic): the picture shows the history's age instead (darker = older; 0 = rejected)
+    rexao_put(out_plane, gid.x, gid.y, select(ao, 1.0 - stored_age / 15.0 * 0.9, (prm(63u) & 16u) != 0u));
+    // a discarded history (prm 54 = 0) stores age 0; a rejected cell or a matched one stores min(age + 1, 15)
+    rexao_put(h_write, gid.x, gid.y, stored_age * 2.0 + ao);
 }
 
 fn rexao_half_coord(pixel: u32, size: u32) -> f32 {
@@ -454,7 +673,52 @@ fn rexao_apply(@builtin(global_invocation_id) gid: vec3<u32>) {
     }
 
     var ao = 1.0;
-    if (d > 0.0) {
+    // 10: with ReX Temporal the AO to read is in the plane of prm 55 (2); 0 keeps plane 1, as before
+    let ao_plane = select(1u, prm(55u), prm(55u) != 0u);
+    if (d > 0.0 && prm(34u) == 1u) {
+        // 08 upsample mode 1: the same four cells and weights, normalised by the weight that matched (no fade towards unoccluded
+        // where a silhouette leaves few matching cells, which flickers as the edge moves); with no match at all, the cell nearest
+        // in depth if it is within reach, else unoccluded.
+        let hx = rexao_half_coord(gid.x, sw);
+        let hy = rexao_half_coord(gid.y, sh);
+        let x0 = u32(hx);
+        let y0 = u32(hy);
+        let x1 = min(x0 + 1u, prm(9u) - 1u);
+        let y1 = min(y0 + 1u, prm(10u) - 1u);
+        let ax = clamp(hx - f32(x0), 0.0, 1.0);
+        let ay = clamp(hy - f32(y0), 0.0, 1.0);
+        var total = 0.0;
+        var weight = 0.0;
+        var nearest = 1e30;
+        var nearest_occ = 0.0;
+        let limit = max(min(0.02 * d, 0.5 * rexao_f(17u)) + 2.0 * rexao_depth_step(d), 1e-6);
+        for (var j = 0u; j < 4u; j = j + 1u) {
+            let qx = select(x0, x1, (j & 1u) != 0u);
+            let qy = select(y0, y1, (j & 2u) != 0u);
+            let bw = max(select(1.0 - ax, ax, (j & 1u) != 0u) * select(1.0 - ay, ay, (j & 2u) != 0u), 1e-3);
+            let dq = rexao_get(0u, qx, qy);
+            if (dq <= 0.0) {
+                continue;
+            }
+            let gap = abs(dq - d);
+            let occ = 1.0 - rexao_get(ao_plane, qx, qy);
+            if (gap < nearest) {
+                nearest = gap;
+                nearest_occ = occ;
+            }
+            let w = bw * max(0.0, 1.0 - gap / limit);
+            total = total + occ * w;
+            weight = weight + w;
+        }
+        var occ = 0.0;
+        if (weight > 1e-4) {
+            occ = total / weight;
+        } else if (nearest <= 2.0 * limit) {
+            occ = nearest_occ;
+        }
+        let fade = 1.0 - smoothstep(rexao_f(21u), rexao_f(22u), d);
+        ao = 1.0 - occ * rexao_f(18u) * fade;
+    } else if (d > 0.0) {
         // Upsample around the centre of each depth cell, guided by the full-resolution surface.
         let hx = rexao_half_coord(gid.x, sw);
         let hy = rexao_half_coord(gid.y, sh);
@@ -476,7 +740,7 @@ fn rexao_apply(@builtin(global_invocation_id) gid: vec3<u32>) {
                 continue;
             }
             let w = bw * max(0.0, 1.0 - abs(dq - d) / limit);
-            total = total + (1.0 - rexao_get(1u, qx, qy)) * w;
+            total = total + (1.0 - rexao_get(ao_plane, qx, qy)) * w;
             weight = weight + w;
         }
         // Fade to unoccluded if the matching half-resolution footprint is too small to trust.

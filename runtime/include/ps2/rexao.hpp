@@ -16,6 +16,7 @@ struct Settings {
     int intensity = 65;   // percent, 0..100 (how dark a fully occluded spot gets); 65 since REX-LIGHTING-05 (50 before)
     int radius = 100;     // percent of the base radius, 25..400
     Debug debug = Debug::none;
+    bool temporal = false;  // REX-LIGHTING-15: ReX Temporal (F1 "Filtragem temporal"; REX_AO_TEMPORAL=0|1 wins)
 };
 
 // Limits the menu and the settings file clamp to.

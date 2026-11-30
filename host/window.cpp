@@ -163,6 +163,12 @@ ps2::rexao::Debug ao_debug_now(const rexsettings::Preferences &p) {
     if (env == "ao") return ps2::rexao::Debug::ao;
     return ps2::rexao::Debug::none;
 }
+// REX-LIGHTING-15: REX_AO_TEMPORAL=0|1 (diagnostics) wins over ao_temporal and locks the F1 row, like REX_AO.
+bool ao_temporal_locked() { return !ps2::os::env("REX_AO_TEMPORAL").empty(); }
+bool ao_temporal_now(const rexsettings::Preferences &p) {
+    const std::string env = ps2::os::env("REX_AO_TEMPORAL");
+    return env.empty() ? p.ao_temporal : env == "1";
+}
 
 void apply_lighting() {
     ps2::rexao::Settings s;
@@ -171,6 +177,7 @@ void apply_lighting() {
     s.intensity = g_settings.ao_intensity;
     s.radius = g_settings.ao_radius;
     s.debug = ao_debug_now(g_settings);
+    s.temporal = ao_temporal_now(g_settings);
     ps2::rexao::set(ps2::rexao::clamp(s));
 }
 
@@ -1328,8 +1335,12 @@ quickmenu::View menu_view(int w, int h) {
             v.rows.push_back({Command::ao_debug, "Depuração de luz", kAoDebugLabels[static_cast<int>(ao_debug_now(g_draft))],
                               ao_debug_locked() ? "Controlada por REX_AO_DEBUG." : "Mostra a profundidade ou só a oclusão, para diagnóstico.",
                               true, g_gpu_present && !ao_debug_locked()});
+            v.rows.push_back({Command::ao_temporal, "Filtragem temporal", ao_temporal_now(g_draft) ? "Ligada" : "Desligada",
+                              ao_temporal_locked() ? "Controlada por REX_AO_TEMPORAL." :
+                              "Experimental. Combina a oclusão com a dos quadros anteriores: menos cintilação, sobretudo parado.",
+                              true, g_gpu_present && ao_on && !ao_temporal_locked()});
             v.rows.push_back({Command::reset_lighting, "Restaurar padrões da iluminação", "",
-                              "Volta as cinco opções de iluminação aos padrões. Use Aplicar para salvar.", false, true});
+                              "Volta as seis opções de iluminação aos padrões. Use Aplicar para salvar.", false, true});
         }
         break;
     }
@@ -1677,6 +1688,7 @@ void menu_command(quickmenu::Selection choice) {
     case Command::ao_debug:
         g_draft.ao_debug = static_cast<ps2::rexao::Debug>((static_cast<int>(g_draft.ao_debug) + step + 3) % 3);
         break;
+    case Command::ao_temporal: g_draft.ao_temporal = !g_draft.ao_temporal; break;
     case Command::reset_lighting: {
         const ps2::rexao::Settings d;
         g_draft.ao_mode = d.mode;
@@ -1684,6 +1696,7 @@ void menu_command(quickmenu::Selection choice) {
         g_draft.ao_intensity = d.intensity;
         g_draft.ao_radius = d.radius;
         g_draft.ao_debug = d.debug;
+        g_draft.ao_temporal = d.temporal;
         g_key_note = "Padrões da iluminação selecionados. Use Aplicar para salvar.";
         break;
     }
