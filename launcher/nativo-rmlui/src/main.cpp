@@ -210,7 +210,11 @@ void atualizar_estado() {
 // não o desfaz).
 std::map<std::string, std::string> g_config_pendente;
 int g_config_pedidos = 0;
+// REX-NATIVE-09: com o rex-settings.ini ilegível (legivel=false do backend) nada é gravado; volta ao normal quando ele fica legível
+bool config_ilegivel() { const json::Valor& l = g_E["config"]["legivel"]; return !l.nulo() && !l.verdade(); }
+const char* const DESCONHECIDO = "?";  // valor da opção "Valor desconhecido", nunca gravado
 void gravar_config(const std::string& chave, const std::string& valor) {
+    if (config_ilegivel() || valor == DESCONHECIDO) return;
     auto it = g_config_pendente.find(chave);
     if (it != g_config_pendente.end() && it->second == valor) return;
     g_config_pendente[chave] = valor;
@@ -505,7 +509,7 @@ std::string ou_traco(const json::Valor& v) { return v.str().empty() ? "—" : v.
 
 void render_config() {
     const json::Valor &c = g_E["config"], &v = c["valores"], &esq = c["esquema"];
-    const bool rodando = g_E["jogo"]["rodando"].verdade();
+    const bool rodando = g_E["jogo"]["rodando"].verdade(), ilegivel = config_ilegivel(), travado = rodando || ilegivel;
     g_render = true;  // as mudanças feitas aqui não gravam nada
     if (!g_config_montada && !esq.nulo()) {  // linhas editáveis montadas uma vez: o seletor aberto sobrevive às atualizações
         std::string r;
@@ -533,19 +537,27 @@ void render_config() {
         const auto pend = g_config_pendente.find(k);
         const std::string val = pend != g_config_pendente.end() ? pend->second : v[k].str();
         if (auto* s = dynamic_cast<Rml::ElementFormControlSelect*>(e)) {
-            std::string x = val;
+            // .ini ilegível: "Valor desconhecido" em vez da primeira opção (que parecia o valor real); some quando volta a ler
+            int desc = -1;
+            for (int i = 0; i < s->GetNumOptions(); ++i)
+                if (s->GetOption(i)->GetAttribute<Rml::String>("value", "") == DESCONHECIDO) desc = i;
+            if (ilegivel && desc < 0) s->Add("Valor desconhecido", DESCONHECIDO);
+            if (!ilegivel && desc >= 0) s->Remove(desc);
+            std::string x = ilegivel ? std::string(DESCONHECIDO) : val;
             if (x.empty()) x = k == "language" ? "english" : s->GetOption(0) ? s->GetOption(0)->GetAttribute<Rml::String>("value", "") : "";
+            if (ilegivel && s->IsSelectBoxVisible()) s->CancelSelectBox();
             if (!s->IsSelectBoxVisible() && s->GetValue() != x) s->SetValue(x);
-            s->SetClass("desabilitado", rodando);
-            if (rodando) s->SetAttribute("disabled", "");
+            s->SetClass("desabilitado", travado);
+            if (travado) s->SetAttribute("disabled", "");
             else s->RemoveAttribute("disabled");
         } else if (e->IsClassSet("chave")) {
-            e->SetClass("ligada", k == "sync" ? val != "immediate" : val == e->GetAttribute<Rml::String>("data-on", ""));
-            e->SetClass("desabilitada", rodando);
+            e->SetClass("ligada", !ilegivel && (k == "sync" ? val != "immediate" : val == e->GetAttribute<Rml::String>("data-on", "")));
+            e->SetClass("desabilitada", travado);
         }
     }
     g_render = false;
-    texto("g-ini", c["arquivo"].str().empty() ? "rex-settings.ini" : c["arquivo"].str());
+    // REX-NATIVE-05: um rex-settings.ini ilegível (ACL) não derruba o estado; o caminho vem com o aviso do backend
+    texto("g-ini", (c["arquivo"].str().empty() ? "rex-settings.ini" : c["arquivo"].str()) + (c["aviso"].str().empty() ? "" : " — " + c["aviso"].str()));
     std::string r;
     for (const char* k : SO_F1)
         if (!esq[k].nulo() && !esq[k]["editavel"].verdade())
@@ -1063,6 +1075,20 @@ std::string teste_caixa(const char* id) {
     return "[" + num(p.x, 1) + "," + num(p.y, 1) + "," + num(t.x, 1) + "," + num(t.y, 1) + "]";
 }
 std::string teste_html(const char* id) { return json::aspas(el(id) ? el(id)->GetInnerRML() : ""); }
+std::string teste_config() {  // REX-NATIVE-09: valor mostrado e trava de cada controle de configuração
+    Rml::ElementList cs;
+    g.doc->QuerySelectorAll(cs, "[data-chave]");
+    std::string r;
+    for (auto* e : cs) {
+        auto* s = dynamic_cast<Rml::ElementFormControlSelect*>(e);
+        auto* o = s && s->GetSelection() >= 0 ? s->GetOption(s->GetSelection()) : nullptr;
+        r += (r.empty() ? "{" : ",{") + std::string("\"chave\":") + json::aspas(e->GetAttribute<Rml::String>("data-chave", "")) +
+             ",\"valor\":" + json::aspas(s ? s->GetValue() : e->IsClassSet("ligada") ? "on" : "off") +
+             ",\"texto\":" + json::aspas(o ? o->GetInnerRML() : "") +
+             ",\"travado\":" + (e->HasAttribute("disabled") || e->IsClassSet("desabilitada") ? "true" : "false") + "}";
+    }
+    return "[" + r + "]";
+}
 std::string teste_estado() {
     int w = 0, h = 0;
     SDL_GetWindowSizeInPixels(g.janela, &w, &h);
@@ -1083,6 +1109,7 @@ std::string teste_estado() {
            ",\"hover_no_alvo\":" + sn(g_teste_alvo && g.ctx->GetHoverElement() && g.doc->Contains(g_teste_alvo) &&
                                       (g_teste_alvo == g.ctx->GetHoverElement() || g_teste_alvo->Contains(g.ctx->GetHoverElement()))) +
            ",\"config_pedidos\":" + std::to_string(g_config_pedidos) + ",\"cancelando\":" + sn(g_cancelando) + ",\"inst_estado\":" + teste_html("j-inst-estado") +
+           ",\"g_ini\":" + teste_html("g-ini") + ",\"config\":" + teste_config() +
            ",\"E\":" + (g_estado ? json::escrever(g_E) : std::string("null")) + "}";
 }
 void teste_visiveis(const std::string& sel, Rml::ElementList& out) {

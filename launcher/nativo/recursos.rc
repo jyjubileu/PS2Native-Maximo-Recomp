@@ -4,8 +4,8 @@
 1 24 "MaximoReX-Launcher.manifest"
 
 VS_VERSION_INFO VERSIONINFO
-FILEVERSION 0,3,2,0
-PRODUCTVERSION 0,3,2,0
+FILEVERSION 0,4,0,0
+PRODUCTVERSION 0,4,0,0
 FILEOS VOS_NT_WINDOWS32
 FILETYPE VFT_APP
 BEGIN
@@ -15,9 +15,9 @@ BEGIN
     BEGIN
       VALUE "CompanyName", "Maximo ReX"
       VALUE "FileDescription", "Maximo ReX Launcher"
-      VALUE "FileVersion", "0.3.2"
+      VALUE "FileVersion", "0.4.0"
       VALUE "ProductName", "Maximo ReX Launcher"
-      VALUE "ProductVersion", "0.3.2 experimental"
+      VALUE "ProductVersion", "0.4.0 experimental"
       VALUE "OriginalFilename", "MaximoReX-Launcher.exe"
     END
   END

@@ -59,6 +59,8 @@ __pycache__/
 *.webp
 *.mp4
 *.webm
+# REX-NATIVE-09: a folha de ícones aprovada do ReX Native (reproduzível por launcher/ui-rml/ferramentas/gerar_icones.py)
+!launcher/ui-rml/icones.png
 *.avi
 *.mkv
 

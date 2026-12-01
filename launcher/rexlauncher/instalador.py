@@ -204,7 +204,7 @@ class Trabalho:
                 if not pronto_bm:
                     self._passo("extrair")
                     cmd = [rec["python"], "-X", "utf8", "-I", "-B", rec["build_maximo"], "--profile", "unified",
-                           "--disc", caminho_iso, "--work", build, "--jobs", str(max(2, os.cpu_count() or 4)),
+                           "--disc", caminho_iso, "--work", build, "--jobs", str(_jobs()),
                            "--cxx", rec["clang"], "--cmake", rec["cmake"], "--ninja", rec["ninja"],
                            "--pnach", rec["pnach"], "--section", "Widescreen 16:9"]
                     for s in rec["seeds"]:
@@ -314,6 +314,12 @@ def _salvar_estado(d: Path, estado: dict) -> None:
     tmp = d / (ESTADO_ARQ + ".tmp")
     tmp.write_text(json.dumps(estado, ensure_ascii=False, indent=2), encoding="utf-8")
     tmp.replace(d / ESTADO_ARQ)
+
+
+def _jobs() -> int:
+    """Compiladores simultâneos: REX_JOBS (inteiro >= 1) se definido e válido; senão max(2, CPUs), como antes (REX-NATIVE-08)."""
+    v = os.environ.get("REX_JOBS", "").strip()
+    return int(v) if v.isdigit() and int(v) >= 1 else max(2, os.cpu_count() or 4)
 
 
 def _ambiente_build(rec: dict) -> dict:

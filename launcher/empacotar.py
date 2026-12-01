@@ -22,6 +22,7 @@ from pathlib import Path
 
 AQUI = Path(__file__).resolve().parent
 FERRAMENTAS = ("python", "llvm-mingw", "cmake", "ninja")
+ASSETS_NATIVO = ("inicio.rml", "rex.rcss", "icones.rcss", "icones.png")  # ui-rml/ lido pelo MaximoReX-Native.exe
 IGNORAR_LAUNCHER = shutil.ignore_patterns("data", "__pycache__", "empacotar.py", "testes", "nativo", "nativo-rmlui", "ferramentas",
                                           "*.pyc")
 WEBVIEW2_SDK = "toolchain/webview2-sdk/1.0.4370.26/pacote"  # Microsoft.Web.WebView2 do nuget.org (REX-LAUNCHER-NATIVE-01)
@@ -54,6 +55,12 @@ def main() -> int:
     bancada, saida = a.bancada.resolve(), a.saida.resolve()
     if saida.exists():
         sys.exit(f"A pasta de saída já existe: {saida}")
+    # REX-NATIVE-08/09: a proto-05 saiu sem o icones.png; os assets da interface RML são obrigatórios (teste_assets_empacotador.py)
+    if a.host == "nativo":
+        faltam = [n for n in ASSETS_NATIVO if not (AQUI / "ui-rml" / n).is_file()]
+        if faltam:
+            sys.exit(f"Faltam em {AQUI / 'ui-rml'}: {', '.join(faltam)} (icones.png: ui-rml/ferramentas/gerar_icones.py); "
+                     "nada foi empacotado")
     sys.path.insert(0, str(AQUI))
     from rexlauncher import ambiente  # noqa: E402
 
@@ -79,7 +86,9 @@ def main() -> int:
 
     for nome in FERRAMENTAS:
         log(f"ferramenta: {nome}")
-        shutil.copytree(bancada / "toolchain" / nome, saida / "ferramentas" / nome)
+        # REX-NATIVE-08: a toolchain da bancada pode ter caches criados depois (REX-NATIVE-07 §2)
+        shutil.copytree(bancada / "toolchain" / nome, saida / "ferramentas" / nome,
+                        ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
 
     log("launcher")
     ignorar = IGNORAR_LAUNCHER
@@ -108,10 +117,15 @@ def host_nativo(bancada: Path, saida: Path) -> None:
     tc = bancada / "toolchain"
     env = dict(os.environ, PATH=os.pathsep.join([str(tc / "llvm-mingw" / "bin"), str(tc / "cmake" / "bin"), str(tc / "ninja"),
                                                   os.environ.get("PATH", "")]))
-    subprocess.run([str(tc / "cmake" / "bin" / "cmake.exe"), "-S", str(AQUI / "nativo-rmlui"), "-B", str(compilado), "-G", "Ninja",
-                    "-DCMAKE_BUILD_TYPE=Release", "-DCMAKE_CXX_COMPILER=clang++", f"-DREX_DEPS={deps}"], check=True, env=env,
-                   stdout=subprocess.DEVNULL)
-    subprocess.run([str(tc / "cmake" / "bin" / "cmake.exe"), "--build", str(compilado)], check=True, env=env, stdout=subprocess.DEVNULL)
+    # REX-NATIVE-08: a saída do compilador fica em <saida>\..\<nome>-compilacao.log (fora da distribuição e do manifesto)
+    registro = saida.with_name(saida.name + "-compilacao.log")
+    log(f"saída do compilador: {registro}")
+    with open(registro, "wb") as f:
+        subprocess.run([str(tc / "cmake" / "bin" / "cmake.exe"), "-S", str(AQUI / "nativo-rmlui"), "-B", str(compilado), "-G", "Ninja",
+                        "-DCMAKE_BUILD_TYPE=Release", "-DCMAKE_CXX_COMPILER=clang++", f"-DREX_DEPS={deps}"], check=True, env=env,
+                       stdout=f, stderr=subprocess.STDOUT)
+        subprocess.run([str(tc / "cmake" / "bin" / "cmake.exe"), "--build", str(compilado)], check=True, env=env,
+                       stdout=f, stderr=subprocess.STDOUT)
     shutil.copy2(compilado / "MaximoReX-Native.exe", saida / "MaximoReX-Native.exe")
     shutil.copy2(deps / "sdl3/SDL3-3.4.20/x86_64-w64-mingw32/bin/SDL3.dll", saida / "SDL3.dll")
     lic = saida / "licencas"

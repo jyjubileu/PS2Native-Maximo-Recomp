@@ -2,7 +2,10 @@
 aprovada (ui/index.html), para o RmlUi, que não desenha SVG sem plugin. A cor vem depois, pelo image-color do RCSS.
 
 Rasteriza com o Microsoft Edge em modo headless (perfil temporário; não toca no Edge do usuário).
-uso: python gerar_icones.py
+Origem e licença: os desenhos são os <symbol> SVG feitos para o próprio launcher (ui/index.html, mais EXTRA abaixo), sem
+biblioteca de ícones de terceiros; mesma licença do projeto. A folha aprovada (proto-04/05-b) tem SHA-256
+00F5DA3ADCAF6C9BAC8A28D2031D0F531603E1B4BAE7D92260D982BBBEF8B3C2 e fica no Git (REX-NATIVE-09).
+uso: python gerar_icones.py [pasta de saída]   (padrão: ui-rml/, que sobrescreve a folha aprovada)
 """
 import re
 import shutil
@@ -13,7 +16,8 @@ from pathlib import Path
 
 RAIZ = Path(__file__).resolve().parents[2]          # launcher/
 HTML = RAIZ / "ui" / "index.html"
-SAIDA = RAIZ / "ui-rml" / "icones.png"
+DESTINO = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else RAIZ / "ui-rml"  # outra pasta: conferir a reprodução
+SAIDA = DESTINO / "icones.png"
 LADO = 64
 # ícones da janela (inline no index.html, sem <symbol>) e a seta do <select> (data URI no CSS)
 EXTRA = {
@@ -33,6 +37,7 @@ def edge():
 
 
 def main():
+    DESTINO.mkdir(parents=True, exist_ok=True)
     texto = HTML.read_text(encoding="utf-8")
     simbolos = [(m.group(1), m.group(2), m.group(3)) for m in
                 re.finditer(r'<symbol id="i-([\w-]+)" viewBox="([^"]+)">(.*?)</symbol>', texto, re.S)]
@@ -53,7 +58,7 @@ def main():
         shutil.rmtree(tmp, ignore_errors=True)
     # @spritesheet para o RCSS
     linhas = [f"\t\ti-{nome}: {i * LADO}px 0px {LADO}px {LADO}px;" for i, (nome, _, _) in enumerate(simbolos)]
-    (RAIZ / "ui-rml" / "icones.rcss").write_text(
+    (DESTINO / "icones.rcss").write_text(
         "/* Gerado por ferramentas/gerar_icones.py a partir dos <symbol> de ui/index.html. Não editar à mão. */\n"
         "@spritesheet icones\n{\n\tsrc: icones.png;\n" + "\n".join(linhas) + "\n}\n", encoding="utf-8")
     print(f"{len(simbolos)} ícones -> {SAIDA}")

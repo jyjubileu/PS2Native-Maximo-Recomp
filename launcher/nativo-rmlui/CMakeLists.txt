@@ -3,7 +3,7 @@
 #   cmake -S launcher\nativo-rmlui -B <build> -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=clang++
 #         -DREX_DEPS=C:\MaximoRex-Fenix\toolchain\native-ui
 cmake_minimum_required(VERSION 3.20)
-project(MaximoReXNative CXX)
+project(MaximoReXNative CXX RC)  # RC: recursos.rc (versão do exe, REX-NATIVE-09)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
@@ -17,6 +17,7 @@ set(RML_BACKENDS "${REX_DEPS}/rmlui-src/RmlUi-6.3/Backends")
 
 add_executable(MaximoReX-Native WIN32
     src/main.cpp
+    recursos.rc
     "${RML_BACKENDS}/RmlUi_Platform_SDL.cpp"
     "${RML_BACKENDS}/RmlUi_Renderer_GL3.cpp")
 target_include_directories(MaximoReX-Native PRIVATE "${REX_DEPS}/rmlui/include" "${RML_BACKENDS}")
