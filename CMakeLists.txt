@@ -80,6 +80,8 @@ else()
         runtime/src/memory.cpp
         runtime/src/os.cpp
         runtime/src/dispatch.cpp
+        runtime/src/interp.cpp
+        recomp/r5900.cpp
         runtime/src/system.cpp
         runtime/src/rexao_settings.cpp
         runtime/src/kernel.cpp
@@ -113,6 +115,8 @@ else()
         runtime/src/iop/sif.cpp
         runtime/src/iop/cdvdfsv.cpp)
     target_compile_options(ps2runtime PRIVATE -Wall -Wextra)
+    # the interpreter (runtime/src/interp.cpp) decodes with the recompiler's tables
+    target_include_directories(ps2runtime PRIVATE recomp)
     if(NOT EMSCRIPTEN)
         # Vector programs the build does not know are compiled while the game runs (runtime/src/vu_live.cpp, docs/vu-live.md): the
         # generator is the one of the vurecomp tool, and the headers its output includes are embedded in the runner.
@@ -120,8 +124,7 @@ else()
         # Main processor code that the build does not know is translated, compiled and loaded while the game runs too
         # (runtime/src/ee_live.cpp, docs/ee-live.md): the translator is the one of the eerecomp tool, and the headers its output includes
         # are embedded in the runner as well.
-        target_sources(ps2runtime PRIVATE recomp/eerecomp_gen.cpp recomp/codegen.cpp recomp/analysis.cpp recomp/r5900.cpp recomp/elf.cpp recomp/snr2.cpp)
-        target_include_directories(ps2runtime PRIVATE recomp)
+        target_sources(ps2runtime PRIVATE recomp/eerecomp_gen.cpp recomp/codegen.cpp recomp/analysis.cpp recomp/elf.cpp recomp/snr2.cpp)
         foreach(entry "cpu:Cpu" "fpu:Fpu" "vu:Vu" "vu_ops:VuOps" "memory:Memory" "mmi:Mmi" "generated:Generated" "ee_live_abi:EeLiveAbi")
             string(REPLACE ":" ";" pair "${entry}")
             list(GET pair 0 hdr)
@@ -164,6 +167,9 @@ if(NOT EMSCRIPTEN)
     # which graphics chips get the draw program without wgpu's run-time checks by default (no game, no graphics): ninja ps2trustedtest
     add_executable(ps2trustedtest EXCLUDE_FROM_ALL tests/trusted_shader.cpp)
     target_include_directories(ps2trustedtest PRIVATE runtime/src)
+    # the home folder shown as ~ in logs and reports (runtime/include/ps2/hide_home.hpp), no game and no runtime: ninja ps2hidehometest
+    add_executable(ps2hidehometest EXCLUDE_FROM_ALL tests/hide_home.cpp)
+    target_include_directories(ps2hidehometest PRIVATE runtime/include)
     # the picture pace's hold (runtime/include/ps2/pace.hpp) with made-up games, no game and no runtime needed: ninja ps2pacetest
     add_executable(ps2pacetest EXCLUDE_FROM_ALL tests/pace.cpp)
     target_include_directories(ps2pacetest PRIVATE runtime/include)
