@@ -231,7 +231,7 @@ if(EMSCRIPTEN OR EXISTS "${PS2_WGPU_DIR}/lib/libwgpu_native.a")
                 DEPENDS "${source}" cmake/embed.cmake)
             list(APPEND PS2_SMAA_LUTS "${output}")
         endforeach()
-        target_sources(ps2runtime PRIVATE runtime/src/gs/gpu/gpu.cpp runtime/src/gs/gpu/tiles.cpp runtime/src/gs/gpu/postaa.cpp
+        target_sources(ps2runtime PRIVATE runtime/src/gs/gpu/gpu.cpp runtime/src/gs/gpu/texrep.cpp runtime/src/gs/gpu/tiles.cpp runtime/src/gs/gpu/postaa.cpp
             runtime/src/gs/gpu/rexao.cpp "${PS2_REXAO_WGSL}"
             "${PS2_GS_WGSL}" "${PS2_BLIT_WGSL}" "${PS2_AA_WGSL}" ${PS2_SMAA_LUTS} ${PS2_HW_SOURCES})
     endif()
@@ -319,6 +319,9 @@ if(NOT EMSCRIPTEN)
     # the decode cache's blocks (runtime/src/gs/gpu/gpu.cpp, for_cells) against the drawing program's address tables, no game needed: ninja ps2decodecachetest
     add_executable(ps2decodecachetest EXCLUDE_FROM_ALL tests/decode_cache.cpp)
     target_link_libraries(ps2decodecachetest PRIVATE ps2runtime)
+    # the PCSX2-compatible texture identity (runtime/src/gs/gpu/texrep.cpp: names, XXH3 blocks, stale bits, resampling), no game needed: ninja ps2texreptest
+    add_executable(ps2texreptest EXCLUDE_FROM_ALL tests/texrep_test.cpp)
+    target_link_libraries(ps2texreptest PRIVATE ps2runtime)
     # the triangle set-up of the drawing thread (vectors, runtime/src/gs/gpu/setup.hpp) against the scalar arithmetic, bit for bit,
     # no game needed: ninja ps2drawsetuptest
     add_executable(ps2drawsetuptest EXCLUDE_FROM_ALL tests/draw_setup.cpp)

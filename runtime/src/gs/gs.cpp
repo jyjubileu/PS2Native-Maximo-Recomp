@@ -7,6 +7,7 @@
 #include "../kernel.hpp"
 #ifdef PS2_GPU
 #include "gpu/gpu.hpp"
+#include "gpu/texrep.hpp"
 #endif
 
 #include "ps2/hitch.hpp"
@@ -58,6 +59,11 @@ constexpr std::uint64_t kFinishDelay = 1000; // EE cycles from the FINISH write 
 #ifdef PS2_GPU
 bool gpu_on() { return gpu::mode() != gpu::Mode::off; }
 bool cpu_raster() { return gpu::mode() != gpu::Mode::primary; }
+// The CPU copy of graphics memory and of the palette (g_memory, g_state.clut) is kept when the CPU draws, or when a PCSX2-style texture pack
+// is in use (gpu::tex_shadow): then uploads, palette loads and local copies are replayed on it, and texrep is told about the writes the
+// GPU makes that it cannot replay (draws, depth restores) and about the downloads that make it exact. Otherwise nothing of this runs.
+bool cpu_memory() { return gpu::mode() != gpu::Mode::primary || gpu::tex_shadow(); }
+bool shadow() { return gpu::tex_shadow(); }
 // REX-LIGHTING-05: the main camera's projection (SLES_517.59, object at 0x313770: fx, fy, centre x/y, Z offset, Z constant;
 // ReverseEngineering\Lighting\CAMERA-PROJECAO.md). Read only, on the emulation thread at the vblank, so it is never torn by the
 // game's own writes, and handed to the renderer in order with the frame's drawing. The renderer checks the values (gpu::camera).
@@ -71,6 +77,8 @@ void camera_projection(float out[gpu::kCameraValues]) {
 #else
 constexpr bool gpu_on() { return false; }
 constexpr bool cpu_raster() { return true; }
+constexpr bool cpu_memory() { return true; }
+constexpr bool shadow() { return false; }
 #endif
 
 bool trace_display() {
@@ -291,10 +299,12 @@ void download_source(const State &s) {
     g_transfer_stale = false;
     if (!w || !h || x + w > 2048 || y + h > 2048 || end > kMemorySize) {
         gpu::download(g_memory);
+        if (shadow()) texrep::exact(0, kMemorySize);
         return;
     }
     const std::pair<std::uint32_t, std::uint32_t> range{first, end - first};
-    if (queue::active() && std::find(g_seen_ranges.begin(), g_seen_ranges.end(), range) != g_seen_ranges.end()) {
+    // with the shadow on the copy is never async: a late collect_download would put old GPU bytes over an upload made after it (E4a V0)
+    if (!shadow() && queue::active() && std::find(g_seen_ranges.begin(), g_seen_ranges.end(), range) != g_seen_ranges.end()) {
         gpu::download_async(g_memory, first, end - first, g_transfer_serial);
         g_transfer_stale = true;
         g_stale_first = first;
@@ -302,6 +312,7 @@ void download_source(const State &s) {
         return;
     }
     gpu::download(g_memory, first, end - first);
+    if (shadow()) texrep::exact(first, end - first);
     g_seen_ranges.push_back(range);
     if (g_seen_ranges.size() > 8) g_seen_ranges.erase(g_seen_ranges.begin());
 }
@@ -328,7 +339,12 @@ void transfer_pixel(std::uint32_t value) {
     write_pixel(dpsm, dbp, dbw, (dsax + g_transfer.x) & 0x7FFu, (dsay + g_transfer.y) & 0x7FFu, value);
     if (++g_transfer.x >= rrw) {
         g_transfer.x = 0;
-        if (++g_transfer.y >= rrh) g_transfer.active = false;
+        if (++g_transfer.y >= rrh) {
+            g_transfer.active = false;
+#ifdef PS2_GPU
+            if (shadow() && (g_state.trxdir & 3u) == 0) texrep::rect_written(dbp, dbw, dpsm, dsax, dsay, rrw, rrh, true);  // every pixel of the rectangle arrived
+#endif
+        }
     }
 }
 
@@ -339,7 +355,7 @@ void feed_image(const std::uint8_t *data, std::size_t bytes) {
 #ifdef PS2_GPU
     if (gpu_on() && (g_state.trxdir & 3u) == 0) gpu::image_data(data, bytes);
 #endif
-    if (!cpu_raster()) return;
+    if (!cpu_memory()) return;
     if (!g_transfer.active || (g_state.trxdir & 3u) != 0) return;
     const std::uint32_t psm = static_cast<std::uint32_t>(g_state.bitbltbuf >> 56) & 0x3Fu;
     const std::uint32_t bits = bits_per_pixel(psm);
@@ -380,6 +396,9 @@ void local_copy() {
             write_pixel(dpsm, dbp, dbw, (dsax + x) & 0x7FFu, (dsay + y) & 0x7FFu, pixels[sy * rrw + sx]);
         }
     }
+#ifdef PS2_GPU
+    if (shadow()) texrep::rect_copied(sbp, sbw, spsm, ssax, ssay, dbp, dbw, dpsm, dsax, dsay, rrw, rrh);
+#endif
 }
 
 void load_clut(std::uint64_t tex0) {
@@ -410,7 +429,7 @@ void load_clut(std::uint64_t tex0) {
 #ifdef PS2_GPU
     if (gpu_on()) gpu::load_clut(tex0, g_state.texclut);
 #endif
-    if (!cpu_raster()) return;
+    if (!cpu_memory()) return;
     const bool eight = psm == PSMT8 || psm == PSMT8H;
     const std::uint32_t entries = eight ? 256u : 16u;
     const std::uint32_t texclut = static_cast<std::uint32_t>(g_state.texclut);
@@ -437,6 +456,9 @@ void load_clut(std::uint64_t tex0) {
         const std::uint32_t slot = eight ? i : ((csa & 15u) * 16u + i) & 255u;
         g_state.clut[slot] = c;
     }
+#ifdef PS2_GPU
+    if (shadow()) texrep::clut_loaded(tex0, g_state.texclut);
+#endif
 }
 
 }
@@ -575,6 +597,9 @@ void render_reset() {
 #endif
     std::memset(&g_state, 0, sizeof g_state);
     std::memset(g_memory, 0, sizeof g_memory);
+#ifdef PS2_GPU
+    if (shadow()) texrep::memory_loaded(), texrep::span_stale(0, kMemorySize);  // g_memory is zero again, the GPU's memory is not: nothing is exact until it is downloaded or written
+#endif
     ++g_setup_generation;
     g_transfer = Transfer{};
     g_primitives = 0;
@@ -915,8 +940,17 @@ void write(std::uint32_t reg, std::uint64_t value) {
             else if ((value & 3u) == 1 && !cpu_raster()) download_source(s);
         }
 #endif
-        if ((value & 3u) == 0) g_transfer.active = true;
-        else if ((value & 3u) == 2) { if (cpu_raster()) local_copy(); }
+        if ((value & 3u) == 0) {
+            g_transfer.active = true;
+#ifdef PS2_GPU
+            // the pixels that arrive change these pages even if the transfer is never finished (the finished one also clears stale blocks)
+            if (shadow()) texrep::rect_written(static_cast<std::uint32_t>(s.bitbltbuf >> 32) & 0x3FFFu, static_cast<std::uint32_t>(s.bitbltbuf >> 48) & 0x3Fu,
+                                              static_cast<std::uint32_t>(s.bitbltbuf >> 56) & 0x3Fu, static_cast<std::uint32_t>(s.trxpos >> 32) & 0x7FFu,
+                                              static_cast<std::uint32_t>(s.trxpos >> 48) & 0x7FFu, static_cast<std::uint32_t>(s.trxreg) & 0xFFFu,
+                                              static_cast<std::uint32_t>(s.trxreg >> 32) & 0xFFFu, false);
+#endif
+        }
+        else if ((value & 3u) == 2) { if (cpu_memory()) local_copy(); }
         else if ((value & 3u) == 1) g_transfer.active = true;
         break;
     case 0x54:
@@ -1388,6 +1422,7 @@ bool trip_restore(const TripTicket &ticket, std::uint32_t qwc) {
                       (reg & 0xFFFu) == (s.reg & 0xFFFu) && ((reg >> 32) & 0xFFFu) == ((s.reg >> 32) & 0xFFFu);
     if (!same || !gpu::trip_restore(ticket.slot % trip::kSlots, s.first, s.bytes)) return false;
     g_transfer.active = false;
+    if (shadow()) texrep::span_stale(s.first, static_cast<std::uint64_t>(s.first) + s.bytes);  // the GPU put its copy in: g_memory has not seen these bytes
     trip::g_counts.restored.fetch_add(1);
     return true;
 #else
@@ -1908,6 +1943,7 @@ std::uint64_t primitives_drawn() { return g_primitives; }
 void dump_region(const char *spec) {
 #ifdef PS2_GPU
     if (gpu_on() && !cpu_raster()) gpu::download(g_memory);
+    if (shadow()) texrep::exact(0, kMemorySize);
 #endif
     unsigned bp = 0, bw = 0, psm = 0, w = 0, h = 0;
     char path[256] = {};
@@ -1928,6 +1964,7 @@ void dump_region(const char *spec) {
 void dump_raw(const char *path) {
 #ifdef PS2_GPU
     if (gpu_on() && !cpu_raster()) gpu::download(g_memory);
+    if (shadow()) texrep::exact(0, kMemorySize);
 #endif
     std::uint64_t h = 1469598103934665603ull;
     for (std::uint32_t i = 0; i < kMemorySize; ++i) h = (h ^ g_memory[i]) * 1099511628211ull;
@@ -2006,6 +2043,7 @@ void render_state(ps2::state::Stream &s) {
 #ifdef PS2_GPU
     if (s.saving() && gpu_on()) {
         gpu::download(g_memory);
+        if (shadow()) texrep::exact(0, kMemorySize);
         gpu::read_state(vram, scale, clut);
     }
 #endif
@@ -2022,6 +2060,13 @@ void render_state(ps2::state::Stream &s) {
             scale = 1;
         }
         gpu::write_state(vram, scale, clut);
+        if (shadow()) {
+            // g_memory came out of the state (saved after a download, so it is the GPU's); the palette of a state saved in GPU mode is the GPU's `clut`,
+            // 512 slots in the layout of g_state.clut (CSM1 4-bit: (CSA & 15) * 16 + i, 8-bit: i, CSM2: CSA * 16 + i), while g_state.clut came from the
+            // pod and is as old as the last CPU-side load. A state with no GPU palette (a CPU-mode save) keeps g_state.clut, which is then the right one.
+            if (clut.size() >= 512) std::memcpy(g_state.clut, clut.data(), sizeof g_state.clut);
+            texrep::memory_loaded();
+        }
     }
 #endif
 }

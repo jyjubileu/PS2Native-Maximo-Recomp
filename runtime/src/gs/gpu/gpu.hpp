@@ -26,6 +26,10 @@ struct SurfaceTarget {
 
 extern Mode g_current_mode;  // set by init(); read through mode() on every shape, so it is not a call
 inline Mode mode() { return g_current_mode; }
+// PS2_TEX_OVERRIDES with a PCSX2-style pack (texrep.hpp): gs.cpp then keeps the CPU copy of graphics memory and of the palette up to date although the GPU draws
+// (feed_image, load_clut, local_copy) and tells texrep about every other write. False (the usual): none of that runs.
+extern bool g_tex_shadow;
+inline bool tex_shadow() { return g_tex_shadow; }
 bool init(Mode m);
 void draw(const State &s, const Vertex *v, int count);
 void image_begin(const State &s);
