@@ -160,6 +160,13 @@ if(NOT EMSCRIPTEN)
     if(WIN32)
         target_link_libraries(ps2eeliveupgradetest PRIVATE synchronization)
     endif()
+    # E5b-T: the upgrade paths ee_live_upgrade.cpp does not reach (background quick library, quick marker, a quick library of an earlier
+    # session), one phase per run, needs a C++ compiler on the PATH: ninja ps2eeliveupgradepathstest
+    add_executable(ps2eeliveupgradepathstest EXCLUDE_FROM_ALL tests/ee_live_upgrade_paths.cpp)
+    target_link_libraries(ps2eeliveupgradepathstest PRIVATE ps2runtime)
+    if(WIN32)
+        target_link_libraries(ps2eeliveupgradepathstest PRIVATE synchronization)
+    endif()
 endif()
 # the IOP thread manager tested through a synthetic module, no game needed: ninja ps2thbasetest
 if(NOT EMSCRIPTEN)
