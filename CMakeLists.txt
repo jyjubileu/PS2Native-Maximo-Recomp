@@ -175,12 +175,40 @@ if(NOT EMSCRIPTEN)
     if(WIN32)
         target_link_libraries(ps2eeliveupgradepathstest PRIVATE synchronization)
     endif()
+    # E5e-I: a switch case that only the jr's table reaches (a soft group) runs its new code after it was rewritten, a made-up program,
+    # needs a C++ compiler on the PATH: ninja ps2eelivesoftjrtest
+    add_executable(ps2eelivesoftjrtest EXCLUDE_FROM_ALL tests/ee_live_soft_jr.cpp)
+    target_link_libraries(ps2eelivesoftjrtest PRIVATE ps2runtime)
+    if(WIN32)
+        target_link_libraries(ps2eelivesoftjrtest PRIVATE synchronization)
+    endif()
+    # E5f (F3): an entry the generator adds inside a soft body (unit boundary, target in another unit, a+8 across a boundary, resume of a
+    # complex slot) runs its new code after it was rewritten, a made-up program, needs a C++ compiler on the PATH: ninja ps2eelivesoftaddedtest
+    add_executable(ps2eelivesoftaddedtest EXCLUDE_FROM_ALL tests/ee_live_soft_added.cpp)
+    target_link_libraries(ps2eelivesoftaddedtest PRIVATE ps2runtime)
+    if(WIN32)
+        target_link_libraries(ps2eelivesoftaddedtest PRIVATE synchronization)
+    endif()
     # A list of start-up routines outside what the build's analysis reached comes in with one stop of the live translator, a made-up
     # program, needs a C++ compiler on the PATH: ninja ps2eelivelisttest
     add_executable(ps2eelivelisttest EXCLUDE_FROM_ALL tests/ee_live_list.cpp)
     target_link_libraries(ps2eelivelisttest PRIVATE ps2runtime)
     if(WIN32)
         target_link_libraries(ps2eelivelisttest PRIVATE synchronization)
+    endif()
+    # The same code in a window under another image name is served by the translation made before, not translated again (#148),
+    # a made-up program and window, needs a C++ compiler on the PATH: ninja ps2eelivereusetest
+    add_executable(ps2eelivereusetest EXCLUDE_FROM_ALL tests/ee_live_reuse.cpp)
+    target_link_libraries(ps2eelivereusetest PRIVATE ps2runtime)
+    if(WIN32)
+        target_link_libraries(ps2eelivereusetest PRIVATE synchronization)
+    endif()
+    # A menu loaded again and again into one window, partly the same: a miss after a partial reuse translates only what is missing, and a
+    # C switch next to changed data is served (issue #148), a made-up program and window, needs a C++ compiler: ninja ps2eelivereuse2test
+    add_executable(ps2eelivereuse2test EXCLUDE_FROM_ALL tests/ee_live_reuse2.cpp)
+    target_link_libraries(ps2eelivereuse2test PRIVATE ps2runtime)
+    if(WIN32)
+        target_link_libraries(ps2eelivereuse2test PRIVATE synchronization)
     endif()
 endif()
 # the IOP thread manager tested through a synthetic module, no game needed: ninja ps2thbasetest

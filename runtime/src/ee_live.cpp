@@ -25,6 +25,7 @@ void frame_tick() {}
 #include "ps2/system.hpp"
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cctype>
 #include <condition_variable>
@@ -41,6 +42,7 @@ void frame_tick() {}
 #include <set>
 #include <string>
 #include <thread>
+#include <unordered_map>
 #include <vector>
 
 // The headers the generated code includes, embedded in the runner (cmake/embed.cmake) so the library is compiled against exactly the
@@ -56,7 +58,7 @@ namespace {
 
 // Bump when recomp/codegen.cpp or recomp/analysis.cpp change what they write for the same code in a way the headers do not show: an
 // old library would otherwise still be loaded (the cache also drops libraries of another runner version by the stamp).
-constexpr const char *kGeneratorVersion = "ee-live 5-rex2";
+constexpr const char *kGeneratorVersion = "ee-live 5-rex4";   // rex4: an entry the generator adds inside a soft body gets a soft group of its own (E5f, F3); rex3: a jr into a soft-group entry goes through the dispatcher (E5e-I)
 
 using Clock = lb::Clock;
 
@@ -97,6 +99,19 @@ struct Watch {
     int stable = 0;                       // how many checks in a row saw the same content
     bool handled = false;                 // this content was looked at already (a job was made, or none was needed)
     int jobs = 0;                         // background jobs made for this window so far
+};
+
+// A view of a translated module (reuse, below): its code, fewer entries, fewer check words. Never freed: the dispatcher points at it.
+struct View {
+    std::string name;                         // the module's name with "~reuse<n>"
+    std::string source;                       // the image name of the module it was made from
+    std::uint32_t base = 0;
+    int rank = 0;
+    std::vector<std::uint32_t> checks;        // {offset, word} pairs, as ModuleInfo::checks
+    std::vector<ps2::UnitInfo> units;
+    std::deque<std::vector<std::uint16_t>> tables;   // the entry tables that serve fewer entries than the module's own
+    ps2::ModuleInfo info{};
+    std::size_t entries = 0, of = 0;          // entries served, of the module's
 };
 
 struct State {
@@ -156,6 +171,13 @@ struct State {
     std::mutex generate_mutex;            // the translator is used by one thread at a time
     std::thread prepare;                  // reads the program ahead of the first window translation (prepare_in_background)
     bool prepare_started = false;         // emulation thread only
+    // Reuse: views of translated modules for code that memory holds again under another image name. Emulation thread only.
+    // PS2_EE_LIVE_REUSE=0 turns it off; 1 is the first reuse only (a jr can go to any entry of its unit, a whole window is translated at
+    // a miss unless a view serves nearly all of an earlier translation); 2, the default, adds jr switches bounded by their jump tables and
+    // a short translation of only what is missing after a reuse that serves part of a window.
+    int reuse = 2;
+    std::deque<std::unique_ptr<View>> views;
+    bool views_full_said = false;
 };
 
 State *g = nullptr;  // never freed: a compile may still be running while the process ends
@@ -568,6 +590,638 @@ Built build_library(recomp::LiveRequest request, const std::string &what, bool b
     return b;
 }
 
+// ---------------------------------------------------------------------------------------------------------------- reuse
+
+// A library of a window serves it only while every word of code it translated is what memory holds: all of them are its check words
+// (recomp::checks_for_window), and the dispatcher drops the module at the first one that differs. A game that keeps data in the window, or
+// loads a smaller file over a bigger one, breaks that for code that did not change at all: words the analysis took for code that are data
+// after all (a place after a return, a pointer found in memory) or the rest of the file loaded before change, and the whole library goes.
+// The image gets another name (a CRC of all of it), so the next miss in that code is a whole translation again. Steambot Chronicles
+// (#148) loads each menu into 0x00640000 and stopped for 2 to 6 s at the same address under a new name each time a menu opened.
+//
+// A view serves the entries of a module whose code is still word for word in memory. The translated code of an entry goes on, without the
+// dispatcher, to: the next word, the delay slot of a branch, the branch target, the target of a jump or a call, the word after a call, and
+// for a `jr` through any register but ra to any entry of its own unit (the unit's table, recomp/codegen.cpp). Everything else leaves through
+// the dispatcher, which finds the module for that address anew. An entry is served only when every word its code can run that way is a
+// check word of the module and is what memory holds now; a word inside the module that is not a check word (only a module checked by the
+// first words of its entries has those) or a delay slot that is itself a branch or a syscall is not served, since what it does cannot be
+// told from the check words. The view's check words are the words its entries run, checked by the dispatcher like any module's.
+
+constexpr std::size_t kMaxViews = 256;          // views in one run (a view holds its check words and the entry tables that changed)
+constexpr std::size_t kViewTries = 16;          // modules looked at for one miss
+constexpr double kViewCovers = 0.9;             // a view that serves this share of its module's entries stands for a translation of the window
+constexpr double kViewFocus = 0.5;              // a whole translation of a window that still serves this share: a miss there translates only what is missing
+
+// Where a `jr` through a register other than ra can go. The generated code looks the address up in the table of its
+// own 16 KiB unit and goes to that entry directly (recomp/codegen.cpp), so without more knowledge it can reach every entry of its unit
+// (kAny). When the straight line of code before the jr says what the register holds, it reaches only that:
+//   kConst  a constant (lui with ori or addiu): the one address;
+//   kTable  a word of a table at a constant address, picked by an index the code tested first (a C switch: sltiu, beq to the default case,
+//           sll, the table's address, addu, lw): the words of the table, which become check words of the view.
+struct JrReach {
+    enum Kind : std::uint8_t { kAny, kConst, kTable } kind = kAny;
+    std::uint32_t target = 0;                         // kConst: the address
+    std::uint32_t table = 0, count = 0, stride = 0;   // kTable: the address of its first word, how many words, bytes from one to the next
+};
+
+// What the register of the jr at module offset `at` holds. word(off) is the instruction word at module offset off when the module
+// translated it and memory holds it now (nothing otherwise); join(off) says whether code can come to off other than from the word before it
+// (an entry of a unit, the target of a branch, a jump or a call, the place a call returns to). The line of code looked at runs back from the
+// jr to a join, to a word that is not translated, to a branch or a jump, at most kLook words; what the registers hold where it starts is not
+// known. It may pass one `beq rC, zero` (or beql) that leaves the line when rC is zero, the test for a switch's default case: on the line,
+// rC is not zero, so the register an `sltiu rC, rI, n` before compared is below n. A value is followed only through the few instructions a
+// switch uses; any other instruction makes what it writes (rt and rd, whichever it is) unknown.
+template <class Word, class Join>
+JrReach jr_reach(std::uint32_t base, std::uint32_t at, const Word &word, const Join &join) {
+    constexpr std::uint32_t kLook = 32;
+    using recomp::Op;
+    const std::optional<std::uint32_t> jw = word(at);
+    if (!jw) return {};
+    const recomp::Insn jr = recomp::decode(*jw, base + at);
+    std::uint32_t start = at, guard = UINT32_MAX;
+    for (std::uint32_t steps = 0; steps < kLook && start >= 4 && !join(start); ++steps) {
+        const std::uint32_t q = start - 4;
+        const std::optional<std::uint32_t> w = word(q);
+        if (!w) break;
+        const recomp::Insn i = recomp::decode(*w, base + q);
+        const recomp::Flow f = recomp::flow(i.op);
+        if (f == recomp::Flow::None) {
+            start = q;
+            continue;
+        }
+        if (f == recomp::Flow::Stop) break;
+        // A branch or a jump at q: the line starts after its delay slot, unless it is the test for the default case.
+        const bool test = guard == UINT32_MAX && (i.op == Op::Beq || i.op == Op::Beql) && (i.rs() == 0) != (i.rt() == 0) && q + 8 <= at;
+        if (!test) {
+            start = q + 8 <= at ? q + 8 : at;
+            break;
+        }
+        guard = q;
+        start = q;
+    }
+    // What the registers hold, as far as it is known: kBelow  the whole 64-bit value is below n (unsigned);
+    // kAddr  the low 32 bits are c + (i << s) for some i below n; kLoaded  the low 32 bits are the word at c + (i << s) for some i below n;
+    // kTest  1 when register r (as it was compared, not written since) is below n, else 0.
+    struct Abs {
+        enum Kind : std::uint8_t { kUnknown, kConst, kBelow, kAddr, kLoaded, kTest } kind = kUnknown;
+        std::uint32_t c = 0, n = 0;
+        std::uint8_t s = 0, r = 0;
+    };
+    const auto konst = [](std::uint32_t c) { return Abs{Abs::kConst, c}; };
+    const auto zero = [](const Abs &a) { return a.kind == Abs::kConst && a.c == 0; };
+    const auto plus = [&](const Abs &a, const Abs &b) -> Abs {
+        if (zero(b)) return a;
+        if (zero(a)) return b;
+        if (a.kind == Abs::kConst && b.kind == Abs::kConst) return konst(a.c + b.c);
+        const Abs &k = a.kind == Abs::kConst ? a : b, &o = a.kind == Abs::kConst ? b : a;
+        if (k.kind != Abs::kConst) return {};
+        if (o.kind == Abs::kAddr) return {Abs::kAddr, o.c + k.c, o.n, o.s};
+        if (o.kind == Abs::kBelow) return {Abs::kAddr, k.c, o.n, 0};
+        return {};
+    };
+    const auto shifted = [&](const Abs &a, std::uint32_t sa) -> Abs {
+        if (a.kind == Abs::kConst) return konst(a.c << sa);
+        if (a.kind == Abs::kBelow && a.n <= 0x8000u && sa <= 16) return {Abs::kAddr, 0, a.n, static_cast<std::uint8_t>(sa)};
+        if (a.kind == Abs::kAddr && a.c == 0 && a.n <= 0x8000u && a.s + sa <= 16) return {Abs::kAddr, 0, a.n, static_cast<std::uint8_t>(a.s + sa)};
+        return {};
+    };
+    std::array<Abs, 32> r{};
+    r[0] = konst(0);
+    const auto set = [&](std::uint32_t d, const Abs &v) {
+        if (!d) return;
+        r[d] = v;
+        for (Abs &x : r)
+            if (x.kind == Abs::kTest && x.r == d) x = {};
+    };
+    for (std::uint32_t off = start; off < at; off += 4) {
+        const recomp::Insn i = recomp::decode(*word(off), base + off);
+        if (off == guard) {
+            const Abs t = r[i.rs() ? i.rs() : i.rt()];
+            if (t.kind == Abs::kTest) set(t.r, {Abs::kBelow, 0, t.n});
+            if (i.op == Op::Beql) off += 4;   // not taken: its delay slot does not run
+            continue;
+        }
+        const Abs a = r[i.rs()], b = r[i.rt()];
+        switch (i.op) {
+        case Op::Lui: set(i.rt(), konst(i.uimm() << 16)); break;
+        case Op::Addiu:
+        case Op::Daddiu: set(i.rt(), plus(a, konst(static_cast<std::uint32_t>(i.simm())))); break;
+        case Op::Ori: set(i.rt(), a.kind == Abs::kConst ? konst(a.c | i.uimm()) : i.uimm() == 0 ? a : Abs{}); break;
+        case Op::Andi: set(i.rt(), {Abs::kBelow, 0, i.uimm() + 1u}); break;
+        case Op::Addu:
+        case Op::Daddu: set(i.rd(), plus(a, b)); break;
+        case Op::Or: set(i.rd(), zero(a) ? b : zero(b) ? a : a.kind == Abs::kConst && b.kind == Abs::kConst ? konst(a.c | b.c) : Abs{}); break;
+        case Op::Sll:
+        case Op::Dsll: set(i.rd(), shifted(b, i.sa())); break;
+        case Op::Sltiu: set(i.rt(), i.simm() > 0 ? Abs{Abs::kTest, 0, static_cast<std::uint32_t>(i.simm()), 0, static_cast<std::uint8_t>(i.rs())} : Abs{}); break;
+        case Op::Lw: set(i.rt(), a.kind == Abs::kAddr ? Abs{Abs::kLoaded, a.c + static_cast<std::uint32_t>(i.simm()), a.n, a.s} : Abs{}); break;
+        default:
+            set(i.rt(), {});
+            set(i.rd(), {});
+            break;
+        }
+    }
+    const Abs v = r[jr.rs()];
+    if (v.kind == Abs::kConst) return {JrReach::kConst, v.c};
+    if (v.kind == Abs::kLoaded && v.s >= 2 && !(v.c & 3u) && v.n >= 1 && v.n <= 4096) return {JrReach::kTable, 0, v.c, v.n, 1u << v.s};
+    return {};
+}
+
+struct ViewPlan {
+    bool ok = false;
+    std::vector<std::uint32_t> checks;                    // {offset, word}
+    std::vector<std::vector<std::uint16_t>> tables;       // per unit; empty: the module's own table serves (it lost no entry)
+    std::size_t entries = 0, of = 0;
+    std::size_t switches = 0, bounded = 0;                // jr through a register other than ra looked at, and those jr_reach bounded
+    std::string why;
+};
+
+// What a view of module m would serve now. pc not 0: only if it serves pc (and the search ends early when pc cannot be served). pc 0: a
+// whole window that is wanted only when the view serves `wanted` of the module's entries, so a module of which more words differ is not
+// looked at further.
+ViewPlan plan_view(const ps2::ModuleInfo &m, std::uint32_t pc, double wanted = kViewCovers) {
+    ViewPlan p;
+    const std::uint32_t n = m.check_count, base = m.fixed_base;
+    const std::uint32_t *ck = m.checks;
+    if (!base || !n || !m.count || base >= kRamSize || m.size > kRamSize - base) {
+        p.why = "not a window module with check words";
+        return p;
+    }
+    for (std::uint32_t k = 1; k < n; ++k)
+        if (ck[2 * k] <= ck[2 * (k - 1)] || (ck[2 * k] & 3u)) {
+            p.why = "its check words are not in order";
+            return p;
+        }
+    const auto index_of = [&](std::uint32_t off) -> std::int64_t {
+        std::uint32_t lo = 0, hi = n;
+        while (lo < hi) {
+            const std::uint32_t mid = (lo + hi) / 2;
+            if (ck[2 * mid] < off) lo = mid + 1;
+            else hi = mid;
+        }
+        return lo < n && ck[2 * lo] == off ? static_cast<std::int64_t>(lo) : -1;
+    };
+    const auto now = [&](std::uint32_t off) {
+        std::uint32_t w;
+        std::memcpy(&w, g_ram + base + off, 4);
+        return w;
+    };
+    const auto same = [&](std::int64_t k) { return now(ck[2 * k]) == ck[2 * k + 1]; };
+    const auto unit_of = [&](std::uint32_t off) -> std::int64_t {
+        for (std::uint32_t u = 0; u < m.count; ++u)
+            if (off - m.units[u].base < m.units[u].size) return u;
+        return -1;
+    };
+    // Why a word is not served, for the log (PS2_EE_LIVE_VERBOSE=1 says it for each module looked at for a miss).
+    struct Fail {
+        const char *what = "";
+        std::uint32_t at = 0;
+        bool differs = false;   // the word is not what was translated (the log says both)
+    } fail;
+    const auto no = [&](const char *what, std::uint32_t at, bool differs = false) {
+        fail = {what, at, differs};
+        return false;
+    };
+    // Code can come to these words other than from the word before (jr_reach): the entries of the units (the dispatcher, a jr) and the
+    // targets of the module's branches, jumps and calls and the places its calls return to. Made when the first jr needs it.
+    std::vector<std::uint8_t> joins;
+    const auto join = [&](std::uint32_t off) {
+        if (joins.empty()) {
+            joins.assign(m.size / 4 + 1, 0);
+            for (std::uint32_t u = 0; u < m.count; ++u)
+                for (std::uint32_t x = 0; x < m.units[u].size / 4; ++x)
+                    if (m.units[u].entries[x] && m.units[u].base / 4 + x < joins.size()) joins[m.units[u].base / 4 + x] = 1;
+            const auto mark = [&](std::uint32_t o) {
+                if (o < m.size) joins[o / 4] = 1;
+            };
+            for (std::uint32_t k = 0; k < n; ++k) {
+                const recomp::Insn i = recomp::decode(ck[2 * k + 1], base + ck[2 * k]);
+                const recomp::Flow f = recomp::flow(i.op);
+                if (f == recomp::Flow::Branch || f == recomp::Flow::BranchLikely || f == recomp::Flow::Jump || f == recomp::Flow::Call) mark(i.branch_target_of() - base);
+                if (f == recomp::Flow::Call || f == recomp::Flow::CallRegister) mark(ck[2 * k] + 8);
+                if (i.op == recomp::Op::Syscall) mark(ck[2 * k] + 4);
+            }
+        }
+        return off / 4 >= joins.size() || joins[off / 4] != 0;
+    };
+    const auto translated = [&](std::uint32_t off) -> std::optional<std::uint32_t> {
+        const std::int64_t k = off < m.size ? index_of(off) : -1;
+        if (k < 0 || !same(k)) return std::nullopt;
+        return ck[2 * k + 1];
+    };
+    std::unordered_map<std::uint32_t, JrReach> reaches;   // by check word index, for every jr through a register other than ra looked at
+    const auto reach_of = [&](std::uint32_t k) -> const JrReach & {
+        auto at = reaches.find(k);
+        if (at != reaches.end()) return at->second;
+        JrReach r = g->reuse >= 2 ? jr_reach(base, ck[2 * k], translated, join) : JrReach{};
+        // A table must lie inside the module, where its words can be check words of the view.
+        if (r.kind == JrReach::kTable && (r.table - base >= m.size || (m.size - (r.table - base)) / r.stride < r.count)) r = {};
+        return reaches.emplace(k, r).first->second;
+    };
+    // Where the code of check word k goes on to (check word indices; n + u stands for every entry of unit u) and its delay slot. False when
+    // k is not served (`fail` says why): its word or its slot's differs from memory, or it can go on to a word inside the module that is not
+    // a check word.
+    const auto next_of = [&](std::uint32_t k, std::vector<std::uint32_t> &out, std::int64_t &slot) {
+        out.clear();
+        slot = -1;
+        const std::uint32_t off = ck[2 * k];
+        if (now(off) != ck[2 * k + 1]) return no("differs from what was translated", off, true);
+        bool ok = true;
+        const auto to = [&](std::uint32_t target) {
+            if (target >= m.size) return;   // outside the module (or below it): the dispatcher
+            const std::int64_t t = index_of(target);
+            if (t >= 0) out.push_back(static_cast<std::uint32_t>(t));
+            else if (ok) ok = no("is inside the module but was not translated by it", target);
+        };
+        const recomp::Insn i = recomp::decode(ck[2 * k + 1], base + off);
+        const recomp::Flow f = recomp::flow(i.op);
+        if (f == recomp::Flow::None) {
+            to(off + 4);
+            return ok;
+        }
+        if (f == recomp::Flow::Stop) return true;
+        slot = off + 4 < m.size ? index_of(off + 4) : -1;
+        if (slot < 0) return no("(a delay slot) was not translated by it", off + 4);
+        if (!same(slot)) return no("(a delay slot) differs from what was translated", off + 4, true);
+        const recomp::Insn ds = recomp::decode(ck[2 * slot + 1], base + off + 4);
+        if (recomp::has_delay_slot(ds.op) || ds.op == recomp::Op::Syscall) return no("(a delay slot) is a branch or a system call", off + 4);
+        const std::uint32_t target = i.branch_target_of() - base;
+        // A branch that is always taken (`b`, written beq zero, zero; bgez zero) never goes on after its delay slot.
+        const bool always = ((i.op == recomp::Op::Beq || i.op == recomp::Op::Beql) && i.rs() == i.rt()) ||
+                            ((i.op == recomp::Op::Bgez || i.op == recomp::Op::Bgezl || i.op == recomp::Op::Blez || i.op == recomp::Op::Blezl) && i.rs() == 0);
+        switch (f) {
+        case recomp::Flow::Branch:
+        case recomp::Flow::BranchLikely:
+            to(target);
+            if (!always || g->reuse < 2) to(off + 8);
+            break;
+        case recomp::Flow::Call:
+            to(target);
+            to(off + 8);
+            break;
+        case recomp::Flow::Jump:
+            to(target);
+            break;
+        case recomp::Flow::JumpRegister:
+            if (i.rs() != 31) {
+                const std::int64_t u = unit_of(off);
+                if (u < 0) return no("(a jr) lies in no unit of the module", off);
+                const JrReach &reach = reach_of(k);
+                if (reach.kind == JrReach::kAny) {
+                    out.push_back(n + static_cast<std::uint32_t>(u));
+                    break;
+                }
+                // Only the entries of its unit the register can hold: what is not an entry of the unit leaves through the dispatcher.
+                const ps2::UnitInfo &unit = m.units[u];
+                const auto aim = [&](std::uint32_t address) {
+                    const std::uint32_t rel = address - base - unit.base;
+                    if (rel >= unit.size || !unit.entries[rel >> 2]) return;
+                    to(unit.base + (rel & ~3u));
+                };
+                if (reach.kind == JrReach::kConst) aim(reach.target);
+                else
+                    for (std::uint32_t x = 0; x < reach.count; ++x) aim(now(reach.table - base + x * reach.stride));
+            }
+            break;
+        case recomp::Flow::CallRegister:
+            to(off + 8);
+            break;
+        default:
+            return no("is an instruction the view does not know", off);
+        }
+        return ok;
+    };
+    // The entries of unit u as check word indices; false when one is not a check word.
+    const auto unit_entries = [&](std::uint32_t u, std::vector<std::uint32_t> &out) {
+        out.clear();
+        const ps2::UnitInfo &unit = m.units[u];
+        for (std::uint32_t x = 0; x < unit.size / 4; ++x)
+            if (unit.entries[x]) {
+                const std::int64_t t = index_of(unit.base + 4 * x);
+                if (t < 0) return no("(an entry of the unit) was not translated by it", unit.base + 4 * x);
+                out.push_back(static_cast<std::uint32_t>(t));
+            }
+        return true;
+    };
+    std::vector<std::uint32_t> next;
+    std::int64_t slot = -1;
+
+    // A settled window (no pc): a module of which more words differ than the view may lack is not looked at further (it would not serve
+    // what is wanted).
+    if (!pc) {
+        std::uint32_t differ = 0;
+        for (std::uint32_t k = 0; k < n; ++k) differ += !same(k);
+        if (static_cast<double>(differ) > (1.0 - wanted) * static_cast<double>(n)) {
+            p.why = wanted >= kViewCovers ? "more than a tenth of its words differ" : "more than half of its words differ";
+            return p;
+        }
+    }
+
+    // The quick look for a miss: can pc be served at all? Everything its code can run, until the first word that rules it out. The path to
+    // that word is kept for the log: a jr on it that can go to any entry of its unit is the usual reason for code that did not change.
+    if (pc) {
+        const std::int64_t start = pc - base < m.size ? index_of(pc - base) : -1;
+        if (start < 0) {
+            p.why = "pc is not a word of its code";
+            return p;
+        }
+        std::vector<std::int32_t> from(n + m.count, -2);   // -2: not seen; -1: the start
+        std::vector<std::uint32_t> stack{static_cast<std::uint32_t>(start)};
+        from[start] = -1;
+        while (!stack.empty()) {
+            const std::uint32_t v = stack.back();
+            stack.pop_back();
+            if (v >= n ? !unit_entries(v - n, next) : !next_of(v, next, slot)) {
+                char text[320];
+                std::uint32_t jr = UINT32_MAX;   // the last jr on the path that can go to any entry of its unit
+                for (std::int64_t w = v; w >= 0 && from[w] >= -1; w = from[w])
+                    if (w >= n && from[w] >= 0) {
+                        jr = ck[2 * from[w]];
+                        break;
+                    }
+                if (jr != UINT32_MAX)
+                    std::snprintf(text, sizeof text, "its code can reach the jr at 0x%08X, which can go to any entry of its 16 KiB unit, and 0x%08X %s", base + jr, base + fail.at, fail.what);
+                else if (base + fail.at == pc)
+                    std::snprintf(text, sizeof text, "0x%08X %s", pc, fail.what);
+                else
+                    std::snprintf(text, sizeof text, "its code can reach 0x%08X, which %s", base + fail.at, fail.what);
+                p.why = text;
+                if (fail.differs) {
+                    const std::int64_t f = index_of(fail.at);
+                    std::snprintf(text, sizeof text, " (0x%08X then, 0x%08X now)", f >= 0 ? ck[2 * f + 1] : 0u, now(fail.at));
+                    p.why += text;
+                }
+                return p;
+            }
+            for (const std::uint32_t t : next)
+                if (from[t] == -2) {
+                    from[t] = static_cast<std::int32_t>(v);
+                    stack.push_back(t);
+                }
+        }
+    }
+
+    // The whole module: every word that is not served, and everything whose code can reach one, is out.
+    const std::uint32_t nodes = n + m.count;
+    std::vector<std::uint8_t> bad(nodes, 0);
+    std::vector<std::int32_t> slots(n, -1);
+    std::vector<std::pair<std::uint32_t, std::uint32_t>> edges;
+    edges.reserve(static_cast<std::size_t>(n) * 2);
+    for (std::uint32_t k = 0; k < n; ++k) {
+        if (!next_of(k, next, slot)) {
+            bad[k] = 1;
+            continue;
+        }
+        slots[k] = static_cast<std::int32_t>(slot);
+        for (const std::uint32_t t : next) edges.emplace_back(k, t);
+    }
+    for (std::uint32_t u = 0; u < m.count; ++u) {
+        if (!unit_entries(u, next)) bad[n + u] = 1;
+        else
+            for (const std::uint32_t t : next) edges.emplace_back(n + u, t);
+    }
+    // Both directions as offset lists (compressed rows).
+    const auto rows = [&](bool reverse, std::vector<std::uint32_t> &start, std::vector<std::uint32_t> &list) {
+        start.assign(nodes + 1, 0);
+        list.resize(edges.size());
+        for (const auto &[a, b] : edges) ++start[(reverse ? b : a) + 1];
+        for (std::uint32_t k = 0; k < nodes; ++k) start[k + 1] += start[k];
+        std::vector<std::uint32_t> fill(start.begin(), start.end() - 1);
+        for (const auto &[a, b] : edges) list[fill[reverse ? b : a]++] = reverse ? a : b;
+    };
+    std::vector<std::uint32_t> start, list, stack;
+    rows(true, start, list);
+    for (std::uint32_t k = 0; k < nodes; ++k)
+        if (bad[k]) stack.push_back(k);
+    while (!stack.empty()) {
+        const std::uint32_t v = stack.back();
+        stack.pop_back();
+        for (std::uint32_t e = start[v]; e < start[v + 1]; ++e)
+            if (!bad[list[e]]) {
+                bad[list[e]] = 1;
+                stack.push_back(list[e]);
+            }
+    }
+    // The entries that are served, and what their code runs.
+    std::vector<std::uint8_t> reached(nodes, 0);
+    p.tables.resize(m.count);
+    bool serves_pc = pc == 0;
+    for (std::uint32_t u = 0; u < m.count; ++u) {
+        const ps2::UnitInfo &unit = m.units[u];
+        std::vector<std::uint16_t> table(unit.entries, unit.entries + unit.size / 4);
+        bool all = true;
+        for (std::uint32_t x = 0; x < table.size(); ++x) {
+            if (!table[x]) continue;
+            ++p.of;
+            const std::int64_t t = index_of(unit.base + 4 * x);
+            if (t < 0 || bad[t]) {
+                table[x] = 0;
+                all = false;
+                continue;
+            }
+            ++p.entries;
+            if (base + unit.base + 4 * x == pc) serves_pc = true;
+            if (!reached[t]) {
+                reached[t] = 1;
+                stack.push_back(static_cast<std::uint32_t>(t));
+            }
+        }
+        if (!all) p.tables[u] = std::move(table);
+    }
+    for (const auto &[k, r] : reaches) {
+        ++p.switches;
+        p.bounded += r.kind != JrReach::kAny;
+    }
+    if (!serves_pc || !p.entries) {
+        p.why = "no entry of it is word for word in memory";
+        return p;
+    }
+    rows(false, start, list);
+    while (!stack.empty()) {
+        const std::uint32_t v = stack.back();
+        stack.pop_back();
+        if (bad[v]) {   // cannot be: a word that is served goes on only to words that are served
+            p.why = "served code reaches a word that is not";
+            return p;
+        }
+        for (std::uint32_t e = start[v]; e < start[v + 1]; ++e)
+            if (!reached[list[e]]) {
+                reached[list[e]] = 1;
+                stack.push_back(list[e]);
+            }
+    }
+    // The view checks the words its entries run (delay slots included) and the words of the tables its switches read their targets from.
+    std::vector<std::pair<std::uint32_t, std::uint32_t>> words;
+    for (std::uint32_t k = 0; k < n; ++k)
+        if (reached[k]) {
+            words.emplace_back(ck[2 * k], ck[2 * k + 1]);
+            if (slots[k] >= 0) words.emplace_back(ck[2 * slots[k]], ck[2 * slots[k] + 1]);
+        }
+    for (const auto &[k, r] : reaches)
+        if (reached[k] && r.kind == JrReach::kTable)
+            for (std::uint32_t x = 0; x < r.count; ++x) {
+                const std::uint32_t off = r.table - base + x * r.stride;
+                words.emplace_back(off, now(off));
+            }
+    std::sort(words.begin(), words.end());
+    words.erase(std::unique(words.begin(), words.end(), [](const auto &a, const auto &b) { return a.first == b.first; }), words.end());
+    for (const auto &[off, word] : words) {
+        p.checks.push_back(off);
+        p.checks.push_back(word);
+    }
+    p.ok = true;
+    return p;
+}
+
+// Makes the view of m that `plan` describes and hands it to the dispatcher. False when the run has made its share of views.
+bool add_view(const ps2::ModuleInfo &m, int rank, ViewPlan &&plan, const std::string &source) {
+    if (g->views.size() >= kMaxViews) {
+        if (!g->views_full_said) say("%zu views of translated code were made in this run: no more (each new image is translated as before)", g->views.size());
+        g->views_full_said = true;
+        return false;
+    }
+    auto v = std::make_unique<View>();
+    v->name = std::string(m.name) + "~reuse" + std::to_string(g->views.size() + 1);
+    v->source = source;
+    v->base = m.fixed_base;
+    v->rank = rank;
+    v->checks = std::move(plan.checks);
+    v->entries = plan.entries;
+    v->of = plan.of;
+    v->units.assign(m.units, m.units + m.count);
+    for (std::uint32_t u = 0; u < m.count; ++u)
+        if (!plan.tables[u].empty()) v->units[u].entries = v->tables.emplace_back(std::move(plan.tables[u])).data();
+    v->info = m;
+    v->info.name = v->name.c_str();
+    v->info.checks = v->checks.data();
+    v->info.check_count = static_cast<std::uint32_t>(v->checks.size() / 2);
+    v->info.units = v->units.data();
+    const bool covers = static_cast<double>(v->entries) >= kViewCovers * static_cast<double>(v->of);
+    ps2::add_view_module(v->info, rank, covers);
+    g->views.push_back(std::move(v));
+    return true;
+}
+
+// The modules that cover pc, the better rank first and the newest first among equals (the latest image is the likeliest to be back).
+std::vector<ps2::CoveringModule> reuse_candidates(std::uint32_t pc) {
+    std::vector<ps2::CoveringModule> c = ps2::modules_covering(pc);
+    std::reverse(c.begin(), c.end());
+    std::stable_sort(c.begin(), c.end(), [](const ps2::CoveringModule &a, const ps2::CoveringModule &b) { return a.rank > b.rank; });
+    return c;
+}
+
+// Does module m have an entry at pc (whether in place or not)?
+bool has_entry(const ps2::ModuleInfo &m, std::uint32_t pc) {
+    const std::uint32_t off = pc - m.fixed_base;
+    for (std::uint32_t u = 0; u < m.count; ++u)
+        if (off - m.units[u].base < m.units[u].size) return m.units[u].entries[(off - m.units[u].base) >> 2] != 0;
+    return false;
+}
+
+// A miss at pc: when a module translated earlier (this run, or a library of the cache) has pc and its code there is word for word what memory
+// holds, a view of it serves pc and the game goes on with no translation. `where` names the image for the log line.
+bool reuse_for_miss(std::uint32_t pc, const std::string &where) {
+    if (!g->reuse || pc & 3u || g->views.size() >= kMaxViews) return false;
+    const auto began = Clock::now();
+    std::size_t tried = 0;
+    for (const ps2::CoveringModule &c : reuse_candidates(pc)) {
+        if (!has_entry(*c.module, pc)) continue;
+        if (++tried > kViewTries) break;
+        ViewPlan plan = plan_view(*c.module, pc);
+        if (!plan.ok) {
+            if (g->verbose) say("miss 0x%08X: the module %s does not serve it: %s", pc, c.module->name, plan.why.c_str());
+            continue;
+        }
+        const std::size_t entries = plan.entries, of = plan.of, words = plan.checks.size() / 2;
+        char switches[96] = "";
+        if (plan.switches) std::snprintf(switches, sizeof switches, ", %zu of its %zu switches bounded by their code", plan.bounded, plan.switches);
+        const std::string source = c.module->name;
+        if (!add_view(*c.module, c.rank, std::move(plan), source) || !ps2::has_code(pc)) return false;
+        say("no translated code at 0x%08X (%s): the code there is word for word what %s was translated from, its translation is used again (%zu of its %zu entries, %zu words checked%s, %.1f ms): the game goes on", pc, where.c_str(), source.c_str(), entries, of, words,
+            switches, lb::seconds_since(began) * 1e3);
+        return true;
+    }
+    return false;
+}
+
+// A window settled with content no module serves as a whole: when an earlier module of the same window serves nearly all of it as it is now
+// (kViewCovers), its view stands for the translation the background would make. True when the window is served that way.
+bool reuse_for_window(std::uint32_t base, std::uint32_t extent) {
+    if (!g->reuse || g->views.size() >= kMaxViews) return false;
+    const auto began = Clock::now();
+    std::size_t tried = 0;
+    for (const ps2::CoveringModule &c : reuse_candidates(base)) {
+        if (c.module->fixed_base != base || c.module->size < extent) continue;
+        if (++tried > kViewTries / 2) break;
+        ViewPlan plan = plan_view(*c.module, 0);
+        if (!plan.ok || static_cast<double>(plan.entries) < kViewCovers * static_cast<double>(plan.of)) continue;
+        const std::size_t entries = plan.entries, of = plan.of;
+        const std::string source = c.module->name;
+        if (!add_view(*c.module, c.rank, std::move(plan), source)) return false;
+        if (g->verbose) say("window 0x%08X settled with content that %s serves as it is (%zu of its %zu entries, %.1f ms): no translation of its own", base, source.c_str(), entries, of, lb::seconds_since(began) * 1e3);
+        return ps2::window_covered(base, extent);
+    }
+    return false;
+}
+
+// A miss at pc in a window that nothing serves, and no module translated before serves it as memory is now: is the code around it mostly
+// what a whole translation of the window made before was made from? Then what is missing is code that translation did not find or that is
+// new, and only what the miss reaches is translated (a short stop) instead of the whole window again. Steambot
+// Chronicles (#148) loads each menu into one window and writes its data there, so a view serves only part of an earlier translation
+// and the next miss in the window was a whole translation again, 1.4 to 3.5 s, every time the map opened.
+// It is: a library of a whole image of the window (g->whole) that covers pc is in place, or a view of one that serves at least kViewFocus of
+// its entries is in place or can be made now. `how` says which, for the log.
+bool mostly_known(std::uint32_t pc, std::string &how) {
+    if (g->reuse < 2 || pc & 3u) return false;
+    const auto began = Clock::now();
+    for (auto v = g->views.rbegin(); v != g->views.rend(); ++v) {
+        const View &view = **v;
+        if (pc - view.base >= view.info.size || !g->whole.count(view.source) || static_cast<double>(view.entries) < kViewFocus * static_cast<double>(view.of)) continue;
+        if (!ps2::module_in_place(view.info)) continue;
+        how = "a view of " + view.source + " serves " + std::to_string(view.entries) + " of its " + std::to_string(view.of) + " entries";
+        return true;
+    }
+    std::size_t tried = 0;
+    for (const ps2::CoveringModule &c : reuse_candidates(pc)) {
+        if (!g->whole.count(c.module->name)) continue;
+        if (ps2::module_in_place(*c.module)) {
+            how = std::string(c.module->name) + " is in place";
+            return true;
+        }
+        if (++tried > kViewTries / 2 || g->views.size() >= kMaxViews) break;
+        ViewPlan plan = plan_view(*c.module, 0, kViewFocus);
+        if (!plan.ok || static_cast<double>(plan.entries) < kViewFocus * static_cast<double>(plan.of)) {
+            if (g->verbose) say("miss 0x%08X: %s serves too little of the window as it is now to stand for it: %s", pc, c.module->name, plan.ok ? "fewer than half its entries" : plan.why.c_str());
+            continue;
+        }
+        const std::size_t entries = plan.entries, of = plan.of;
+        const std::string source = c.module->name;
+        if (!add_view(*c.module, c.rank, std::move(plan), source)) break;
+        char text[160];
+        std::snprintf(text, sizeof text, "a view of %s made now serves %zu of its %zu entries, %.1f ms", source.c_str(), entries, of, lb::seconds_since(began) * 1e3);
+        how = text;
+        return true;
+    }
+    return false;
+}
+
+// The library made with the normal flags for image `name` is in: the views of its quick library are made again from it.
+void refresh_views(const std::string &name) {
+    std::vector<std::pair<std::uint32_t, std::string>> stale;   // {base, source}
+    for (const std::unique_ptr<View> &v : g->views)
+        if (v->rank == 0 && v->source == name) stale.emplace_back(v->base, v->source);
+    std::set<std::uint32_t> done;
+    for (const auto &[base, source] : stale) {
+        if (!done.insert(base).second) continue;
+        for (const ps2::CoveringModule &c : reuse_candidates(base)) {
+            if (c.rank < 1 || c.module->fixed_base != base || source != c.module->name) continue;
+            ViewPlan plan = plan_view(*c.module, 0, g->reuse >= 2 ? kViewFocus : kViewCovers);
+            if (plan.ok) add_view(*c.module, c.rank, std::move(plan), source);
+            break;
+        }
+    }
+}
+
 // ---------------------------------------------------------------------------------------------------------------- background
 
 // The worker thread: one background build at a time, in the order the windows settled.
@@ -724,6 +1378,7 @@ void finish_background(const std::shared_ptr<BgJob> &job) {
         }
         g->fast.erase(job->name);
         write_marker(job->name, false);
+        refresh_views(job->name);
         say("switched in the library of window 0x%08X (image %s, %u KiB) made with the normal flags: %.1f s after the quick one (translate %.1f, compile %.1f, link %.1f), %zu instructions, %zu files", job->base, job->name.c_str(), size / 1024,
             lb::seconds_since(job->queued), job->timing.generate, job->timing.compile, job->timing.link, job->code, job->files);
         return;
@@ -934,6 +1589,8 @@ bool start_background(Watch &w, std::uint32_t base, std::uint32_t extent) {
         queue_upgrade(base, name, std::move(image), false, {}, {}, text_begin, text_end);
         return true;
     }
+    // An earlier translation of this window serves its content as it is now (other data, the same code): nothing to translate.
+    if (reuse_for_window(base, extent)) return true;
     if (w.jobs >= kJobsPerWindow) return true;
     const std::vector<std::uint64_t> units = unit_hashes(g_ram + base, extent);
     if (inside_started(base, extent, units)) return true;
@@ -1075,6 +1732,7 @@ void start(std::span<const std::uint8_t> program, const std::string &cache, cons
     g->quick_flags = lb::compile_flags(quick == "off" ? opt : quick);
     g->two_step = quick != "off" && g->quick_flags != g->flags;
     g->keep_work = !ps2::os::env("PS2_EE_LIVE_KEEP").empty();
+    if (const std::string v = ps2::os::env("PS2_EE_LIVE_REUSE"); v == "0" || v == "1") g->reuse = v[0] - '0';   // 0: no reuse, 1: the first reuse only
     g->jobs = std::clamp<std::size_t>(std::thread::hardware_concurrency() * 3 / 4, 2, 9);   // a build in the background: most of the machine, below normal priority
     g->jobs_now = std::clamp<std::size_t>(std::thread::hardware_concurrency(), 2, 16);   // the game is paused while this runs: all of it
     if (const std::string v = ps2::os::env("PS2_EE_LIVE_JOBS"); !v.empty()) g->jobs = g->jobs_now = std::clamp<std::size_t>(std::strtoul(v.c_str(), nullptr, 10), 1, 16);
@@ -1377,6 +2035,10 @@ bool translate_missing(std::uint32_t pc) {
     std::vector<std::uint8_t> image(g_ram + base, g_ram + base + size);
     const std::string name = (region ? "main_" : "") + recomp::window_name(base, image.data(), image.size());
 
+    // The same code as an image translated before, under another name (the game changed data in the window, or loaded the same file over
+    // other leftovers): its translation serves again, nothing is translated.
+    if (reuse_for_miss(pc, std::string(region ? "program code at 0x" : flat ? "loaded code at 0x" : "window 0x") + lb::hex(base, 8) + ", image " + name)) return true;
+
     // The window settled a while ago and its translation is under way in the background: wait for the rest of it.
     if (!region && !flat && use_background(pc, base, name)) {
         say("switched in after %.1f s of waiting for the background translation", lb::seconds_since(began));
@@ -1386,19 +2048,26 @@ bool translate_missing(std::uint32_t pc) {
     // A window image that was translated as a whole before (by this run or an earlier one) only lacks the entry point that was missed:
     // translating all of it again for that costs seconds. One that was not (the build has a module of the same code, made from the
     // entry points it knew) is looked through completely this time.
-    const bool whole_done = g->whole.count(name) != 0 || (flat && g->flat_started.count(base) != 0);
+    // A view that serves nearly all of an earlier translation of this window is in place: what is missing is new code, translated alone.
+    const bool whole_done = g->whole.count(name) != 0 || (flat && g->flat_started.count(base) != 0) || (!region && ps2::window_reused(base, size));
+    static const bool force_focus = !ps2::os::env("PS2_EE_LIVE_FOCUS").empty();   // debugging: every miss translates only what it reaches
+    // Most of the window is code translated before (a view serves at least half of a whole translation of it): what is missing is translated,
+    // and calls to what is served stay calls through the dispatcher.
+    std::string known;
+    const bool partly = !whole_done && !region && !flat && !force_focus && mostly_known(pc, known);
     if (g->verbose) say("miss 0x%08X: %s", pc, ps2::module_report(pc).c_str());
     if (region) say("no translated code at 0x%08X (the program's own code, not reached by the build): translating it now, the game waits", pc);
+    else if (partly) say("no translated code at 0x%08X (window 0x%08X, image %s, %u KiB): most of the window is code translated before (%s), translating only what is missing, the game waits", pc, base, name.c_str(), size / 1024, known.c_str());
     else say("no translated code at 0x%08X (%s 0x%08X, image %s, %u KiB): translating it now, the game waits", pc, flat ? "loaded code at" : "window", base, name.c_str(), size / 1024);
 
     recomp::LiveRequest request;
     request.base = base;
     request.image = image;
     request.name = name;
-    static const bool force_focus = !ps2::os::env("PS2_EE_LIVE_FOCUS").empty();   // debugging: every miss translates only what it reaches
-    request.focused = region || whole_done || force_focus;
+    request.focused = region || whole_done || partly || force_focus;
     request.sparse_checks = flat;
     if (region) limit_to_new_code(request, {pc});
+    if (partly) request.served = served_calls(request.image, base);
     std::uint32_t overlay_begin = 0, overlay_end = 0;   // the text of the overlay in the window, when it has a header
     if (!region && !flat) {
         if (overlay_text(base, image, overlay_begin, overlay_end, pc)) {
