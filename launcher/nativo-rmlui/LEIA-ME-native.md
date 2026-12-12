@@ -1,7 +1,7 @@
-# Maximo ReX Launcher: ReX Native (proto-03, experimental)
+# Maximo ReX Launcher: ReX Native (v0.5.0, experimental)
 
 Launcher do Maximo ReX com o visual aprovado (kit V1 da Duda). Instala o jogo a partir da **sua** ISO PAL
-(SLES_517.59): a fonte da Base 3 é compilada nesta máquina. A distribuição não contém a ISO, arquivos extraídos do disco
+(SLES_517.59): a fonte da Base 4 (tag `maximo-rex-base-4`, commit `ffea90b`) é compilada nesta máquina. A distribuição não contém a ISO, arquivos extraídos do disco
 nem gravações de memória do jogo.
 
 ## Requisitos
@@ -14,8 +14,13 @@ launcher (C++, SDL3, RmlUi), que conversa com o backend em Python por pipes priv
 ## Como abrir
 
 Dê dois cliques em **`MaximoReX-Native.exe`** na pasta da distribuição. A janela é própria: barra de título do kit,
-minimizar, maximizar/restaurar, fechar, arrastar e redimensionar, sem abrir o navegador. Preferências e logs do launcher
-ficam em `%LOCALAPPDATA%\MaximoReX\Launcher`.
+minimizar, maximizar/restaurar, fechar, arrastar e redimensionar, sem abrir o navegador. A instalação é portátil: o jogo
+fica em `jogo\` e as preferências e logs do launcher em `dados\`, as duas ao lado do `MaximoReX-Native.exe`. A ISO
+precisa continuar acessível enquanto o jogo roda.
+
+**Idioma do launcher:** seletor com o globo no rodapé (Português (Brasil), English, Español, Français, Deutsch, Italiano).
+Na primeira abertura vale o idioma do Windows (inglês se não for um desses). A escolha fica em `dados\launcher-settings.json`
+e não muda o idioma do jogo (Configurações → Idioma do jogo, gravado no `rex-settings.ini`).
 
 **Controle:** direcional ou analógico esquerdo movem a seleção, A confirma, B volta, LB/RB trocam de aba. O controle pode
 ser conectado com o launcher aberto. Com o jogo aberto, o launcher não responde ao controle. Teclado (setas, Tab, Enter,
@@ -25,7 +30,8 @@ Esc) e mouse funcionam ao mesmo tempo.
 
 Página **Jogar**:
 1. **ISO:** Procurar… → a ISO é conferida (ISO 9660, SLES_517.59, SHA-256 do dump de referência). ISO modificada é recusada.
-2. **Pasta de instalação:** vazia, ou uma instalação anterior do Maximo ReX. Espaços e acentos funcionam.
+2. **Pasta de instalação:** fixa, `jogo\` ao lado do `MaximoReX-Native.exe` (a pasta do programa precisa permitir gravação;
+   evite Arquivos de Programas). Espaços e acentos funcionam.
 3. **Instalar:** ~1 a 2 minutos, com a etapa e a porcentagem reais. Log completo em `<pasta>\logs\`.
 
 Depois: **Verificar e reparar** confere os arquivos e refaz só o que falta; **Retomar** continua uma instalação
@@ -64,21 +70,20 @@ Esses itens aparecem na interface como **EM DESENVOLVIMENTO** e não fazem nada:
 - backup e restauração de saves;
 - troca da pasta dos saves;
 - edição dos controles pelo launcher;
-- links de Suporte e Discord (nenhum foi confirmado);
-- interface em inglês.
+- links de Suporte e Discord (nenhum foi confirmado).
 
 ## Arquivos
 
 ```
-MaximoReX-NATIVE-proto-03\  distribuição (gerada por launcher\empacotar.py --host nativo na bancada)
+MaximoReX-NATIVE-0.5.0\   distribuição (gerada por launcher\empacotar.py --host nativo na bancada)
   MaximoReX-Native.exe     janela própria (C++17, SDL3, RmlUi, FreeType; OpenGL 3.3)
   SDL3.dll                 SDL 3.4 (licenças em licencas\)
   licencas\                SDL3, RmlUi e FreeType
   ferramentas\             python, llvm-mingw (clang), cmake, ninja
-  runtime\                 fonte da tag maximo-rex-base-3 + third_party, PNACH 16:9, entries.txt, manifesto.json
+  runtime\                 fonte da tag maximo-rex-base-4 + third_party, PNACH 16:9, entries.txt, manifesto.json
   launcher\
     launcher.py            entrada do backend (--ipc: chamado pelo MaximoReX-Native.exe, pedidos JSON por stdin/stdout)
-    ui-rml\                tela em RML/RCSS
+    ui-rml\                tela em RML/RCSS; idiomas\ com os textos dos 6 idiomas (JSON)
     ui\assets\             PNGs do kit (sem alteração)
     rexlauncher\           backend (só biblioteca padrão do Python): ISO, instalador, configurações, execução, saves
 ```

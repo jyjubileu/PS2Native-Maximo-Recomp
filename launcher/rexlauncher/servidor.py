@@ -17,18 +17,19 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlparse
 
-from . import ambiente, configuracoes, execucao, futuros, instalacao, instalador, iso, preferencias, saves
+from . import ambiente, configuracoes, execucao, futuros, idioma, instalacao, instalador, iso, preferencias, saves
 
 log = logging.getLogger("rexlauncher")
 TOKEN = secrets.token_urlsafe(24)
 _ultimo_contato = time.monotonic()
 
+# Textos dos diálogos do Windows: entram no script por @TITULO@ e @FILTRO@ (idioma do launcher; aspas simples dobradas)
 _DIALOGO_ISO = r"""
 Add-Type -AssemblyName System.Windows.Forms
 $dono = New-Object System.Windows.Forms.Form -Property @{TopMost=$true; ShowInTaskbar=$false}
 $d = New-Object System.Windows.Forms.OpenFileDialog
-$d.Title = 'Selecione a ISO PAL de Maximo vs. Army of Zin (SLES_517.59)'
-$d.Filter = 'Imagem de disco (*.iso)|*.iso|Todos os arquivos (*.*)|*.*'
+$d.Title = '@TITULO@'
+$d.Filter = '@FILTRO@'
 if ($d.ShowDialog($dono) -eq 'OK') { [Console]::OutputEncoding=[Text.Encoding]::UTF8; $d.FileName }
 """
 
@@ -37,30 +38,31 @@ _DIALOGO_PASTA = r"""
 Add-Type -AssemblyName System.Windows.Forms
 $dono = New-Object System.Windows.Forms.Form -Property @{TopMost=$true; ShowInTaskbar=$false}
 $d = New-Object System.Windows.Forms.FolderBrowserDialog
-$d.Description = 'Pasta de instalação do Maximo ReX (vazia ou uma instalação anterior)'
+$d.Description = '@TITULO@'
 $d.ShowNewFolderButton = $true
 if ($d.ShowDialog($dono) -eq 'OK') { [Console]::OutputEncoding=[Text.Encoding]::UTF8; $d.SelectedPath }
 """
 
 
-def _dialogo(script: str) -> str:
+def _dialogo(script: str, titulo: str, filtro: str = "") -> str:
+    script = script.replace("@TITULO@", titulo.replace("'", "''")).replace("@FILTRO@", filtro.replace("'", "''"))
     r = subprocess.run(["powershell", "-NoProfile", "-STA", "-Command", script], stdin=subprocess.DEVNULL,
                        capture_output=True, timeout=600, creationflags=subprocess.CREATE_NO_WINDOW)
     return r.stdout.decode("utf-8", "replace").strip().lstrip("﻿")
 
 
 def escolher_iso() -> str:
-    return _dialogo(_DIALOGO_ISO)
+    return _dialogo(_DIALOGO_ISO, idioma.t("iso.dialogo_titulo"), idioma.t("iso.dialogo_filtro"))
 
 
 def escolher_pasta() -> str:
-    return _dialogo(_DIALOGO_PASTA)
+    return _dialogo(_DIALOGO_PASTA, idioma.t("iso.dialogo_pasta"))
 
 
 def estado_geral() -> dict:
     return {
         "launcher": {"versao": ambiente.LAUNCHER_VERSAO, "canal": ambiente.LAUNCHER_CANAL,
-                     "distribuicao": str(ambiente.DIST_DIR or "")},
+                     "distribuicao": str(ambiente.DIST_DIR or ""), "idioma": idioma.atual()},
         "instalacao": instalacao.estado(),
         "jogo": execucao.estado(),
         "saves": saves.estado(),
@@ -77,6 +79,7 @@ ROTAS_GET = {
 ROTAS_POST = {
     "/api/iso/escolher": lambda _: {"caminho": escolher_iso()},
     "/api/iso/verificar": lambda c: iso.iniciar_verificacao(str(c.get("caminho", "")).strip().strip('"')),
+    "/api/idioma": lambda c: {"idioma": idioma.definir(str(c.get("idioma", "")))},
     "/api/config": lambda c: configuracoes.gravar(str(c.get("chave")), str(c.get("valor"))),
     "/api/pasta/escolher": lambda _: {"caminho": escolher_pasta()},
     "/api/instalacao/iniciar": lambda c: instalador.iniciar(str(c.get("modo", "")), str(c.get("destino", ""))),

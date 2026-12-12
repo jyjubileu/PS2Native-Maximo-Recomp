@@ -5,7 +5,7 @@ from __future__ import annotations
 import os
 import time
 
-from . import preferencias
+from . import idioma, preferencias
 
 
 def estado() -> dict:
@@ -25,5 +25,5 @@ def estado() -> dict:
 def abrir_pasta() -> None:
     pasta = preferencias.pasta_saves()
     if pasta is None or not pasta.is_dir():
-        raise RuntimeError("A pasta dos saves ainda não existe: instale o jogo primeiro.")
+        raise RuntimeError(idioma.t("saves.sem_pasta"))
     os.startfile(pasta)  # noqa: S606 - abre no Explorer

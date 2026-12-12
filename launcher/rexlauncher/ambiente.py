@@ -1,5 +1,5 @@
 """Caminhos do launcher. Na distribuição (pasta gerada pelo empacotar.py), tudo vem de dentro dela:
-ferramentas portáteis, fonte da Base 3, third_party, PNACH e entries.txt. Nada aponta para a bancada Fênix.
+ferramentas portáteis, fonte do runtime (a base do manifesto), third_party, PNACH e entries.txt. Nada aponta para a bancada Fênix.
 """
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ from pathlib import Path
 LAUNCHER_DIR = Path(__file__).resolve().parent.parent  # .../launcher
 UI_DIR = LAUNCHER_DIR / "ui"
 
-LAUNCHER_VERSAO = "0.4.0"
+LAUNCHER_VERSAO = "0.5.0"
 LAUNCHER_CANAL = "experimental"
 EXECUTAVEL = "MaximoReX-Launcher.exe"  # janela que chama o backend; o --ipc troca para o MaximoReX-Native.exe
 

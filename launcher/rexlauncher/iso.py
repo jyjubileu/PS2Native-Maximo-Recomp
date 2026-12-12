@@ -10,7 +10,7 @@ import struct
 import threading
 from pathlib import Path
 
-from . import ambiente, preferencias
+from . import ambiente, idioma, preferencias
 
 SETOR = 2048
 _estado = {"ativo": False, "caminho": "", "lidos": 0, "total": 0}
@@ -32,16 +32,16 @@ def inspecionar(caminho: str) -> dict:
     """Checagens rápidas (sem hash). Devolve {estado, motivo, ...}."""
     p = Path(caminho)
     if not caminho:
-        return {"estado": "ausente", "motivo": "Nenhuma ISO selecionada."}
+        return {"estado": "ausente", "motivo": idioma.t("jogar.iso_ausente")}
     if not p.is_file():
-        return {"estado": "invalida", "motivo": "Arquivo não encontrado."}
+        return {"estado": "invalida", "motivo": idioma.t("iso.nao_encontrado")}
     tamanho = p.stat().st_size
     try:
         with p.open("rb") as f:
             f.seek(16 * SETOR)
             pvd = f.read(SETOR)
             if len(pvd) < SETOR or pvd[1:6] != b"CD001" or pvd[0] != 1:
-                return {"estado": "invalida", "motivo": "Não é uma imagem ISO 9660 de PS2."}
+                return {"estado": "invalida", "motivo": idioma.t("iso.nao_iso")}
             volume = pvd[40:72].decode("ascii", "replace").strip()
             raiz = pvd[156:190]
             lba, tam = struct.unpack_from("<I", raiz, 2)[0], struct.unpack_from("<I", raiz, 10)[0]
@@ -54,14 +54,14 @@ def inspecionar(caminho: str) -> dict:
                     cnf = (struct.unpack_from("<I", r, 2)[0], struct.unpack_from("<I", r, 10)[0])
                     break
             if cnf is None:
-                return {"estado": "invalida", "motivo": "SYSTEM.CNF não encontrado: não parece um disco de PS2."}
+                return {"estado": "invalida", "motivo": idioma.t("iso.sem_cnf")}
             f.seek(cnf[0] * SETOR)
             texto = f.read(min(cnf[1], 4096)).decode("ascii", "replace")
     except OSError as e:
-        return {"estado": "invalida", "motivo": f"Erro de leitura: {e.strerror or e}"}
+        return {"estado": "invalida", "motivo": idioma.t("iso.erro_leitura", erro=e.strerror or e)}
     if ambiente.ISO_SERIAL not in texto:
         return {"estado": "invalida", "volume": volume,
-                "motivo": f"Disco diferente: esperado {ambiente.ISO_SERIAL} (Maximo vs. Army of Zin PAL)."}
+                "motivo": idioma.t("iso.disco_diferente", serial=ambiente.ISO_SERIAL)}
     return {"estado": "serial_ok", "volume": volume, "serial": ambiente.ISO_SERIAL, "tamanho": tamanho}
 
 
@@ -85,12 +85,13 @@ def status(caminho: str) -> dict:
             total = _estado["total"] or 1
             return {"estado": "verificando", "progresso": round(_estado["lidos"] / total, 3)}
     guardado = resultado_guardado(caminho)
-    if guardado:
-        return guardado
+    if guardado:  # o motivo gravado está no idioma da época da verificação: refeito no idioma de agora
+        chave = {"verificada": "iso.conferida", "versao_diferente": "iso.hash_diferente"}.get(guardado.get("estado"))
+        return {**guardado, "motivo": idioma.t(chave)} if chave else guardado
     rapido = inspecionar(caminho)
     if rapido["estado"] == "serial_ok":
         rapido["estado"] = "nao_verificada"
-        rapido["motivo"] = "Disco reconhecido. Falta conferir o SHA-256."
+        rapido["motivo"] = idioma.t("iso.reconhecido")
     return rapido
 
 
@@ -101,7 +102,7 @@ def iniciar_verificacao(caminho: str) -> dict:
         return rapido
     with _lock:
         if _estado["ativo"]:
-            return {"estado": "verificando", "motivo": "Já há uma verificação em andamento."}
+            return {"estado": "verificando", "motivo": idioma.t("iso.ja_verificando")}
         _estado.update(ativo=True, caminho=caminho, lidos=0, total=rapido["tamanho"])
     preferencias.atualizar(iso=caminho, iso_verificacao=None)
     threading.Thread(target=_hash, args=(caminho, rapido), daemon=True).start()
@@ -123,11 +124,9 @@ def _hash(caminho: str, rapido: dict) -> None:
         resultado = {**_assinatura(p), "sha256": digest, "serial": rapido.get("serial"),
                      "volume": rapido.get("volume"),
                      "estado": "verificada" if ok else "versao_diferente",
-                     "motivo": "ISO PAL SLES_517.59 conferida (SHA-256 conhecido)." if ok else
-                               "SLES_517.59, mas o SHA-256 não confere com o dump de referência. "
-                               "Use um dump limpo (sem patches)."}
+                     "motivo": idioma.t("iso.conferida" if ok else "iso.hash_diferente")}
     except OSError as e:
-        resultado = {"estado": "invalida", "motivo": f"Erro de leitura: {e.strerror or e}"}
+        resultado = {"estado": "invalida", "motivo": idioma.t("iso.erro_leitura", erro=e.strerror or e)}
     preferencias.atualizar(iso_verificacao=resultado if resultado["estado"] != "invalida" else None)
     with _lock:
         _estado["ativo"] = False

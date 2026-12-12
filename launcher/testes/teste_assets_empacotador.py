@@ -34,6 +34,7 @@ def rodar(caso: str, sem: str | None):
     shutil.copy2(LAUNCHER / "empacotar.py", raiz / "launcher" / "empacotar.py")
     for n in ASSETS_NATIVO:
         if n != sem:
+            (raiz / "launcher" / "ui-rml" / n).parent.mkdir(parents=True, exist_ok=True)  # idiomas/<código>.json
             shutil.copy2(LAUNCHER / "ui-rml" / n, raiz / "launcher" / "ui-rml" / n)
     saida = raiz / "dist"
     r = subprocess.run([sys.executable, "-X", "utf8", "-I", "-B", str(raiz / "launcher" / "empacotar.py"), str(saida),
@@ -43,9 +44,9 @@ def rodar(caso: str, sem: str | None):
     return r, saida
 
 
-ok(set(ASSETS_NATIVO) >= {"icones.png", "inicio.rml", "rex.rcss", "icones.rcss"}, f"lista de assets: {ASSETS_NATIVO}")
+ok(set(ASSETS_NATIVO) >= {"icones.png", "inicio.rml", "rex.rcss", "icones.rcss", "idiomas/en.json"}, f"lista de assets: {ASSETS_NATIVO}")
 for n in ASSETS_NATIVO:
-    r, saida = rodar("sem-" + n.replace(".", "-"), n)
+    r, saida = rodar("sem-" + n.replace(".", "-").replace("/", "-"), n)
     ok(r.returncode != 0 and n in r.stderr and "nada foi empacotado" in r.stderr, f"sem {n}: recusa nomeando o arquivo")
     ok(not saida.exists(), f"sem {n}: a pasta de saída não foi criada")
 r, saida = rodar("completo", None)

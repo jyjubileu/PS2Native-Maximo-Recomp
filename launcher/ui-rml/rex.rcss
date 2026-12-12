@@ -181,7 +181,7 @@ select selectbox option:hover, select selectbox option:checked { background-colo
 .chave:hover { opacity: 0.88; }
 
 /* ---------- rodapé ---------- */
-.rodape { position: absolute; left: 0; top: 819dp; width: 1670dp; height: 75dp; z-index: 10; display: flex; align-items: center;
+.rodape { position: absolute; left: 0; top: 819dp; width: 1670dp; height: 75dp; z-index: 13; display: flex; align-items: center;
 	justify-content: space-between; padding: 0 30dp; decorator: vertical-gradient(#0c0809f7 #0a0708fa);
 	border-top: 2dp #d2101e; color: #d8d0d4; font-size: 18dp; box-shadow: #e3263fb3 0 -2dp 6dp 0, #e3263f4d 0 -10dp 28dp 0; }
 .links { display: flex; }
@@ -193,6 +193,11 @@ select selectbox option:hover, select selectbox option:checked { background-colo
 .link.indisponivel { color: #8d868b; }
 .link.indisponivel img { image-color: #8d868b; }
 .link.indisponivel:hover { color: #b9b1b6; }
+/* seletor do idioma do launcher (REX-NATIVE-13): globo + select, no estilo dos links; a lista abre para cima (o rodapé é a base da janela), por isso o rodapé fica acima das páginas (z-index 12) */
+.link-idioma { display: flex; align-items: center; margin-left: 22dp; padding: 6dp 8dp; }
+.link-idioma img { width: 28dp; height: 28dp; margin-right: 12dp; image-color: #d8d0d4; }
+.link-idioma select, .link-idioma select selectbox { width: 220dp; }
+.link-idioma select selectbox { position: absolute; bottom: 38dp; margin-top: 0; }
 
 /* ---------- estados vindos do backend (REX-NATIVE-03) ---------- */
 .estado-jogar.alerta { color: #ffc874; }

@@ -146,39 +146,108 @@ std::string nome_base(const std::string& b) {
 std::string data_br(const std::string& s) {
     return s.size() >= 10 ? s.substr(8, 2) + "/" + s.substr(5, 2) + "/" + s.substr(0, 4) : "";
 }
+
+// ---------- idiomas do launcher (REX-NATIVE-13) ----------
+// Catálogos ui-rml\idiomas\<código>.json: objeto plano chave -> texto, com variáveis {nome}. Chave ausente: pt-BR, depois a própria chave.
+// As mensagens do backend já chegam traduzidas (rexlauncher\idioma.py). Os logs do stderr e o canal --teste ficam em português.
+const char* const IDIOMAS[] = {"pt-BR", "en", "es", "fr", "de", "it"};
+std::map<std::string, std::map<std::string, std::string>> g_catalogos;
+std::string g_idioma = "en";
+int g_idioma_pedidos = 0;  // pedidos /api/idioma em andamento: enquanto houver, o idioma do estado do backend não vale
+
+bool idioma_valido(const std::string& c) {
+    for (const char* i : IDIOMAS) if (c == i) return true;
+    return false;
+}
+std::string idioma_do_windows() {  // mesmo mapeamento do rexlauncher\idioma.py
+    switch (GetUserDefaultUILanguage() & 0x3FF) {
+    case 0x16: return "pt-BR";
+    case 0x0A: return "es";
+    case 0x0C: return "fr";
+    case 0x07: return "de";
+    case 0x10: return "it";
+    default: return "en";
+    }
+}
+void carregar_catalogos() {
+    for (const char* i : IDIOMAS) {
+        std::string dados;
+        if (FILE* f = _wfopen(largo(g.pasta_ui + "idiomas/" + i + ".json").c_str(), L"rb")) {
+            char b[8192];
+            for (size_t n; (n = std::fread(b, 1, sizeof b, f)) > 0;) dados.append(b, n);
+            std::fclose(f);
+        }
+        if (dados.compare(0, 3, "\xEF\xBB\xBF") == 0) dados.erase(0, 3);
+        json::Valor v;
+        auto& cat = g_catalogos[i];
+        cat.clear();
+        if (!json::ler(dados, v)) {
+            std::fprintf(stderr, "[native] catálogo de idioma inválido ou ausente: %s\n", i);
+            continue;
+        }
+        for (const auto& [k, x] : v.o) cat[k] = x.str();
+    }
+}
+bool tem_texto(const std::string& k) { return g_catalogos["pt-BR"].count(k) != 0; }
+std::string t(const std::string& k) {
+    const auto& cat = g_catalogos[g_idioma];
+    auto a = cat.find(k);
+    if (a != cat.end() && !a->second.empty()) return a->second;
+    const auto& base = g_catalogos["pt-BR"];
+    auto b = base.find(k);
+    return b != base.end() ? b->second : k;
+}
+// t() com variáveis: cada {nome} vira o valor
+std::string tv(const std::string& k, std::initializer_list<std::pair<const char*, std::string>> vars) {
+    std::string r = t(k);
+    for (const auto& [n, v] : vars) r = trocar(r, std::string("{") + n + "}", v);
+    return r;
+}
+std::string rotulo_opcao(const std::string& chave, const std::string& valor) {  // texto de uma opção de seletor do rex-settings.ini
+    const std::string k = "opt." + chave + "." + valor;
+    if (tem_texto(k)) return t(k);
+    static const std::map<std::string, std::string> proprios = {  // nomes próprios e idiomas do jogo: iguais em todos os idiomas
+        {"dx12", "DirectX 12"}, {"vulkan", "Vulkan"}, {"fxaa", "FXAA"}, {"smaa", "SMAA 1x"}, {"english", "English"},
+        {"french", "Français"}, {"spanish", "Español"}, {"german", "Deutsch"}, {"italian", "Italiano"}};
+    auto it = proprios.find(valor);
+    return it == proprios.end() ? valor : it->second;
+}
+
 std::string situacao_texto(const std::string& s) {
-    if (s == "nao_instalado") return "Ainda não instalado.";
-    if (s == "em_andamento") return "Instalando…";
-    if (s == "instalada") return "✔ Instalado";
-    if (s == "interrompida") return "Instalação interrompida.";
-    if (s == "falhou") return "A instalação falhou.";
-    if (s == "desconhecida") return "A pasta tem uma build sem registro do launcher: use Reinstalar.";
+    for (const char* k : {"nao_instalado", "em_andamento", "instalada", "interrompida", "falhou", "desconhecida"})
+        if (s == k) return t("sit." + s);
     return "";
 }
 
 void render_jogar();
 void render_config();
+void fechar_lista(bool aplicar);
 extern std::map<std::string, std::string> g_config_pendente;
 void sincronizar_pads();
+void aplicar_idioma(const std::string& novo);
 
 void render() {
     if (!g_estado || !g.doc) return;
     const json::Valor &E = g_E, &ins = E["instalacao"], &inst = ins["instalacao"], &jogo = E["jogo"];
+    // idioma do launcher gravado no backend (ex.: escolhido numa sessão anterior): aplica antes de montar os textos
+    const std::string idioma_backend = E["launcher"]["idioma"].str();
+    if (g_idioma_pedidos == 0 && idioma_valido(idioma_backend) && idioma_backend != g_idioma) aplicar_idioma(idioma_backend);
     const bool pronto = ins["pronto"].verdade(), rodando = jogo["rodando"].verdade();
     if (auto* est = el("estado-jogar")) {
         est->SetClass("ok", rodando || pronto);
         est->SetClass("alerta", !rodando && !pronto);
-        est->SetInnerRML(esc(rodando ? "Jogo em execução." : pronto ? "Pronto · " + nome_base(inst["base"].str()) + " · ISO conferida"
-                                                               : "Preparação pendente: " + ins["pendencias"][0].str()));
+        est->SetInnerRML(esc(rodando ? t("ini.jogo_rodando")
+                             : pronto ? tv("ini.pronto", {{"base", nome_base(inst["base"].str())}})
+                                      : tv("ini.pendente", {{"pendencia", ins["pendencias"][0].str()}})));
     }
     if (auto* b = el("btn-jogar")) b->SetClass("desabilitado", !pronto || rodando);
     const bool ok = inst["situacao"].str() == "instalada";
     texto("cv-titulo", ok ? nome_base(inst["base"].str()) : "Maximo ReX");
     const std::string commit = inst["commit"].str();
-    texto("cv-desc", ok ? "Instalado em " + data_br(inst["fim"].str()) + (commit.empty() ? "" : " · " + commit.substr(0, 7))
+    texto("cv-desc", ok ? tv("ini.instalado_em", {{"data", data_br(inst["fim"].str())}}) + (commit.empty() ? "" : " · " + commit.substr(0, 7))
                         : situacao_texto(inst["situacao"].str()));
     const std::string pasta = E["saves"]["pasta"].str();
-    texto("h-saves", pasta.empty() ? "(instale o jogo primeiro)" : pasta);
+    texto("h-saves", pasta.empty() ? t("ini.saves_vazio") : pasta);
     const std::string base = inst["base"].str();
     texto("rodape-versao", "Launcher v" + E["launcher"]["versao"].str() + " (" + E["launcher"]["canal"].str() + ")" +
                                (base.empty() ? "" : " · " + base));
@@ -232,7 +301,7 @@ void gravar_config(const std::string& chave, const std::string& valor) {
 void jogar() {
     if (!g_estado) return;
     const json::Valor& ins = g_E["instalacao"];
-    if (g_E["jogo"]["rodando"].verdade()) return aviso("O jogo já está aberto.");
+    if (g_E["jogo"]["rodando"].verdade()) return aviso(t("msg.jogo_aberto"));
     if (!ins["pronto"].verdade()) {
         std::string p;
         for (const auto& x : ins["pendencias"].l) p += (p.empty() ? "" : " ") + x.str();
@@ -240,7 +309,7 @@ void jogar() {
         return aviso(p);
     }
     g_back.pedir("/api/jogo/iniciar", "{}", [](bool ok, const json::Valor& d, const std::string& erro) {
-        aviso(ok ? "Jogo iniciado (PID " + d["pid"].str() + ")." : erro);
+        aviso(ok ? tv("msg.jogo_iniciado", {{"pid", d["pid"].str()}}) : erro);
         if (ok) {
             json::Valor v;
             v.tipo = json::Valor::Tipo::booleano, v.b = true;
@@ -281,26 +350,10 @@ void definir_input(const char* id, const std::string& v) {  // não mexe no camp
     if (i && g.ctx->GetFocusElement() != i && i->GetValue() != v) i->SetValue(v);
 }
 std::string corpo_futuro(const json::Valor& f) {
-    return "<strong>" + esc(f["titulo"].str()) + "<span class=\"selo\">EM DESENVOLVIMENTO</span></strong>" + esc(f["motivo"].str());
+    return "<strong>" + esc(f["titulo"].str()) + "<span class=\"selo\">" + esc(t("selo.dev")) + "</span></strong>" + esc(f["motivo"].str());
 }
 
-// Diálogo de confirmação: textos por chave (futuros idiomas), resposta por callback na thread gráfica.
-const std::map<std::string, std::string> TEXTOS = {
-    {"fechar.titulo", "Fechar o launcher?"},
-    {"fechar.texto", "Uma instalação está em andamento. Fechar agora interrompe a instalação; ela poderá ser retomada depois."},
-    {"fechar.sim", "Fechar mesmo assim"}, {"fechar.nao", "Continuar instalando"},
-    {"reinstalar.titulo", "Reinstalar o jogo?"},
-    {"reinstalar.texto", "Reinstalar recompila o jogo do zero. A pasta saves (Memory Card e configurações) é preservada, e a "
-                         "instalação atual só é substituída quando a nova terminar."},
-    {"reinstalar.sim", "Reinstalar"}, {"reinstalar.nao", "Voltar"},
-    {"cancelar.titulo", "Cancelar a instalação?"},
-    {"cancelar.texto", "A instalação é interrompida e poderá ser retomada depois."},
-    {"cancelar.sim", "Cancelar instalação"}, {"cancelar.nao", "Continuar instalando"},
-};
-std::string t(const std::string& k) {
-    auto it = TEXTOS.find(k);
-    return it == TEXTOS.end() ? k : it->second;
-}
+// Diálogo de confirmação: textos do catálogo (dlg.<chave>.titulo|texto|sim|nao), resposta por callback na thread gráfica.
 struct {
     bool aberto = false;
     std::string chave;
@@ -308,6 +361,12 @@ struct {
     Rml::Element* anterior = nullptr;
 } g_dlg;
 
+void texto_dialogo() {
+    texto("dialogo-titulo", t("dlg." + g_dlg.chave + ".titulo"));
+    texto("dialogo-texto", t("dlg." + g_dlg.chave + ".texto"));
+    texto("dialogo-sim-texto", t("dlg." + g_dlg.chave + ".sim"));
+    texto("dialogo-nao-texto", t("dlg." + g_dlg.chave + ".nao"));
+}
 void fechar_dialogo(bool sim) {
     if (!g_dlg.aberto) return;
     g_dlg.aberto = false;
@@ -321,10 +380,7 @@ void fechar_dialogo(bool sim) {
 void confirmar(const std::string& chave, bool perigo, std::function<void(bool)> resposta) {
     if (g_dlg.aberto) return;
     g_dlg.aberto = true, g_dlg.chave = chave, g_dlg.resposta = std::move(resposta), g_dlg.anterior = g.ctx->GetFocusElement();
-    texto("dialogo-titulo", t(chave + ".titulo"));
-    texto("dialogo-texto", t(chave + ".texto"));
-    texto("dialogo-sim-texto", t(chave + ".sim"));
-    texto("dialogo-nao-texto", t(chave + ".nao"));
+    texto_dialogo();
     classe("dialogo-caixa", "perigo", perigo);
     classe("dialogo", "visivel", true);
     if (auto* n = el("dialogo-nao")) n->Focus();
@@ -350,7 +406,7 @@ void render_jogar() {
     // ISO
     definir_input("j-iso", iso["caminho"].str());
     const std::string ie = iso["estado"].str();
-    std::string itxt = ie == "ausente" ? "Nenhuma ISO selecionada." : ie == "verificando" ? "Conferindo SHA-256…" : iso["motivo"].str();
+    std::string itxt = ie == "ausente" ? t("jogar.iso_ausente") : ie == "verificando" ? t("jogar.iso_verificando") : iso["motivo"].str();
     if (ie == "verificada") itxt = "✔ " + itxt;
     if (ie == "invalida") itxt = "✖ " + itxt;
     if (auto* e = el("j-iso-estado")) {
@@ -365,20 +421,18 @@ void render_jogar() {
     // instalação portátil: a pasta é fixa (jogo\ ao lado do exe) e só é mostrada
     texto("j-destino", inst["destino"].str().empty() ? inst["destino_padrao"].str() : inst["destino"].str());
     const bool gravavel = !inst["gravavel"].nulo() ? inst["gravavel"].verdade() : true;
-    texto("j-espaco", (inst["portatil"].verdade() ? std::string("Instalação portátil: o jogo, os saves e os logs ficam nesta pasta, ao lado do "
-                                                                "MaximoReX-Native.exe; a pasta inteira pode ser movida. ")
-                                                   : std::string()) +
-                          (inst["livre_mb"].nulo() ? "" : "Espaço livre: " + num(inst["livre_mb"].num() / 1024, 1) + " GB · necessário: " +
-                                                              inst["necessario_mb"].str() + " MB (o jogo instalado ocupa ~130 MB)"));
+    texto("j-espaco", (inst["portatil"].verdade() ? t("jogar.portatil") + " " : std::string()) +
+                          (inst["livre_mb"].nulo() ? std::string() : tv("jogar.espaco", {{"livre", num(inst["livre_mb"].num() / 1024, 1)},
+                                                                                          {"necessario", inst["necessario_mb"].str()}})));
     // situação da instalação
     std::string msg = situacao_texto(sit);
     if (msg.empty()) msg = sit;
     if (ok) msg += " · " + nome_base(inst["base"].str()) + " · " + data_br(inst["fim"].str());
-    if ((sit == "interrompida" || sit == "falhou") && !inst["rotulo"].str().empty()) msg += " Etapa: " + inst["rotulo"].str() + ".";
+    if ((sit == "interrompida" || sit == "falhou") && !inst["rotulo"].str().empty()) msg += " " + tv("sit.etapa", {{"etapa", inst["rotulo"].str()}});
     if (!inst["erro"].str().empty() && !ok) msg += " " + inst["erro"].str();
     if (!inst["aviso"].str().empty()) msg += " " + inst["aviso"].str();
-    if (!disponivel) msg = "Instalação disponível só na distribuição do launcher (MaximoReX-Native.exe da pasta do programa).";
-    if (g_cancelando && andando) msg = "Cancelando a instalação… aguardando os processos de compilação encerrarem.";
+    if (!disponivel) msg = t("jogar.so_distribuicao");
+    if (g_cancelando && andando) msg = t("jogar.cancelando");
     if (auto* e = el("j-inst-estado")) e->SetClassNames("iso-estado " + situacao_classe(sit)), e->SetInnerRML(esc(msg));
     // progresso real (o backend publica etapa e fração juntas: correção de corrida da v0.3.2)
     classe("j-inst-progresso", "oculto", !andando);
@@ -389,7 +443,7 @@ void render_jogar() {
         if (auto* b = el("j-inst-barra")) b->SetProperty("width", num(inst["progresso"].num() * 100, 1) + "%");
         texto("j-inst-linha", inst["ultima_linha"].str());
     }
-    texto("j-inst-log", inst["log"].str().empty() ? "" : "Log completo: " + inst["log"].str());
+    texto("j-inst-log", inst["log"].str().empty() ? "" : tv("jogar.log_completo", {{"log", inst["log"].str()}}));
     // botões conforme a situação (mesma tabela da v0.3.2)
     const std::pair<const char*, std::vector<std::string>> mostra[] = {
         {"btn-instalar", {"nao_instalado"}}, {"btn-retomar", {"interrompida", "falhou"}},
@@ -404,20 +458,21 @@ void render_jogar() {
     classe("btn-cancelar", "desabilitado", g_cancelando);
     // Memory Card e execução
     texto("j-cartao", sv["cartao"].str().empty() ? "—" : sv["cartao"].str());
-    texto("j-cartao-info", sv["cartao_existe"].verdade() ? num(sv["tamanho"].num() / 1048576, 1) + " MB · modificado em " + sv["modificado"].str()
-                                                         : "Ainda não criado (o jogo cria na primeira execução).");
+    texto("j-cartao-info", sv["cartao_existe"].verdade() ? tv("jogar.cartao_info", {{"mb", num(sv["tamanho"].num() / 1048576, 1)},
+                                                                                     {"quando", sv["modificado"].str()}})
+                                                         : t("jogar.cartao_vazio"));
     if (auto* f = el("futuro-saves_backup")) f->SetInnerRML(E["futuros"]["saves_backup"].nulo() ? "" : corpo_futuro(E["futuros"]["saves_backup"]));
     std::string pend;
     for (const auto& x : ins["pendencias"].l) pend += "<div>• " + esc(x.str()) + "</div>";
     if (auto* e = el("j-pendencias")) e->SetInnerRML(pend);
     classe("btn-jogar-2", "desabilitado", !pronto || rodando);
-    texto("j-log", jogo["log"].str().empty() ? "" : "Log da última execução: " + jogo["log"].str() +
-                       (jogo["codigo_saida"].nulo() ? "" : " (saiu com código " + jogo["codigo_saida"].str() + ")"));
+    texto("j-log", jogo["log"].str().empty() ? "" : tv("jogar.log_execucao", {{"log", jogo["log"].str()}}) +
+                       (jogo["codigo_saida"].nulo() ? "" : " " + tv("jogar.saiu_codigo", {{"codigo", jogo["codigo_saida"].str()}})));
 }
 
 void verificar() {
     const std::string caminho = valor_input("j-iso");
-    if (caminho.empty()) return aviso("Selecione a ISO primeiro.");
+    if (caminho.empty()) return aviso(t("msg.selecione_iso"));
     g_back.pedir("/api/iso/verificar", "{\"caminho\":" + json::aspas(caminho) + "}",
                  [](bool ok, const json::Valor&, const std::string& erro) { if (!ok) aviso(erro); atualizar_estado(); });
 }
@@ -469,38 +524,72 @@ void pedir_fechar() {
     }
     g.rodando = false;
 }
-const char* const kNotas =
-    "<p>Fonte da tag <b>maximo-rex-base-3</b> (commit 0ce1d87, aprovada em 25/11/2026), compilada nesta máquina a partir da sua ISO.</p>"
-    "<li>• Boot Moderno: sem telas de idioma e de 50/60 Hz; 60 Hz / 60 FPS.</li>"
-    "<li>• Widescreen 16:9 em tempo de execução (F1 → Gráficos → Proporção), com a HUD ancorada nas bordas.</li>"
-    "<li>• Anel da habilidade carregada.</li>"
-    "<li>• Nitidez na redução (Etapa 11B), ligada por padrão.</li>"
-    "<li>• Menu F1 com tema medieval; FXAA, SMAA 1x e FidelityFX CAS.</li>"
-    "<p>Atualizações automáticas ainda não existem no launcher.</p>";
-
 // ---------- abas Gráficos, Controles e Mods (REX-NATIVE-03, B3; renderConfig do app.js da v0.3.2) ----------
-const std::map<std::string, std::pair<std::string, std::map<std::string, std::string>>> ROTULOS = {
-    {"aspect", {"Proporção", {{"16:9", "16:9 (widescreen)"}, {"4:3", "4:3 (original)"}}}},
-    {"fullscreen", {"Tela cheia", {}}},
-    {"sync", {"Sincronização vertical", {{"auto", "Automática"}, {"fifo", "Ligada (FIFO)"}, {"immediate", "Desligada"}}}},
-    {"language", {"Idioma do jogo", {{"english", "English"}, {"french", "Français"}, {"spanish", "Español"}, {"german", "Deutsch"}, {"italian", "Italiano"}}}},
-    {"renderer", {"Renderizador", {{"auto", "Automático"}, {"dx12", "DirectX 12"}, {"vulkan", "Vulkan"}, {"cpu", "CPU (software)"}}}},
-    {"anti_aliasing", {"Anti-serrilhado", {{"off", "Desligado"}, {"fxaa", "FXAA"}, {"smaa", "SMAA 1x"}}}},
-    {"cas", {"Nitidez FidelityFX CAS", {}}}, {"sharp_reduction", {"Nitidez na redução", {}}}, {"fps", {"Contador de FPS", {}}},
-    {"scale", {"Escala interna", {}}}, {"cas_strength", {"Força do CAS (%)", {}}}, {"look", {"Aparência (look)", {}}},
-    {"sharp_2d", {"Nitidez 2D", {}}}, {"area_reduction", {"Redução por área", {}}},
-};
+// Rótulos e opções vêm do catálogo: rot.<chave>, opt.<chave>.<valor> (ver rotulo_opcao), pad.<id> (direcionais e ajustes).
 const char* const GRAFICOS[] = {"aspect", "fullscreen", "sync", "renderer", "anti_aliasing", "cas", "sharp_reduction", "fps"};
 const char* const SO_F1[] = {"scale", "cas_strength", "look", "sharp_2d", "area_reduction"};  // ordem do ESQUEMA
-const std::pair<const char*, const char*> PAD[] = {
+const std::pair<const char*, const char*> PAD[] = {  // texto vazio = rótulo do catálogo (pad.<id>)
     {"cross", "✕ Cross"}, {"circle", "○ Circle"}, {"square", "□ Square"}, {"triangle", "△ Triangle"}, {"l1", "L1"}, {"r1", "R1"},
-    {"l2", "L2"}, {"r2", "R2"}, {"l3", "L3"}, {"r3", "R3"}, {"start", "Start"}, {"select", "Select"}, {"up", "Direcional ↑"},
-    {"down", "Direcional ↓"}, {"left", "Direcional ←"}, {"right", "Direcional →"}};
-const std::pair<const char*, const char*> PAD_AJUSTES[] = {
-    {"deadzone", "Zona morta"}, {"sensitivity", "Sensibilidade"}, {"rumble", "Vibração"}, {"weapon_switch", "Troca de arma"},
-    {"left_reference_gain", "Ganho do analógico esq."}, {"invert_lx", "Inverter LX"}, {"invert_ly", "Inverter LY"},
-    {"invert_rx", "Inverter RX"}, {"invert_ry", "Inverter RY"}};
-bool g_config_montada = false;
+    {"l2", "L2"}, {"r2", "R2"}, {"l3", "L3"}, {"r3", "R3"}, {"start", "Start"}, {"select", "Select"}, {"up", ""},
+    {"down", ""}, {"left", ""}, {"right", ""}};
+const char* const PAD_AJUSTES[] = {"deadzone", "sensitivity", "rumble", "weapon_switch", "left_reference_gain",
+                                   "invert_lx", "invert_ly", "invert_rx", "invert_ry"};bool g_config_montada = false;
+
+// ---------- aplicação do idioma do launcher (REX-NATIVE-13) ----------
+// Cada elemento com data-t recebe o texto do catálogo; chave terminada em ".rml" tem marcação interna (sem escape).
+void aplicar_textos() {
+    if (!g.doc) return;
+    Rml::ElementList l;
+    g.doc->QuerySelectorAll(l, "[data-t]");
+    for (auto* e : l) {
+        const std::string k = e->GetAttribute<Rml::String>("data-t", ""), x = t(k);
+        const bool rml = k.size() > 4 && k.compare(k.size() - 4, 4, ".rml") == 0;
+        e->SetInnerRML(rml ? x : esc(x));
+    }
+    g_render = true;  // as mudanças programáticas dos seletores não gravam nada
+    if (auto* s = dynamic_cast<Rml::ElementFormControlSelect*>(el("sel-aspect"))) {  // opções do painel do Início
+        const std::string atual = s->GetValue();
+        s->RemoveAll();
+        for (const char* v : {"16:9", "4:3"}) s->Add(rotulo_opcao("aspect", v), v);
+        if (!atual.empty()) s->SetValue(atual);
+    }
+    if (auto* s = dynamic_cast<Rml::ElementFormControlSelect*>(el("sel-idioma-launcher")))
+        if (s->GetValue() != g_idioma) s->SetValue(g_idioma);
+    g_render = false;
+}
+// Troca o idioma ativo e refaz o que depende dele; quem chama refaz o render() do estado (aqui ele pode estar em andamento).
+void aplicar_idioma(const std::string& novo) {
+    g_idioma = novo;
+    if (!g.doc) return;
+    fechar_lista(false);
+    g_render = true;
+    Rml::ElementList cs;
+    g.doc->QuerySelectorAll(cs, "[data-chave]");
+    for (auto* e : cs)  // a opção "Valor desconhecido" é refeita no idioma novo pelo render_config
+        if (auto* s = dynamic_cast<Rml::ElementFormControlSelect*>(e))
+            for (int i = 0; i < s->GetNumOptions(); ++i)
+                if (s->GetOption(i)->GetAttribute<Rml::String>("value", "") == DESCONHECIDO) {
+                    s->Remove(i);
+                    break;
+                }
+    g_render = false;
+    g_config_montada = false;  // linhas de Gráficos são montadas uma vez: refaz com os rótulos novos
+    aplicar_textos();
+    if (g_dlg.aberto) texto_dialogo();
+}
+// Escolha no seletor do rodapé: aplica na hora, grava no backend (launcher-settings.json) e pede o estado já traduzido.
+void mudar_idioma(const std::string& novo) {
+    aplicar_idioma(novo);
+    if (g_estado) render();
+    if (g.sem_backend) return;
+    ++g_idioma_pedidos;
+    g_back.pedir("/api/idioma", "{\"idioma\":" + json::aspas(novo) + "}", [](bool ok, const json::Valor&, const std::string& erro) {
+        --g_idioma_pedidos;
+        if (!ok) aviso(erro);
+        g_estado_aplicado = g_estado_pedido;  // estados pedidos antes da troca ainda trazem as mensagens do idioma antigo
+        atualizar_estado();
+    });
+}
 
 void html_se_mudou(const char* id, const std::string& rml) {  // não refaz o layout (nem perde o foco) sem mudança
     if (auto* e = el(id)) if (e->GetInnerRML() != rml) e->SetInnerRML(rml);
@@ -514,17 +603,14 @@ void render_config() {
     if (!g_config_montada && !esq.nulo()) {  // linhas editáveis montadas uma vez: o seletor aberto sobrevive às atualizações
         std::string r;
         for (const char* k : GRAFICOS) {
-            const auto& rot = ROTULOS.at(k);
-            r += "<div class=\"linha\"><div class=\"rotulo\">" + esc(rot.first) + "</div>";
+            r += "<div class=\"linha\"><div class=\"rotulo\">" + esc(t(std::string("rot.") + k)) + "</div>";
             if (esq[k]["tipo"].str() == "flag") {
                 r += "<div class=\"chave\" data-chave=\"" + std::string(k) + "\" data-on=\"on\" data-off=\"off\"/></div>";
                 continue;
             }
             r += "<select data-chave=\"" + std::string(k) + "\">";
-            for (const auto& o : esq[k]["valores"].l) {
-                auto it = rot.second.find(o.str());
-                r += "<option value=\"" + esc(o.str()) + "\">" + esc(it == rot.second.end() ? o.str() : it->second) + "</option>";
-            }
+            for (const auto& o : esq[k]["valores"].l)
+                r += "<option value=\"" + esc(o.str()) + "\">" + esc(rotulo_opcao(k, o.str())) + "</option>";
             r += "</select></div>";
         }
         if (auto* e = el("g-editaveis")) e->SetInnerRML(r), g_config_montada = true;
@@ -541,7 +627,7 @@ void render_config() {
             int desc = -1;
             for (int i = 0; i < s->GetNumOptions(); ++i)
                 if (s->GetOption(i)->GetAttribute<Rml::String>("value", "") == DESCONHECIDO) desc = i;
-            if (ilegivel && desc < 0) s->Add("Valor desconhecido", DESCONHECIDO);
+            if (ilegivel && desc < 0) s->Add(t("msg.valor_desconhecido"), DESCONHECIDO);
             if (!ilegivel && desc >= 0) s->Remove(desc);
             std::string x = ilegivel ? std::string(DESCONHECIDO) : val;
             if (x.empty()) x = k == "language" ? "english" : s->GetOption(0) ? s->GetOption(0)->GetAttribute<Rml::String>("value", "") : "";
@@ -561,16 +647,17 @@ void render_config() {
     std::string r;
     for (const char* k : SO_F1)
         if (!esq[k].nulo() && !esq[k]["editavel"].verdade())
-            r += "<div class=\"linha\"><div class=\"rotulo\">" + esc(ROTULOS.at(k).first) + "</div><div class=\"valor\">" + esc(ou_traco(v[k])) + "</div></div>";
+            r += "<div class=\"linha\"><div class=\"rotulo\">" + esc(t(std::string("rot.") + k)) + "</div><div class=\"valor\">" + esc(ou_traco(v[k])) + "</div></div>";
     html_se_mudou("g-leitura", r);
     const json::Valor& p = c["controle"];
     r.clear();
     for (const auto& [k, nome] : PAD)
-        r += "<div class=\"tr\"><div class=\"td\">" + esc(nome) + "</div><div class=\"td\">" + esc(ou_traco(p[k])) + "</div></div>";
+        r += "<div class=\"tr\"><div class=\"td\">" + esc(*nome ? std::string(nome) : t(std::string("pad.") + k)) + "</div><div class=\"td\">" +
+             esc(ou_traco(p[k])) + "</div></div>";
     html_se_mudou("c-botoes", r);
     r.clear();
-    for (const auto& [k, nome] : PAD_AJUSTES)
-        r += "<div class=\"dado\"><div class=\"dt\">" + esc(nome) + "</div><div class=\"dd\">" + esc(ou_traco(p[k])) + "</div></div>";
+    for (const char* k : PAD_AJUSTES)
+        r += "<div class=\"dado\"><div class=\"dt\">" + esc(t(std::string("pad.") + k)) + "</div><div class=\"dd\">" + esc(ou_traco(p[k])) + "</div></div>";
     html_se_mudou("c-ajustes", r);
     for (const char* f : {"mods", "atualizacoes"}) {
         const json::Valor& x = g_E["futuros"][f];
@@ -635,7 +722,7 @@ void pad_conectado(SDL_JoystickID id) {
     const bool ja = SDL_GetGamepadFromID(id) != nullptr;
     sincronizar_pads();
     SDL_Gamepad* p = SDL_GetGamepadFromID(id);
-    if (!ja && p && SDL_GetTicks() - g_pad_t0 > 1500) aviso(std::string("Controle conectado: ") + (SDL_GetGamepadName(p) ? SDL_GetGamepadName(p) : "?"));
+    if (!ja && p && SDL_GetTicks() - g_pad_t0 > 1500) aviso(tv("msg.controle_on", {{"nome", SDL_GetGamepadName(p) ? SDL_GetGamepadName(p) : "?"}}));
 }
 void pad_removido(SDL_JoystickID id) {
     SDL_Gamepad* p = SDL_GetGamepadFromID(id);
@@ -644,7 +731,7 @@ void pad_removido(SDL_JoystickID id) {
     SDL_CloseGamepad(p);
     g_rep.dir = -1, g_eixo = -1;
     fechar_lista(false);
-    aviso("Controle desconectado.");
+    aviso(t("msg.controle_off"));
 }
 
 Rml::Element* foco_atual() {
@@ -853,7 +940,7 @@ void roteiro_passo() {
         } else if (p == "dialogo") {
             confirmar("reinstalar", false, [](bool sim) { std::printf("[controle] resposta=%d\n", int(sim)); });
         } else if (p == "modal") {
-            modal("Notas da versão — Base 3", kNotas);
+            modal(t("notas.titulo"), t("notas.corpo.rml"));
         } else if (p == "eixo-dir" && g_rot.j) {
             SDL_SetJoystickVirtualAxis(g_rot.j, SDL_GAMEPAD_AXIS_LEFTX, 32767), g_rot.eixo = SDL_GAMEPAD_AXIS_LEFTX;
         }
@@ -945,11 +1032,11 @@ public:
             if (id == "btn-verificar") return verificar();
             if (id == "btn-cancelar") return cancelar_instalacao();
             if (e->HasAttribute("data-modo")) return iniciar_instalacao(e->GetAttribute<Rml::String>("data-modo", ""));
-            if (id == "btn-notas") return modal("Notas da versão — Base 3", kNotas);
+            if (id == "btn-notas") return modal(t("notas.titulo"), t("notas.corpo.rml"));
             if (e->IsClassSet("indisponivel")) {
                 const json::Valor& f = g_E["futuros"][e->GetAttribute<Rml::String>("data-motivo", "")];
-                return modal(e->GetInnerRML().find("Suporte") != Rml::String::npos ? "Suporte" : "Discord",
-                             "<p><span class=\"selo\">EM DESENVOLVIMENTO</span></p><p>" + esc(f.nulo() ? "Indisponível." : f["motivo"].str()) + "</p>");
+                return modal(e->GetAttribute<Rml::String>("data-nome", "") == "suporte" ? t("rod.suporte") : "Discord",
+                             "<p><span class=\"selo\">" + esc(t("selo.dev")) + "</span></p><p>" + esc(f.nulo() ? t("msg.indisponivel") : f["motivo"].str()) + "</p>");
             }
             if (id == "btn-abrir-saves") return pedir_simples("/api/saves/abrir");
             if (id == "btn-leiame") return pedir_simples("/api/leiame/abrir");
@@ -968,6 +1055,11 @@ class OuvinteMudanca final : public Rml::EventListener {
 public:
     void ProcessEvent(Rml::Event& ev) override {
         Rml::Element* e = ev.GetTargetElement();
+        if (e && e->GetId() == "sel-idioma-launcher") {  // idioma do launcher: nunca vai para o rex-settings.ini; o change vem duplicado
+            const std::string novo = ev.GetParameter<Rml::String>("value", "");
+            if (!g_render && idioma_valido(novo) && novo != g_idioma) mudar_idioma(novo);
+            return;
+        }
         if (e && e->GetId() == "j-destino" && !g_render) g_destino_editado = true;
         if (g_evt_teste && e && e->HasAttribute("data-chave"))  // diagnóstico (--teste): cada change de um seletor
             std::printf("[change] %s=%s render=%d estado=%d t=%llu\n", e->GetAttribute<Rml::String>("data-chave", "").c_str(),
@@ -994,6 +1086,8 @@ void carregar_documento() {
     g.doc->AddEventListener(Rml::EventId::Change, &g_ouvinte_mudanca);
     g.doc->Show();
     g_config_montada = false, g_lista = {}, g_dlg.anterior = nullptr, g_teste_alvo = nullptr;  // F5: elementos novos
+    carregar_catalogos();  // F5 também relê os catálogos (editar ui-rml\idiomas sem recompilar)
+    aplicar_textos();
     selecionar_aba(g.pagina);
     ajustar_layout();
     render();  // F5: os dados do backend voltam ao documento recarregado
@@ -1096,7 +1190,7 @@ std::string teste_estado() {
     for (const char* p : {"pg-inicio", "pg-jogar", "pg-graficos", "pg-controles", "pg-mods"})
         if (el(p) && el(p)->IsVisible(true)) visivel += (visivel.empty() ? "" : ",") + std::string(p);
     auto sn = [](bool b) { return std::string(b ? "true" : "false"); };
-    return "{\"pagina\":" + json::aspas(g.pagina) + ",\"pagina_visivel\":" + json::aspas(visivel) +
+    return "{\"idioma\":" + json::aspas(g_idioma) + ",\"pagina\":" + json::aspas(g.pagina) + ",\"pagina_visivel\":" + json::aspas(visivel) +
            ",\"foco\":" + json::aspas(foco_atual() ? descrever(foco_atual()) : "") + ",\"dialogo\":" + sn(g_dlg.aberto) +
            ",\"dialogo_chave\":" + json::aspas(g_dlg.chave) + ",\"dialogo_titulo\":" + teste_html("dialogo-titulo") +
            ",\"dialogo_texto\":" + teste_html("dialogo-texto") + ",\"modal\":" + sn(modal_aberto()) +
@@ -1325,6 +1419,7 @@ int main(int argc, char** argv) {
     if (g.launcher.empty()) g.launcher = SDL_GetPathInfo((raiz + "launcher/ui-rml").c_str(), nullptr) ? raiz + "launcher" : raiz;
     g.pasta_ui = g.launcher + "/ui-rml/";
     for (char& c : g.pasta_ui) if (c == '\\') c = '/';  // o RmlUi resolve os caminhos relativos (../ui/assets) pela URL do documento
+    g_idioma = idioma_do_windows();  // até o backend informar a escolha gravada (launcher.idioma)
     carregar_documento();
     g_evt_backend = SDL_RegisterEvents(1);
     if (g_evt_teste) {
@@ -1339,7 +1434,7 @@ int main(int argc, char** argv) {
             return w;
         };
         if (g_back.iniciar(largo_b(g.python), largo_b(g.launcher + "/launcher.py"), largo_b(g.launcher), g_evt_backend)) atualizar_estado();
-        else aviso("O backend do launcher não iniciou (Python não encontrado em " + g.python + ").");
+        else aviso(tv("msg.backend", {{"python", g.python}}));
     }
 
     bool mostrada = false;

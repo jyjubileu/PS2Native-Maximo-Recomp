@@ -8,7 +8,7 @@ import shutil
 import threading
 from pathlib import Path
 
-from . import execucao, preferencias
+from . import execucao, idioma, preferencias
 
 # chave: (tipo, valores aceitos pelo runtime, editável pelo launcher)
 ESQUEMA = {
@@ -36,7 +36,7 @@ _LINHA = re.compile(r"^\s*([A-Za-z0-9_.]+)\s*=\s*(.*?)\s*$")
 def arquivo() -> Path:
     pasta = preferencias.pasta_saves()
     if pasta is None:
-        raise RuntimeError("Escolha a pasta de instalação primeiro.")
+        raise RuntimeError(idioma.t("cfg.sem_pasta"))
     return pasta / "rex-settings.ini"
 
 
@@ -67,8 +67,8 @@ def ler() -> dict:
             # o estado continua respondendo, sem as configurações (antes o /api/estado inteiro falhava)
             existe, legivel, dados = True, False, None
             # sem ponto final: a interface continua com ". Com o jogo aberto…"; mensagem própria em vez da do sistema (em inglês)
-            motivo = "acesso negado" if isinstance(e, PermissionError) else (e.strerror or str(e))
-            aviso = f"Sem permissão para ler {p.name} ({motivo}). As configurações do jogo não serão alteradas"
+            motivo = idioma.t("cfg.acesso_negado") if isinstance(e, PermissionError) else (e.strerror or str(e))
+            aviso = idioma.t("cfg.aviso_leitura", arquivo=p.name, motivo=motivo)
         if dados is not None:
             existe = True
             for linha in dados.decode("utf-8", errors="replace").splitlines():  # só exibição; a gravação usa _texto
@@ -91,18 +91,18 @@ def gravar(chave: str, valor: str) -> dict:
 
 def _gravar(chave: str, valor: str) -> dict:
     if chave not in ESQUEMA or not ESQUEMA[chave][2]:
-        raise ValueError(f"A chave '{chave}' não é editável pelo launcher.")
+        raise ValueError(idioma.t("cfg.nao_editavel", chave=chave))
     if valor not in ESQUEMA[chave][1]:
-        raise ValueError(f"Valor '{valor}' não aceito para '{chave}'.")
+        raise ValueError(idioma.t("cfg.valor_invalido", valor=valor, chave=chave))
     if execucao.jogo_aberto():
-        raise RuntimeError("Feche o jogo antes de mudar as configurações (ele regrava o arquivo ao sair).")
+        raise RuntimeError(idioma.t("cfg.feche_jogo"))
     p = arquivo()
     if not p.parent.is_dir():  # saves\ é criada pela instalação
-        raise RuntimeError(f"Pasta dos saves não encontrada: {p.parent}")
+        raise RuntimeError(idioma.t("cfg.pasta_nao_encontrada", pasta=p.parent))
     try:
         dados = _ler_bytes(p)
     except OSError as e:
-        raise RuntimeError(f"Sem permissão para ler {p}; nada foi alterado ({e.strerror or e}).") from e
+        raise RuntimeError(idioma.t("cfg.sem_permissao", arquivo=p, motivo=e.strerror or e)) from e
     # linhas com o próprio fim de linha (LF do jogo ou CRLF de um arquivo editado à mão): só a linha da chave muda; as demais,
     # inclusive ao_* e chaves desconhecidas, voltam byte a byte
     linhas = _texto(dados).splitlines(keepends=True) if dados is not None else ["# Maximo Rex Settings\n"]

@@ -4,7 +4,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from . import ambiente, instalador, iso, preferencias
+from . import ambiente, idioma, instalador, iso, preferencias
 
 
 def ler_runner(build_dir: Path) -> list[str] | None:
@@ -31,16 +31,14 @@ def estado() -> dict:
 
     pendencias = []
     if inst.get("portatil") and not inst.get("gravavel", True):
-        pendencias.append("A pasta do launcher não permite gravação (por exemplo, dentro de Arquivos de Programas). "
-                          "Mova a pasta do Maximo ReX para um local seu, como Documentos ou outra unidade.")
+        pendencias.append(idioma.t("inst.sem_gravacao"))
     if not inst["disponivel"]:
-        pendencias.append(f"Abra o launcher pela distribuição ({ambiente.EXECUTAVEL} da pasta do programa).")
+        pendencias.append(idioma.t("inst.pend_abra", exe=ambiente.EXECUTAVEL))
     if st_iso.get("estado") != "verificada":
-        pendencias.append("Selecione e verifique a ISO PAL SLES_517.59.")
+        pendencias.append(idioma.t("inst.pend_iso"))
     if inst["situacao"] == "em_andamento":
-        pendencias.append("Aguarde o fim da instalação.")
+        pendencias.append(idioma.t("inst.aguarde"))
     elif inst["situacao"] != "instalada":
-        pendencias.append("Instale o jogo (página Jogar)." if inst["situacao"] == "nao_instalado"
-                          else "Conclua a instalação: retome ou repare na página Jogar.")
+        pendencias.append(idioma.t("inst.pend_instale" if inst["situacao"] == "nao_instalado" else "inst.pend_conclua"))
     return {"iso": {"caminho": caminho_iso, **st_iso}, "instalacao": inst, "pronto": not pendencias,
             "pendencias": pendencias}

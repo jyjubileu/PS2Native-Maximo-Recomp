@@ -22,7 +22,8 @@ from pathlib import Path
 
 AQUI = Path(__file__).resolve().parent
 FERRAMENTAS = ("python", "llvm-mingw", "cmake", "ninja")
-ASSETS_NATIVO = ("inicio.rml", "rex.rcss", "icones.rcss", "icones.png")  # ui-rml/ lido pelo MaximoReX-Native.exe
+ASSETS_NATIVO = ("inicio.rml", "rex.rcss", "icones.rcss", "icones.png",  # ui-rml/ lido pelo MaximoReX-Native.exe
+                 *(f"idiomas/{i}.json" for i in ("pt-BR", "en", "es", "fr", "de", "it")))  # catálogos do idioma do launcher (REX-NATIVE-13)
 IGNORAR_LAUNCHER = shutil.ignore_patterns("data", "__pycache__", "empacotar.py", "testes", "nativo", "nativo-rmlui", "ferramentas",
                                           "*.pyc")
 WEBVIEW2_SDK = "toolchain/webview2-sdk/1.0.4370.26/pacote"  # Microsoft.Web.WebView2 do nuget.org (REX-LAUNCHER-NATIVE-01)

@@ -3,6 +3,8 @@ mostrar "em desenvolvimento" sem simular nada.
 """
 from __future__ import annotations
 
+from . import idioma
+
 MODULOS = {
     "atualizacoes": {
         "disponivel": False,
@@ -28,4 +30,5 @@ MODULOS = {
 
 
 def estado() -> dict:
-    return MODULOS
+    """Os textos do idioma ativo (futuro.<módulo>.titulo|motivo); os do dicionário acima são a referência em pt-BR."""
+    return {k: {**m, "titulo": idioma.t(f"futuro.{k}.titulo"), "motivo": idioma.t(f"futuro.{k}.motivo")} for k, m in MODULOS.items()}

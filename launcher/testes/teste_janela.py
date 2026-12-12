@@ -125,7 +125,7 @@ t0 = time.time()
 p, h, c = abrir()
 ok(h and J.titulo(h) == "Maximo ReX Launcher", f"janela própria aberta pelo exe em {time.time() - t0:.1f} s")
 ok(c.js("document.body.classList.contains('nativo') && !$('#barra-titulo').hidden"), "barra de título do kit visível")
-ok("v0.4.0" in c.js("$('#rodape-versao').textContent"), "versão 0.4.0 no rodapé")
+ok("v0.5.0" in c.js("$('#rodape-versao').textContent"), "versão 0.5.0 no rodapé")
 filhos = J.descendentes(p.pid)
 nomes = sorted({v[0].lower() for v in filhos.values()})
 ok("python.exe" in nomes and "msedgewebview2.exe" in nomes and "msedge.exe" not in nomes,

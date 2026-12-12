@@ -9,7 +9,7 @@ import subprocess
 import time
 from pathlib import Path
 
-from . import ambiente, instalacao, preferencias
+from . import ambiente, idioma, instalacao, preferencias
 
 _proc: subprocess.Popen | None = None
 _log: Path | None = None
@@ -35,7 +35,7 @@ def montar_comando() -> tuple[list[str], dict, Path]:
     destino = preferencias.destino()
     cmd = instalacao.ler_runner(destino / "build")
     if not cmd:
-        raise RuntimeError("runner.json ausente: repare a instalação.")
+        raise RuntimeError(idioma.t("exec.sem_runner"))
     cmd = list(cmd)
     if "--disc" in cmd:
         cmd[cmd.index("--disc") + 1] = est["iso"]["caminho"]
@@ -54,9 +54,9 @@ def iniciar(simular: bool = False) -> dict:
     global _proc, _log
     from . import instalador
     if instalador.em_andamento():
-        raise RuntimeError("Aguarde o fim da instalação.")
+        raise RuntimeError(idioma.t("inst.aguarde"))
     if jogo_aberto():
-        raise RuntimeError("O jogo já está aberto.")
+        raise RuntimeError(idioma.t("msg.jogo_aberto"))
     cmd, env, destino = montar_comando()
     if simular:
         return {"simulado": True, "comando": cmd}
