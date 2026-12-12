@@ -13,7 +13,7 @@
 A source-only engineering project focused on PS2 execution accuracy, graphics correctness,
 performance, reproducibility and widescreen gameplay.
 
-**[Compatibility](#-compatibility) · [Build](#-build-and-test) · [Engineering](#-engineering-history) · [Support](#-support-development)**
+**[Download](#-download-rex-native-launcher) · [Compatibility](#-compatibility) · [Build](#-build-and-test) · [Engineering](#-engineering-history) · [Support](#-support-development)**
 
 </div>
 
@@ -31,7 +31,21 @@ performance, reproducibility and widescreen gameplay.
 
 *Screenshots captured from local test builds. On-screen FPS/monitor readings are snapshots, not performance guarantees. Game content and trademarks belong to their respective rights holders.*
 
+## ⬇️ Download: ReX Native launcher
+
+**[ReX Native 0.6.0 (experimental) — latest release](https://github.com/jyjubileu/PS2Native-Maximo-Recomp/releases/latest)**
+
+1. Download `MaximoReX-NATIVE-0.6.0-leve.zip` and extract it to a folder of your own.
+2. Run `MaximoReX-Native.exe`, point it to **your own PAL disc image** (`SLES_517.59`) and click **Install**.
+3. The installer downloads the build tools (llvm-mingw and CMake, ~234 MiB, SHA-256 checked, cancel and resume supported) and compiles the native game on your PC. Then press **Play**.
+
+The launcher is a native window (SDL3 + RmlUi) in six languages (Portuguese, English, Spanish, French, German and Italian). It installs and plays the game, edits the main settings and supports keyboard, mouse and controller. The executable is unsigned, so Windows SmartScreen may warn on first run. **The game is not included.**
+
 ## ✨ Current highlights
+
+- **ReX Native launcher 0.6.0:** guided install from your own ISO, settings, six languages, light package with downloaded build tools.
+- **Base 4 runtime:** modern boot, HUD anchored for 16:9, charged-ability ring, optional SSAO with ReX Temporal filtering, and the Fluidez EE Live corrections (C1–C3).
+- **Evolution E1–E5f (experimental):** EE interpreter ranges, SPU2 delivery queues, texture replacement compatible with PCSX2 texture packs, and EE Live upgrade-path fixes.
 
 - **VU1 timing fix:** corrects integer-register backup expiration and branch behavior shared by PS2Native's VU1 execution paths.
 - **Visible terrain correction:** the large brown polygon observed in the rainy village no longer appears in the validated comparison scenes.
@@ -87,8 +101,10 @@ Generated game-specific material stays under ignored local directories. For deta
 | [3](docs/maximo-rex/stage-3-vif-vu-timing.md) | DMA1, VIF1 and VU1 timing | Identified VI branch-backup lifetime issue |
 | [4](docs/maximo-rex/stage-4-vi-branch-timing.md) | Correct VU1 timing | Fixed branch behavior and validated the terrain scene |
 
+Later stages (Base 3 and Base 4: aspect ratio, modern boot, anchored HUD, image clarity, SSAO, Fluidez; Evolution E1–E5f) are merged into `main`. The ReX Native launcher lives in [`launcher/`](launcher/LEIA-ME.md); each launcher version has a `launcher-*` tag.
+
 **Code provenance:** [upstream revision and project history](docs/maximo-rex/provenance.md).  
-**Current research checkpoint:** `maximo-rex-stage4-candidate-1`.
+**Current release:** [`launcher-native-v0.6.0`](https://github.com/jyjubileu/PS2Native-Maximo-Recomp/releases/tag/launcher-native-v0.6.0).
 
 ## ❤️ Support development
 
@@ -98,8 +114,10 @@ If you enjoy this project and would like to support its development, consider ma
 
 | Method | Donation link |
 |:--|:--|
-| **PayPal** — voluntary contributions | [![Donate with PayPal](https://img.shields.io/badge/Donate-PayPal-0070BA?logo=paypal&logoColor=white)](https://www.paypal.com/donate/?business=UVULWCYZ9BVYC&no_recurring=0&currency_code=BRL) |
-| **Mercado Pago (PIX / Brazil 🇧🇷)** — voluntary contributions | **[Choose any amount](https://link.mercadopago.com.br/jyjubileu)** · Confirm Pix availability at checkout |
+| **Ko-fi** — international | [![Support on Ko-fi](https://img.shields.io/badge/Ko--fi-Support-FF5E5B?logo=ko-fi&logoColor=white)](https://ko-fi.com/jubiyatogami) |
+| **LivePix (Pix / Brazil 🇧🇷)** | [![Support on LivePix](https://img.shields.io/badge/LivePix-Pix-32BCAD?logo=pix&logoColor=white)](https://livepix.gg/jyjubileu) |
+
+The same links are in the launcher's **Support** button.
 
 **All donations are optional.** Donations do not buy access to the game, game files, private builds containing copyrighted content, or promised features. The project does not distribute commercial assets. Details: [support setup](docs/maximo-rex/support.md).
 

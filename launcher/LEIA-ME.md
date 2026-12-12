@@ -60,9 +60,7 @@ Esses itens aparecem na interface como **EM DESENVOLVIMENTO** e não fazem nada:
 - Mod Loader;
 - backup e restauração de saves;
 - troca da pasta dos saves;
-- edição dos controles pelo launcher;
-- links de Suporte e Discord (nenhum foi confirmado);
-- interface em inglês.
+- edição dos controles pelo launcher.
 
 ## Arquivos
 

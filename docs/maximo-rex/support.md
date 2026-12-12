@@ -1,25 +1,18 @@
 # Supporting Maximo Rex / Apoie o Maximo Rex
 
-The project can accept **voluntary support only after the donation destinations are activated**. There is no paid game access or reward tied to the copyrighted game content.
+Support is **voluntary**. There is no paid game access or reward tied to the copyrighted game content.
 
-## GitHub Sponsors — international
+| Method | Link |
+|:--|:--|
+| **Ko-fi** — international | https://ko-fi.com/jubiyatogami |
+| **LivePix** — Pix (Brazil) | https://livepix.gg/jyjubileu |
 
-1. Complete the GitHub Sponsors onboarding for `jyjubileu` at https://github.com/sponsors.
-2. Configure bank, payout, tax and sponsorship details in GitHub itself; never put these in this repository.
-3. Confirm https://github.com/sponsors/jyjubileu works before replacing the "Planned" entry in `README.md` with an active clickable link.
-4. `.github/FUNDING.yml` already identifies the GitHub username. GitHub displays the repository **Sponsor** button based on the file in the repository's default branch, subject to eligibility and profile status.
+The ReX Native launcher shows the same two links under **Support**, and `.github/FUNDING.yml` lists them for GitHub's **Sponsor** button.
 
-## PIX and other payment methods — Brazil
+## Rules for this repository
 
-The public Mercado Pago payment link is: https://link.mercadopago.com.br/jyjubileu
-
-This is a user-created **open-amount** payment link. Mercado Pago's general documentation states its "Seu link" product can accept Pix; **the available methods for this specific link must be checked in a private/incognito browser before it is promoted**.
-
-1. Open the URL in an incognito browser, not logged in to the recipient's account.
-2. Verify that the value is chosen by the supporter, that Pix is offered, and that the recipient details shown are acceptable to publish.
-3. Verify the fee and payout terms shown in the account. At setup, the account showed up to 4.99% per sale and funds in 7 days; terms may change.
-4. Never enter a raw Pix key, CPF, personal phone, banking details or tax information in the GitHub repository.
-5. If the destination or visibility needs to change, update both `.github/FUNDING.yml` and the main `README.md`.
+- Never put a raw Pix key, CPF, phone, banking or tax details in the repository; use only the public pages above.
+- If a destination changes, update `.github/FUNDING.yml`, `README.md`, this page and the launcher (`launcher/nativo-rmlui/src/main.cpp`, `kUrlKofi` and `kUrlLivepix`).
 
 ## Legal and transparency
 
