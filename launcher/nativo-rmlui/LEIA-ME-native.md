@@ -1,0 +1,98 @@
+# Maximo ReX Launcher: ReX Native (v0.6.0, experimental)
+
+Launcher do Maximo ReX com o visual aprovado (kit V1 da Duda). Instala o jogo a partir da **sua** ISO PAL
+(SLES_517.59): a fonte da Base 4 (tag `maximo-rex-base-4`, commit `ffea90b`) é compilada nesta máquina. A distribuição não contém a ISO, arquivos extraídos do disco
+nem gravações de memória do jogo.
+
+## Requisitos
+
+Windows 10/11 64 bits com placa de vídeo com OpenGL 3.3 (qualquer uma dos últimos 15 anos) e
+~1,5 GB livres (1 GB do programa + ~130 MB do jogo instalado + margem). Não precisa instalar Python, Git, compilador nem
+SDK. Não usa o WebView2 nem servidor HTTP: a janela é desenhada pelo próprio
+launcher (C++, SDL3, RmlUi), que conversa com o backend em Python por pipes privados.
+
+**Duas variantes da mesma versão:**
+- **Completa:** traz o compilador (llvm-mingw) e o CMake na pasta `ferramentas\` e funciona offline.
+- **Leve:** ~145 MB. Na primeira instalação, baixa o llvm-mingw 20260908 e o CMake 4.4.4 das páginas oficiais no GitHub
+  (~234 MiB, mais ~890 MB descompactados). Cada arquivo é conferido pelo tamanho e pelo SHA-256 antes de ser extraído.
+  O download pode ser cancelado e retomado. Depois disso, o launcher não precisa mais de internet. Sem internet, use a
+  variante completa.
+  As ferramentas ficam em `ferramentas\` e não podem ser apagadas, porque o jogo usa o clang para compilar código na primeira
+  vez que precisa dele.
+
+## Como abrir
+
+Dê dois cliques em **`MaximoReX-Native.exe`** na pasta da distribuição. A janela é própria: barra de título do kit,
+minimizar, maximizar/restaurar, fechar, arrastar e redimensionar, sem abrir o navegador. A instalação é portátil: o jogo
+fica em `jogo\` e as preferências e logs do launcher em `dados\`, as duas ao lado do `MaximoReX-Native.exe`. A ISO
+precisa continuar acessível enquanto o jogo roda.
+
+**Idioma do launcher:** seletor com o globo no rodapé (Português (Brasil), English, Español, Français, Deutsch, Italiano).
+Na primeira abertura vale o idioma do Windows (inglês se não for um desses). A escolha fica em `dados\launcher-settings.json`
+e não muda o idioma do jogo (Configurações → Idioma do jogo, gravado no `rex-settings.ini`).
+
+**Controle:** direcional ou analógico esquerdo movem a seleção, A confirma, B volta, LB/RB trocam de aba. O controle pode
+ser conectado com o launcher aberto. Com o jogo aberto, o launcher não responde ao controle. Teclado (setas, Tab, Enter,
+Esc) e mouse funcionam ao mesmo tempo.
+
+## Instalar
+
+Página **Jogar**:
+1. **ISO:** Procurar… → a ISO é conferida (ISO 9660, SLES_517.59, SHA-256 do dump de referência). ISO modificada é recusada.
+2. **Pasta de instalação:** fixa, `jogo\` ao lado do `MaximoReX-Native.exe` (a pasta do programa precisa permitir gravação;
+   evite Arquivos de Programas). Espaços e acentos funcionam.
+3. **Instalar:** ~1 a 2 minutos, com a etapa e a porcentagem reais. Log completo em `<pasta>\logs\`.
+
+Depois: **Verificar e reparar** confere os arquivos e refaz só o que falta; **Retomar** continua uma instalação
+interrompida (ou com o launcher fechado no meio); **Reinstalar** recompila do zero e só substitui a instalação atual quando a
+nova termina. A pasta `saves\` (Memory Card e `rex-settings.ini`) nunca é alterada pelo instalador. Nada é apagado: builds
+incompletas ou substituídas vão para `<pasta>\descartadas\`, que você pode apagar quando quiser.
+
+Fechar o launcher não fecha o jogo. Se houver uma instalação em andamento, o launcher pergunta antes; ela é interrompida de
+forma limpa e pode ser retomada.
+
+## O que funciona
+
+| Área | Situação |
+|---|---|
+| Início | Arte, versão instalada, configurações rápidas e botão **JOGAR** |
+| Instalação | ISO conferida, pasta e espaço livre conferidos, ferramentas conferidas, compilação com progresso real, retomar, reparar e reinstalar |
+| JOGAR | Liberado só com a instalação verificada e a ISO conferida. A saída do jogo vai para `<pasta>\logs\jogo-*.log`. |
+| Configurações | Proporção, tela cheia, V-Sync, idioma do jogo, renderizador, anti-serrilhado, CAS, nitidez na redução e contador de FPS, gravados no `<pasta>\saves\rex-settings.ini`. Só aceita valores do runtime. Backup do original em `rex-settings.ini.launcher-bak`. Fica bloqueado com o jogo aberto. |
+| Controles | Mapeamento atual, só para leitura. O remapeamento é no F1 do jogo. |
+| Mods | Reservada (Mod Loader e atualizações em desenvolvimento). |
+| Saves | Mostra o Memory Card (`<pasta>\saves\maximo.ps2`) e abre a pasta. |
+| Suporte | Ko-fi e LivePix (abrem o navegador) |
+
+## Diferença em relação à build de desenvolvimento
+
+A distribuição não leva as gravações de memória que a bancada usa para pré-compilar overlays e programas de vetor (são
+dumps do jogo). O jogo compila esse código na primeira vez que precisa dele, com o clang da distribuição, e pode ter uma
+breve pausa nesses momentos. Os testes de regressão oficiais (boot, checkpoint e movimento 16:9) deram quadros idênticos às
+referências.
+
+## Ainda não implementado
+
+Esses itens aparecem na interface como **EM DESENVOLVIMENTO** e não fazem nada:
+
+- atualizações;
+- Mod Loader;
+- backup e restauração de saves;
+- troca da pasta dos saves;
+- edição dos controles pelo launcher.
+
+## Arquivos
+
+```
+MaximoReX-NATIVE-0.6.0\   distribuição (gerada por launcher\empacotar.py --host nativo na bancada)
+  MaximoReX-Native.exe     janela própria (C++17, SDL3, RmlUi, FreeType; OpenGL 3.3)
+  SDL3.dll                 SDL 3.4 (licenças em licencas\)
+  licencas\                SDL3, RmlUi e FreeType
+  ferramentas\             python, llvm-mingw (clang), cmake, ninja
+  runtime\                 fonte da tag maximo-rex-base-4 + third_party, PNACH 16:9, entries.txt, manifesto.json
+  launcher\
+    launcher.py            entrada do backend (--ipc: chamado pelo MaximoReX-Native.exe, pedidos JSON por stdin/stdout)
+    ui-rml\                tela em RML/RCSS; idiomas\ com os textos dos 6 idiomas (JSON)
+    ui\assets\             PNGs do kit (sem alteração)
+    rexlauncher\           backend (só biblioteca padrão do Python): ISO, instalador, configurações, execução, saves
+```

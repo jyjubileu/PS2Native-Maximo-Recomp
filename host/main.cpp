@@ -107,7 +107,7 @@ int usage() {
                  "              [--disc image.iso] [--memcard card.ps2] [--pal | --ntsc] [--trace-syscalls] [--trace-io] [--trace-threads]\n"
                  "              [--trace-iop] [--trace-iop-hle] [--frames-dir dir] [--frame-every n] [--frame-at n]...\n"
                  "              [--press frame:button[+button][:frames]]... [--window] [--fullscreen]\n"
-                 "              [--save-state frame:file] [--load-state file|newest] [--quick-dir dir] [--widescreen] [--patches file]\n"
+                 "              [--save-state frame:file] [--load-state file|newest] [--quick-dir dir] [--widescreen | --aspect 4x3|16x9] [--aspect-at frame:4x3|16x9]... [--patches file]\n"
                  "              [--record file] [--no-record] [--replay file [--replay-continue]] [--rtc seconds] [--game-dir dir]\n");
     return 2;
 }
@@ -680,7 +680,22 @@ int main(int argc, char **argv) {
         }
         else if (a == "--misses" && i + 1 < argc) ps2::g_options.misses_path = argv[++i];
         else if (a == "--trace-syscalls") ps2::g_options.trace_syscalls = true;
-        else if (a == "--widescreen") ps2::g_options.widescreen = true;
+        else if (a == "--widescreen") ps2::g_options.widescreen = true, ps2::g_options.aspect_forced = true;
+        else if (a == "--aspect" && i + 1 < argc) {
+            const std::string shape = argv[++i];
+            if (shape != "4x3" && shape != "16x9") return usage();
+            ps2::g_options.widescreen = shape == "16x9";
+            ps2::g_options.aspect_forced = true;
+        }
+        else if (a == "--aspect-at" && i + 1 < argc) {
+            // frame:shape, the shape changes at that frame of the run (a test of the change without a window)
+            const std::string spec = argv[++i];
+            const auto colon = spec.find(':');
+            if (colon == std::string::npos || colon == 0) return usage();
+            const std::string shape = spec.substr(colon + 1);
+            if (shape != "4x3" && shape != "16x9") return usage();
+            ps2::g_options.aspect_at.emplace_back(std::strtoull(spec.c_str(), nullptr, 10), shape == "16x9");
+        }
         else if (a == "--language" && i + 1 < argc) {
             // the language the console is set to, which multi-language discs (Urban Reign PAL: en fr de es it) show their text in
             ps2::g_options.language = language_number(argv[++i]);

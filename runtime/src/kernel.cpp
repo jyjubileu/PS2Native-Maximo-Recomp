@@ -450,8 +450,13 @@ void reset() {
     // --language (g_options.language) wins over the environment value.
     unsigned language = g_options.language & 31u;
     if (const char *text = std::getenv("PS2_LANGUAGE"); text && !language) language = static_cast<unsigned>(std::strtoul(text, nullptr, 10)) & 31u;
-    g_osd_config = (g_options.widescreen ? 2u << 1 : 0u) | (language ? (1u << 4) | (2u << 13) | (language << 16) : 0u);
+    g_osd_config = (widescreen() ? 2u << 1 : 0u) | (language ? (1u << 4) | (2u << 13) | (language << 16) : 0u);
     std::memset(g_ram + kSyscallTable, 0, 0x400);
+}
+
+// The screen type (bits 1-2 of the setup word, as reset() sets them) changes with the shape while the game runs; the rest stays what it is.
+void set_screen_type(bool wide) {
+    g_osd_config = (g_osd_config & ~(3u << 1)) | (wide ? 2u << 1 : 0u);
 }
 
 std::uint32_t g_boot_argc = 0, g_boot_argv = 0;
