@@ -101,6 +101,90 @@ HeadChecks entry_head_checks(const Snr2Module &o, const Program &program) {
     return checks;
 }
 
+namespace {
+
+// The words of the image that are code and that run on from the entries `roots`: straight on, both ways of a branch, the target of a
+// j/jal that is inside the image, the place after a call, the delay slots; a jr, j or eret ends a path. It leans toward too many words
+// (a branch always falls through, a jalr/jal always returns): a word that is checked and was not needed costs nothing, one that was
+// needed and is not checked lets stale code run. Words in `stop` end a path too (they are covered by something else).
+std::set<std::uint32_t> reach_code(const Snr2Module &o, const Program &program, const std::vector<std::uint32_t> &roots, const std::set<std::uint32_t> *stop) {
+    std::set<std::uint32_t> seen;
+    // Delay slots are kept apart: a path that starts at a word which is also a delay slot (a branch into it) must still be walked on.
+    std::set<std::uint32_t> slots;
+    std::vector<std::uint32_t> pending(roots);
+    const auto usable = [&](std::uint32_t pc) { return pc - o.base < o.size && !(pc & 3u) && program.is_code(pc); };
+    const auto word_at = [&](std::uint32_t pc) {
+        std::uint32_t word = 0;
+        std::memcpy(&word, o.bytes.data() + (pc - o.base), 4);
+        return word;
+    };
+    while (!pending.empty()) {
+        std::uint32_t pc = pending.back();
+        pending.pop_back();
+        for (;;) {
+            if (!usable(pc) || (stop && stop->count(pc)) || !seen.insert(pc).second) break;
+            const Insn insn = decode(word_at(pc), pc);
+            const Flow f = flow(insn.op);
+            if (f == Flow::None) { pc += 4; continue; }
+            if (f == Flow::Stop) break;
+            if (usable(pc + 4) && !(stop && stop->count(pc + 4))) slots.insert(pc + 4);   // the delay slot
+            if (f == Flow::Branch || f == Flow::BranchLikely || f == Flow::Jump || f == Flow::Call) pending.push_back(insn.branch_target_of());
+            if (f == Flow::Jump || f == Flow::JumpRegister) break;
+            pc += 8;   // a branch not taken, or what a call returns to
+        }
+    }
+    seen.insert(slots.begin(), slots.end());
+    return seen;
+}
+
+// The checks of a window image when what only a guess found is not to make the whole image look changed (LiveRequest::guess_checks_soft):
+// the words the strong entries reach are hard checks, the body of each other entry is a soft group.
+HeadChecks guess_soft_checks(const Snr2Module &o, const Program &program, const std::vector<std::uint32_t> &roots, LiveResult &result) {
+    const auto word_at = [&](std::uint32_t at) {
+        std::uint32_t word = 0;
+        std::memcpy(&word, o.bytes.data() + at, 4);
+        return word;
+    };
+    std::vector<std::uint32_t> strong;
+    for (const std::uint32_t r : roots)
+        if (r - o.base < o.size && program.is_code(r)) strong.push_back(r);
+    HeadChecks checks;
+    if (strong.empty()) {   // nothing is proven code: never a module without a hard check
+        checks.hard = checks_for_window(o, program);
+        result.hard_checks = checks.hard.size();
+        return checks;
+    }
+    const std::set<std::uint32_t> proven = reach_code(o, program, strong, nullptr);
+    std::set<std::uint32_t> covered;   // words in a soft group
+    for (const std::uint32_t entry : program.entries) {
+        if (entry - o.base >= o.size || !program.is_code(entry) || proven.count(entry)) continue;
+        // The whole body the entry reaches, not only its head: what runs from a guess has to be checked as much as what a call proves.
+        const std::set<std::uint32_t> body = reach_code(o, program, {entry}, &proven);
+        if (body.empty()) continue;
+        checks.soft.push_back(entry - o.base);
+        checks.soft.push_back(static_cast<std::uint32_t>(body.size()));
+        for (const std::uint32_t pc : body) {
+            checks.soft.push_back(pc - o.base);
+            checks.soft.push_back(word_at(pc - o.base));
+            covered.insert(pc);
+        }
+        ++result.soft_groups;
+        result.soft_words += body.size();
+    }
+    // Code that neither a call proves nor a guess's group covers (the analysis took it for code by another way): checked every time.
+    std::set<std::uint32_t> hard(proven);
+    for (std::uint32_t at = 0; at + 4 <= o.size; at += 4)
+        if (program.is_code(o.base + at) && !hard.count(o.base + at) && !covered.count(o.base + at)) {
+            hard.insert(o.base + at);
+            ++result.uncovered_to_hard;
+        }
+    for (const std::uint32_t pc : hard) checks.hard.emplace_back(pc - o.base, word_at(pc - o.base));
+    result.hard_checks = checks.hard.size();
+    return checks;
+}
+
+}  // namespace
+
 // ---------------------------------------------------------------------------------------------------------------- capturing
 
 std::vector<std::uint32_t> code_windows(const std::vector<std::uint8_t> &elf) {
@@ -291,9 +375,25 @@ LiveResult generate_live(const LiveRequest &request, const std::filesystem::path
             HeadChecks heads = entry_head_checks(o, program);
             checks = std::move(heads.hard);
             soft = std::move(heads.soft);
+        } else if (request.guess_checks_soft) {
+            HeadChecks guessed = guess_soft_checks(o, program, request.entries, result);
+            checks = std::move(guessed.hard);
+            soft = std::move(guessed.soft);
         } else {
             checks = checks_for_window(o, program);
         }
+        // The calls of the code (not of data a search took for code) that leave the image: the runner translates their targets with it.
+        for (std::uint32_t pc = program.base; pc < program.end; pc += 4) {
+            if (!program.is_code(pc) || pc - request.base >= size) continue;
+            std::uint32_t word = 0;
+            std::memcpy(&word, request.image.data() + (pc - request.base), 4);
+            const Insn insn = decode(word, pc);
+            if (insn.op != Op::J && insn.op != Op::Jal) continue;
+            const std::uint32_t target = insn.jump_target();
+            if (target - request.base >= size) result.outside_calls.push_back(target);
+        }
+        std::sort(result.outside_calls.begin(), result.outside_calls.end());
+        result.outside_calls.erase(std::unique(result.outside_calls.begin(), result.outside_calls.end()), result.outside_calls.end());
         const std::vector<Translation> translations{{&image, &program, nullptr, request.prefix, false, request.name, size, std::move(checks), true, request.base, std::move(soft)}};
         for (std::uint32_t pc = program.base; pc < program.end; pc += 4) result.code += program.is_code(pc);
         CodegenOptions options;

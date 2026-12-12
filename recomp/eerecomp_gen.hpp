@@ -102,6 +102,10 @@ struct LiveRequest {
     std::vector<std::uint32_t> candidates;  // words of memory that point into the image: possible function starts (Search::candidates)
     std::uint32_t text_begin = 0, text_end = 0;   // not 0: the image holds code only in [text_begin, text_end), the rest is data and no pointer into it is a function
     std::vector<std::uint32_t> served;      // calls and jumps to these addresses of the image are not followed: something else translated them (Search::served)
+    // true: only the code the entries that are code reach is checked word by word; what a guess (a pointer found in memory, a place after a
+    // return) found beyond that is checked in groups per entry (LiveResult::soft) and one that changed lets only its own entry go.
+    // Off (the default, eerecomp): every word that is code is a hard check.
+    bool guess_checks_soft = false;
 };
 
 struct LiveResult {
@@ -112,6 +116,12 @@ struct LiveResult {
     std::set<std::uint32_t> accepted;    // the entries that are code in this image
     std::set<std::uint32_t> rejected;
     double analyse_s = 0, codegen_s = 0;   // where the time went: the analysis of the image, writing the C++
+    // guess_checks_soft: how the checks came out.
+    std::size_t hard_checks = 0;           // words checked every time the image is entered
+    std::size_t soft_groups = 0;           // groups of words checked when their entry is called
+    std::size_t soft_words = 0;            // words in all the groups
+    std::size_t uncovered_to_hard = 0;     // code words that no group covered, which became hard checks
+    std::vector<std::uint32_t> outside_calls;   // targets of j/jal of words that are code that fall outside the image (the program's own functions, say)
 };
 
 // Translates one captured window image into C++ files in out_dir, as eerecomp does for an image it reads from overlays/ (the same

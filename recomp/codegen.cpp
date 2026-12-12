@@ -81,10 +81,17 @@ class Generator {
 public:
     Generator(const Translation &t, const CodegenOptions &options)
         : image_(*t.image), p_(*t.program), links_(t.links), prefix_(t.prefix), relocatable_(t.relocatable), options_(options),
-          layout_(*t.program, options.unit_bits) {}
+          layout_(*t.program, options.unit_bits), soft_(t.soft), fixed_base_(t.fixed_base) {
+        for (std::size_t at = 0; at + 2 <= t.soft.size(); at += 2 + 2 * std::size_t{t.soft[at + 1]}) soft_entries_.insert(t.fixed_base + t.soft[at]);
+    }
+
+    // The soft groups the library gets: Translation::soft and one group for each entry add_required_entries put inside a soft body.
+    const std::vector<std::uint32_t> &soft() const { return soft_; }
 
     std::vector<UnitRow> run() {
+        const std::set<std::uint32_t> before = p_.entries;
         add_required_entries();
+        add_soft_groups(before);
         assign_ids();
         std::vector<UnitRow> rows;
         for (std::uint32_t u = 0; u < layout_.count(); ++u)
@@ -169,6 +176,35 @@ private:
                     if (p_.is_code(t)) p_.entries.insert(t);
             }
         }
+    }
+
+    // E5f (F3): an entry added above after the soft groups were made (a unit boundary, a target in another unit, the a+8 across a
+    // boundary, what a complex slot reaches, calls or resumes at) has an id, but the dispatcher checks a soft group only at its own
+    // entry (runtime/src/dispatch.cpp, module_entry): reached there directly, it ran old code after its words changed. Such an entry
+    // inside the words of soft groups gets a group of its own with all their words (a word checked and not needed costs nothing).
+    // Only live libraries carry soft groups (generate(): live && soft), so the AOT build does not change.
+    void add_soft_groups(const std::set<std::uint32_t> &before) {
+        if (!options_.live_stamp || soft_.empty()) return;
+        std::map<std::uint32_t, std::vector<std::size_t>> holders;   // word offset -> the groups (index in soft_) that check it
+        for (std::size_t at = 0; at + 2 <= soft_.size(); at += 2 + 2 * std::size_t{soft_[at + 1]})
+            for (std::uint32_t k = 0; k < soft_[at + 1]; ++k) holders[soft_[at + 2 + 2 * k]].push_back(at);
+        std::vector<std::uint32_t> added;
+        for (const std::uint32_t a : p_.entries) {
+            if (before.count(a) || !p_.is_code(a) || soft_entries_.count(a)) continue;
+            const auto it = holders.find(a - fixed_base_);
+            if (it == holders.end()) continue;   // not in a soft body: hard words cover it
+            std::map<std::uint32_t, std::uint32_t> words;
+            for (const std::size_t g : it->second)
+                for (std::uint32_t k = 0; k < soft_[g + 1]; ++k) words.emplace(soft_[g + 2 + 2 * k], soft_[g + 3 + 2 * k]);
+            added.push_back(a - fixed_base_);
+            added.push_back(static_cast<std::uint32_t>(words.size()));
+            for (const auto &[offset, value] : words) {
+                added.push_back(offset);
+                added.push_back(value);
+            }
+            soft_entries_.insert(a);
+        }
+        soft_.insert(soft_.end(), added.begin(), added.end());
     }
 
     void assign_ids() {
@@ -613,8 +649,13 @@ private:
             if (i.rs() == 31) {
                 line(std::format("{{ const std::uint32_t t = {}; {} c.pc = t; return; }}", w(31), slot));
             } else {
-                line(std::format("{{ const std::uint32_t t = {}; {} c.pc = t; if (t - {} < {}u) {{ entry = {}[(t - {}) >> 2]; if (entry) goto dispatch_entry; }} [[clang::musttail]] return dispatch(c, 0u, depth); }}",
-                                 w(i.rs()), slot, pc(base_), layout_.size(), table_name(layout_.unit_of(base_)), pc(base_)));
+                // A jr into an entry of a soft group (a switch case that only the table reaches) goes through the dispatcher, which checks
+                // the group's words (runtime/src/dispatch.cpp, module_entry): a goto would run the old code after the case was rewritten.
+                std::string soft;
+                for (const auto &[a, id] : ids_[layout_.unit_of(base_)])
+                    if (soft_entries_.count(a)) soft += std::format(" && entry != {}u", id);
+                line(std::format("{{ const std::uint32_t t = {}; {} c.pc = t; if (t - {} < {}u) {{ entry = {}[(t - {}) >> 2]; if (entry{}) goto dispatch_entry; }} [[clang::musttail]] return dispatch(c, 0u, depth); }}",
+                                 w(i.rs()), slot, pc(base_), layout_.size(), table_name(layout_.unit_of(base_)), pc(base_), soft));
             }
             break;
         case Flow::CallRegister: {
@@ -1072,6 +1113,9 @@ private:
     std::vector<bool> has_code_;
     std::uint32_t base_{};
     std::set<std::uint32_t> labels_;
+    std::set<std::uint32_t> soft_entries_;  // entries with a soft group (Translation::soft): only the dispatcher checks their words
+    std::vector<std::uint32_t> soft_;       // the soft groups written to the library (soft()): Translation::soft + add_soft_groups
+    std::uint32_t fixed_base_{};
     bool flags_dead_{};  // the instruction simple() is writing sets vector-unit flags that nothing can see (vu0_flags_unseen)
     const bool vu0_old_ = [] { const char *e = std::getenv("PS2_VU0_HELPERS"); return e && std::string_view(e) == "old"; }();
     const bool countdown_off_ = [] { const char *e = std::getenv("PS2_EE_COUNTDOWN"); return e && std::string_view(e) == "0"; }();
@@ -1097,7 +1141,9 @@ void generate(const std::vector<Translation> &translations, const CodegenOptions
     std::size_t written = 0, main_units = 0, module_count = 0;
     std::vector<std::string> unit_names;
     for (const Translation &t : translations) {
-        const std::vector<UnitRow> rows = Generator(t, options).run();
+        Generator generator(t, options);
+        const std::vector<UnitRow> rows = generator.run();
+        const std::vector<std::uint32_t> &soft = generator.soft();
         written += rows.size();
         for (const UnitRow &r : rows) {
             unit_names.push_back(r.function);
@@ -1116,11 +1162,11 @@ void generate(const std::vector<Translation> &translations, const CodegenOptions
         for (const auto &[at, value] : t.checks) table << std::format("{}, {}, ", hex(at), hex(value));
         table << "};\n\n";
         modules << std::format("    {{\"{}\", {}, {}, {}checks, {}u, {}units, {}u}},\n", t.name, hex(t.fixed_base), hex(t.size), t.prefix, t.checks.size(), t.prefix, rows.size());
-        if (live && !t.soft.empty()) {
+        if (live && !soft.empty()) {
             table << "const std::uint32_t " << t.prefix << "soft[] = {";
-            for (const std::uint32_t word : t.soft) table << hex(word) << ", ";
+            for (const std::uint32_t word : soft) table << hex(word) << ", ";
             table << "};\n\n";
-            soft_cases << std::format("    case {}u: *count = {}u; return gen::{}soft;\n", module_count, t.soft.size(), t.prefix);
+            soft_cases << std::format("    case {}u: *count = {}u; return gen::{}soft;\n", module_count, soft.size(), t.prefix);
         }
         ++module_count;
     }
