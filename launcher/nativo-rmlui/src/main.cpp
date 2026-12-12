@@ -393,6 +393,23 @@ void modal(const std::string& titulo, const std::string& corpo_rml) {
 }
 bool modal_aberto() { return el("modal") && el("modal")->IsClassSet("visivel"); }
 
+// Suporte (REX-NATIVE-14): constantes do código; nada disto vem de dado externo.
+constexpr const char* kUrlKofi = "https://ko-fi.com/jubiyatogami";
+constexpr const char* kUrlLivepix = "https://livepix.gg/jyjubileu";
+std::string corpo_suporte() {
+    return "<p>" + esc(t("suporte.texto")) + "</p>"
+           "<div class=\"btn btn-primario\" id=\"btn-kofi\"><span>" + esc(t("suporte.kofi")) + "</span></div>"
+           "<div class=\"btn btn-primario\" id=\"btn-livepix\"><span>" + esc(t("suporte.livepix")) + "</span></div>";
+}
+void abrir_url(const char* url) {
+    if (!g_evt_teste) {
+        SDL_OpenURL(url);
+        return;
+    }
+    std::printf("[url] %s\n", url);  // --teste: nunca abre o navegador
+    std::fflush(stdout);
+}
+
 std::string situacao_classe(const std::string& s) {
     return s == "instalada" ? "ok" : s == "interrompida" || s == "desconhecida" ? "alerta" : s == "falhou" ? "erro" : "";
 }
@@ -423,7 +440,9 @@ void render_jogar() {
     const bool gravavel = !inst["gravavel"].nulo() ? inst["gravavel"].verdade() : true;
     texto("j-espaco", (inst["portatil"].verdade() ? t("jogar.portatil") + " " : std::string()) +
                           (inst["livre_mb"].nulo() ? std::string() : tv("jogar.espaco", {{"livre", num(inst["livre_mb"].num() / 1024, 1)},
-                                                                                          {"necessario", inst["necessario_mb"].str()}})));
+                                                                                          {"necessario", inst["necessario_mb"].str()}}))
+                          // variante leve (REX-NATIVE-14): avisa do que a instalação ainda vai baixar
+                          + (inst["download_mb"].num() > 0 ? " · " + tv("jogar.download", {{"mb", inst["download_mb"].str()}}) : std::string()));
     // situação da instalação
     std::string msg = situacao_texto(sit);
     if (msg.empty()) msg = sit;
@@ -1023,6 +1042,8 @@ public:
             if (id == "dialogo-nao") return fechar_dialogo(false);
             if (g_dlg.aberto) continue;  // sobe até #dialogo-sim/#dialogo-nao: o alvo pode ser o <span> do rótulo
             if (id == "modal-fechar") return classe("modal", "visivel", false);
+            if (id == "btn-kofi") return abrir_url(kUrlKofi);
+            if (id == "btn-livepix") return abrir_url(kUrlLivepix);
             if (modal_aberto()) continue;
             if (e->IsClassSet("aba")) return selecionar_aba(e->GetAttribute<Rml::String>("data-pagina", "inicio"));  // nunca sob diálogo ou modal
             if (e->IsClassSet("desabilitado") && (e->IsClassSet("btn") || e->IsClassSet("botao-jogar"))) return;
@@ -1033,11 +1054,7 @@ public:
             if (id == "btn-cancelar") return cancelar_instalacao();
             if (e->HasAttribute("data-modo")) return iniciar_instalacao(e->GetAttribute<Rml::String>("data-modo", ""));
             if (id == "btn-notas") return modal(t("notas.titulo"), t("notas.corpo.rml"));
-            if (e->IsClassSet("indisponivel")) {
-                const json::Valor& f = g_E["futuros"][e->GetAttribute<Rml::String>("data-motivo", "")];
-                return modal(e->GetAttribute<Rml::String>("data-nome", "") == "suporte" ? t("rod.suporte") : "Discord",
-                             "<p><span class=\"selo\">" + esc(t("selo.dev")) + "</span></p><p>" + esc(f.nulo() ? t("msg.indisponivel") : f["motivo"].str()) + "</p>");
-            }
+            if (id == "btn-suporte") return modal(t("suporte.titulo"), corpo_suporte());
             if (id == "btn-abrir-saves") return pedir_simples("/api/saves/abrir");
             if (id == "btn-leiame") return pedir_simples("/api/leiame/abrir");
             if (e->IsClassSet("chave") && e->HasAttribute("data-chave")) {

@@ -198,6 +198,8 @@ select selectbox option:hover, select selectbox option:checked { background-colo
 .link-idioma img { width: 28dp; height: 28dp; margin-right: 12dp; image-color: #d8d0d4; }
 .link-idioma select, .link-idioma select selectbox { width: 220dp; }
 .link-idioma select selectbox { position: absolute; bottom: 38dp; margin-top: 0; }
+/* 0.6.0: a lista do idioma do jogo abria para baixo e ficava sob o rodapé (z-index 13); abre para cima */
+#sel-idioma selectbox { position: absolute; bottom: 36dp; margin-top: 0; }
 
 /* ---------- estados vindos do backend (REX-NATIVE-03) ---------- */
 .estado-jogar.alerta { color: #ffc874; }
@@ -332,3 +334,5 @@ body.navegando .botao-jogar:focus { decorator: image(../ui/assets/btn_play_hover
 /* .oculto vence as regras de display dos componentes (vem por último) */
 .btn.oculto, .barra.oculto, .inst-progresso.oculto, div.oculto { display: none; }
 .modal li + p { margin-top: 10dp; }
+/* Suporte: Ko-fi e LivePix lado a lado */
+#btn-livepix { margin-left: 8dp; }

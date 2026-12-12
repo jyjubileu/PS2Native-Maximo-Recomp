@@ -190,7 +190,7 @@ p = n.p
 ok(h and J.titulo(h) == TITULO, f"janela própria aberta pelo exe em {time.time() - t0:.1f} s")
 e = n.estado()
 ok(e["barra_visivel"] and e["barra"][3] > 0, "barra de título do kit visível")
-ok("v0.5.0" in e["rodape"], f"versão no rodapé ({e['rodape']})")
+ok("v0.6.0" in e["rodape"], f"versão no rodapé ({e['rodape']})")
 filhos = J.descendentes(p.pid)
 nomes = sorted({v[0].lower() for v in filhos.values()})
 ok(set(nomes) <= {"python.exe", "conhost.exe"} and "python.exe" in nomes,  # conhost: console oculto do backend
@@ -282,7 +282,7 @@ progs = [a for a, _ in amostras]
 ok(situacao(n) == "instalada", f"instalação pela interface: {situacao(n)} em {time.time() - t_inst:.0f} s")
 log_inst = Path(n.estado()["E"]["instalacao"]["instalacao"]["log"]).read_text(encoding="utf-8", errors="replace")
 etapas_log = [l.split("etapa: ")[1].split(" ")[0] for l in log_inst.splitlines() if l.startswith("===") and "etapa: " in l]
-ok(progs == sorted(progs) and etapas_log == ["dependencias", "extrair", "recompilador", "traduzir", "compilar", "ganchos", "finalizar"],
+ok(progs == sorted(progs) and [x for x in etapas_log if x != "baixar"] == ["dependencias", "extrair", "recompilador", "traduzir", "compilar", "ganchos", "finalizar"],
    f"progresso real e crescente: {len(amostras)} amostras na interface; etapas no log: {etapas_log}")
 captura("instalado", h)
 

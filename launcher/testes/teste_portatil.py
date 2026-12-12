@@ -126,7 +126,7 @@ def jogo_pids():
 
 def _jogo_pids():
     r = subprocess.run(["powershell", "-NoProfile", "-Command",
-                        "Get-CimInstance Win32_Process -Filter \"Name='ps2run.exe'\" | Select-Object ProcessId,ExecutablePath | ConvertTo-Json -Compress"],
+                        "[Console]::OutputEncoding = [Text.Encoding]::UTF8; Get-CimInstance Win32_Process -Filter \"Name='ps2run.exe'\" | Select-Object ProcessId,ExecutablePath | ConvertTo-Json -Compress"],
                        capture_output=True, text=True)
     d = json.loads(r.stdout or "[]")
     return [d] if isinstance(d, dict) else d

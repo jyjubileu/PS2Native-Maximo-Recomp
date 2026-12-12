@@ -153,8 +153,7 @@
 		<div id="rodape-versao">Launcher —</div>
 		<div class="links">
 			<div class="link" id="btn-leiame"><img sprite="i-livro"/><span data-t="rod.leiame">Leia-me</span></div>
-			<div class="link indisponivel" data-motivo="links" data-nome="suporte"><img sprite="i-ajuda"/><span data-t="rod.suporte">Suporte</span></div>
-			<div class="link indisponivel" data-motivo="links" data-nome="discord"><img sprite="i-chat"/><span>Discord</span></div>
+			<div class="link" id="btn-suporte"><img sprite="i-ajuda"/><span data-t="rod.suporte">Suporte</span></div>
 				<!-- idioma do launcher (REX-NATIVE-13): sem data-chave, não grava no rex-settings.ini; tratado em OuvinteMudanca -->
 				<div class="link-idioma"><img sprite="i-globo"/><select id="sel-idioma-launcher"><option value="pt-BR">Português (Brasil)</option><option value="en">English</option><option value="es">Español</option><option value="fr">Français</option><option value="de">Deutsch</option><option value="it">Italiano</option></select></div>
 		</div>

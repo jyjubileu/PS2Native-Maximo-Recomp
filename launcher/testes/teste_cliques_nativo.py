@@ -54,11 +54,14 @@ class Nativo:
     def __init__(self, cmd, env):
         self.p = subprocess.Popen(cmd, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
         self.fila = queue.Queue()
+        self.urls = []  # linhas "[url] ..." (--teste não abre o navegador)
         threading.Thread(target=self._ler, daemon=True).start()
 
     def _ler(self):
         for b in iter(self.p.stdout.readline, b""):
             l = b.decode("utf-8", "replace").rstrip()
+            if l.startswith("[url] "):
+                self.urls.append(l[6:])
             if l.startswith("[teste] "):
                 self.fila.put(json.loads(l[8:]))
 
@@ -154,6 +157,14 @@ def main() -> int:
             ok(not estado()["modal"], f"[{modo}] Fechar do modal pelo clique no texto")
             n.cmd("mouse .link 1 0.15 0.5", 0.5)  # Suporte: ícone
             ok(estado()["modal"], f"[{modo}] Suporte pelo clique no ícone")
+            vis = lambda sel: len(n.cmd(f"caixas {sel}")["caixas"])
+            ok(vis("#btn-kofi") == 1 and vis("#btn-livepix") == 1 and vis(".pix-qr img") == 0,
+               f"[{modo}] modal de Suporte tem Ko-fi e LivePix, sem QR")
+            for alvo, url in (("#btn-kofi", "https://ko-fi.com/jubiyatogami"), ("#btn-livepix", "https://livepix.gg/jyjubileu")):
+                n.urls.clear()
+                n.cmd(f"mouse {alvo} 0 0.5 0.5", 0.5)
+                ok(n.urls == [url], f"[{modo}] {alvo} em --teste só imprime a URL ({n.urls})")
+                ok(estado()["modal"], f"[{modo}] modal de Suporte segue aberto após {alvo}")
             n.cmd("mouse #modal-fechar 0 0.94 0.9", 0.4)
             ok(not estado()["modal"], f"[{modo}] Fechar do modal pelo clique no canto")
             # seletor pelo mouse: abre pelo texto e escolhe a opção pelo texto; exatamente um pedido de gravação

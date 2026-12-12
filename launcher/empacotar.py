@@ -52,6 +52,8 @@ def main() -> int:
     ap.add_argument("--tag", default="maximo-rex-base-3")
     ap.add_argument("--host", choices=("webview2", "nativo"), default="webview2",
                     help="nativo: ReX Native (C++ + SDL3 + RmlUi + FreeType, REX-NATIVE-03), sem WebView2")
+    ap.add_argument("--ferramentas", choices=("completas", "baixar"), default="completas",
+                    help="baixar: não leva llvm-mingw nem cmake; o instalador os baixa (REX-NATIVE-14)")
     a = ap.parse_args()
     bancada, saida = a.bancada.resolve(), a.saida.resolve()
     if saida.exists():
@@ -63,7 +65,11 @@ def main() -> int:
             sys.exit(f"Faltam em {AQUI / 'ui-rml'}: {', '.join(faltam)} (icones.png: ui-rml/ferramentas/gerar_icones.py); "
                      "nada foi empacotado")
     sys.path.insert(0, str(AQUI))
-    from rexlauncher import ambiente  # noqa: E402
+    from rexlauncher import ambiente, baixar  # noqa: E402
+
+    extras = {}
+    if a.ferramentas == "baixar":  # antes de copiar qualquer coisa: a toolchain da bancada precisa ser exatamente a da lista
+        extras = entradas_baixaveis(bancada / "toolchain", baixar.lista())
 
     commit = git(bancada, "rev-parse", f"{a.tag}^{{commit}}")
     log(f"tag {a.tag} = {commit[:7]}")
@@ -86,6 +92,8 @@ def main() -> int:
     shutil.copy2(bancada / "repo" / ".local" / "patches" / "SLES-51759_86E533E0.pnach", runtime / "patches")
 
     for nome in FERRAMENTAS:
+        if a.ferramentas == "baixar" and nome in {f["nome"] for f in baixar.lista()}:
+            continue
         log(f"ferramenta: {nome}")
         # REX-NATIVE-08: a toolchain da bancada pode ter caches criados depois (REX-NATIVE-07 §2)
         shutil.copytree(bancada / "toolchain" / nome, saida / "ferramentas" / nome,
@@ -106,8 +114,24 @@ def main() -> int:
         host_webview2(bancada, saida)
 
     # O manifesto é sempre o ÚLTIMO passo: qualquer arquivo copiado para a distribuição depois dele a deixa inconsistente
-    manifesto_final(saida, runtime, commit, a, ambiente)
+    manifesto_final(saida, runtime, commit, a, ambiente, extras)
     return 0
+
+
+def entradas_baixaveis(toolchain: Path, lista: list) -> dict:
+    """Entradas do manifesto (tipo 'baixavel') das ferramentas que o instalador baixa, calculadas a partir de toolchain\\<nome>.
+    Confere antes que a toolchain da bancada é a versão da lista (.installed = sha256 do zip); senão para (REX-NATIVE-14)."""
+    entradas = {}
+    for f in lista:
+        raiz = toolchain / f["nome"]
+        marca = raiz / ".installed"
+        if not marca.is_file() or marca.read_bytes().strip().decode("ascii", "replace") != f["sha256"]:
+            sys.exit(f"{marca} não contém o SHA-256 da lista ({f['sha256']}): a toolchain da bancada não é a versão baixada")
+        for p in sorted(raiz.rglob("*")):
+            if p.is_file() and "__pycache__" not in p.parts and p.suffix != ".pyc":  # como o copytree das completas
+                entradas[f"ferramentas/{f['nome']}/{p.relative_to(raiz).as_posix()}"] = {
+                    "tipo": "baixavel", "tam": p.stat().st_size, "sha256": hashlib.sha256(p.read_bytes()).hexdigest()}
+    return entradas
 
 
 def host_nativo(bancada: Path, saida: Path) -> None:
@@ -155,7 +179,7 @@ def host_webview2(bancada: Path, saida: Path) -> None:
         'start "" "%~dp0ferramentas\\python\\pythonw.exe" "%~dp0launcher\\launcher.py" %*\r\n', encoding="ascii")
 
 
-def manifesto_final(saida: Path, runtime: Path, commit: str, a, ambiente) -> None:
+def manifesto_final(saida: Path, runtime: Path, commit: str, a, ambiente, extras: dict | None = None) -> None:
     # (REX-LAUNCHER-FIX-01). Para mudar algo, gere uma distribuição nova.
     log("manifesto (tipo, tamanho e SHA-256 de cada arquivo)")
     arquivos = {}
@@ -163,8 +187,9 @@ def manifesto_final(saida: Path, runtime: Path, commit: str, a, ambiente) -> Non
         if p.is_file():
             arquivos[p.relative_to(saida).as_posix()] = {"tipo": tipo_arquivo(p), "tam": p.stat().st_size,
                                                          "sha256": hashlib.sha256(p.read_bytes()).hexdigest()}
+    arquivos.update(extras or {})  # ferramentas baixadas: ausentes da pasta, presentes no manifesto
     manifesto = {
-        "launcher": ambiente.LAUNCHER_VERSAO, "base": a.tag, "commit": commit,
+        "launcher": ambiente.LAUNCHER_VERSAO, "base": a.tag, "commit": commit, "ferramentas": a.ferramentas,
         "gerado": time.strftime("%Y-%m-%d %H:%M:%S"), "iso_sha256": ambiente.ISO_SHA256,
         "total_bytes": sum(v["tam"] for v in arquivos.values()), "arquivos": arquivos,
     }

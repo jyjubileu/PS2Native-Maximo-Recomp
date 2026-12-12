@@ -1,4 +1,4 @@
-# Maximo ReX Launcher: ReX Native (v0.5.0, experimental)
+# Maximo ReX Launcher: ReX Native (v0.6.0, experimental)
 
 Launcher do Maximo ReX com o visual aprovado (kit V1 da Duda). Instala o jogo a partir da **sua** ISO PAL
 (SLES_517.59): a fonte da Base 4 (tag `maximo-rex-base-4`, commit `ffea90b`) é compilada nesta máquina. A distribuição não contém a ISO, arquivos extraídos do disco
@@ -8,8 +8,17 @@ nem gravações de memória do jogo.
 
 Windows 10/11 64 bits com placa de vídeo com OpenGL 3.3 (qualquer uma dos últimos 15 anos) e
 ~1,5 GB livres (1 GB do programa + ~130 MB do jogo instalado + margem). Não precisa instalar Python, Git, compilador nem
-SDK: tudo vem na pasta. Funciona offline. Não usa o WebView2 nem servidor HTTP: a janela é desenhada pelo próprio
+SDK. Não usa o WebView2 nem servidor HTTP: a janela é desenhada pelo próprio
 launcher (C++, SDL3, RmlUi), que conversa com o backend em Python por pipes privados.
+
+**Duas variantes da mesma versão:**
+- **Completa:** traz o compilador (llvm-mingw) e o CMake na pasta `ferramentas\` e funciona offline.
+- **Leve:** ~145 MB. Na primeira instalação, baixa o llvm-mingw 20260908 e o CMake 4.4.4 das páginas oficiais no GitHub
+  (~234 MiB, mais ~890 MB descompactados). Cada arquivo é conferido pelo tamanho e pelo SHA-256 antes de ser extraído.
+  O download pode ser cancelado e retomado. Depois disso, o launcher não precisa mais de internet. Sem internet, use a
+  variante completa.
+  As ferramentas ficam em `ferramentas\` e não podem ser apagadas, porque o jogo usa o clang para compilar código na primeira
+  vez que precisa dele.
 
 ## Como abrir
 
@@ -53,6 +62,7 @@ forma limpa e pode ser retomada.
 | Controles | Mapeamento atual, só para leitura. O remapeamento é no F1 do jogo. |
 | Mods | Reservada (Mod Loader e atualizações em desenvolvimento). |
 | Saves | Mostra o Memory Card (`<pasta>\saves\maximo.ps2`) e abre a pasta. |
+| Suporte | Ko-fi e LivePix (abrem o navegador) |
 
 ## Diferença em relação à build de desenvolvimento
 
@@ -69,13 +79,12 @@ Esses itens aparecem na interface como **EM DESENVOLVIMENTO** e não fazem nada:
 - Mod Loader;
 - backup e restauração de saves;
 - troca da pasta dos saves;
-- edição dos controles pelo launcher;
-- links de Suporte e Discord (nenhum foi confirmado).
+- edição dos controles pelo launcher.
 
 ## Arquivos
 
 ```
-MaximoReX-NATIVE-0.5.0\   distribuição (gerada por launcher\empacotar.py --host nativo na bancada)
+MaximoReX-NATIVE-0.6.0\   distribuição (gerada por launcher\empacotar.py --host nativo na bancada)
   MaximoReX-Native.exe     janela própria (C++17, SDL3, RmlUi, FreeType; OpenGL 3.3)
   SDL3.dll                 SDL 3.4 (licenças em licencas\)
   licencas\                SDL3, RmlUi e FreeType

@@ -63,7 +63,8 @@ def hit_test(h, x, y):
 
 def processos():
     """{pid: (nome, pid_pai, linha de comando)} via CIM (PowerShell)."""
-    script = ("Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId,Name,CommandLine | "
+    # saída em UTF-8 qualquer que seja a página de código do console (com 850, "Pasta Ação" chegava ilegível)
+    script = ("[Console]::OutputEncoding = [Text.Encoding]::UTF8; Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId,Name,CommandLine | "
               "ConvertTo-Json -Compress")
     r = subprocess.run(["powershell", "-NoProfile", "-Command", script], capture_output=True, timeout=60)
     dados = json.loads(r.stdout.decode("utf-8", "replace") or "[]")

@@ -21,11 +21,6 @@ MODULOS = {
         "titulo": "Backup de saves",
         "motivo": "Cópia e restauração do Memory Card ainda não implementadas.",
     },
-    "links": {
-        "disponivel": False,
-        "titulo": "Suporte e Discord",
-        "motivo": "Nenhum link oficial confirmado pelo usuário até agora.",
-    },
 }
 
 

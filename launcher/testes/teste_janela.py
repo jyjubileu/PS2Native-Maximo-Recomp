@@ -125,7 +125,7 @@ t0 = time.time()
 p, h, c = abrir()
 ok(h and J.titulo(h) == "Maximo ReX Launcher", f"janela própria aberta pelo exe em {time.time() - t0:.1f} s")
 ok(c.js("document.body.classList.contains('nativo') && !$('#barra-titulo').hidden"), "barra de título do kit visível")
-ok("v0.5.0" in c.js("$('#rodape-versao').textContent"), "versão 0.5.0 no rodapé")
+ok("v0.6.0" in c.js("$('#rodape-versao').textContent"), "versão 0.6.0 no rodapé")
 filhos = J.descendentes(p.pid)
 nomes = sorted({v[0].lower() for v in filhos.values()})
 ok("python.exe" in nomes and "msedgewebview2.exe" in nomes and "msedge.exe" not in nomes,
@@ -216,7 +216,7 @@ ok(situacao(c) == "instalada", f"instalação pela interface: {situacao(c)} em {
 # Etapas curtas (extrair, traduzir: < 2 s) podem escapar da amostragem; o log da instalação registra todas, em ordem.
 log_inst = Path(c.js("E.instalacao.instalacao.log")).read_text(encoding="utf-8", errors="replace")
 etapas_log = [l.split("etapa: ")[1].split(" ")[0] for l in log_inst.splitlines() if l.startswith("===") and "etapa: " in l]
-ok(progs == sorted(progs) and etapas_log == ["dependencias", "extrair", "recompilador", "traduzir", "compilar", "ganchos", "finalizar"],
+ok(progs == sorted(progs) and [x for x in etapas_log if x != "baixar"] == ["dependencias", "extrair", "recompilador", "traduzir", "compilar", "ganchos", "finalizar"],
    f"progresso real e crescente: {len(amostras)} amostras na interface; etapas no log: {etapas_log}"
    + "".join(f"; RECUO {amostras[i - 1]} -> {amostras[i]}" for i in range(1, len(amostras)) if amostras[i][0] < amostras[i - 1][0]))
 c.captura(str(CAPT / "janela-instalado.png"))

@@ -22,11 +22,13 @@ import threading
 import time
 from pathlib import Path
 
-from . import ambiente, idioma, iso, preferencias
+from . import ambiente, baixar, idioma, iso, preferencias
 
 # Pesos = fração do tempo medido numa instalação de referência (REX-LAUNCHER-02, seção 4).
+# "baixar" (REX-NATIVE-14) só pesa se faltar alguma ferramenta; o peso real é fixado em Trabalho.__init__.
 ETAPAS = [
     ("verificar", "Conferindo ISO, pasta e espaço livre", 1),
+    ("baixar", "Baixando ferramentas", 40),
     ("dependencias", "Conferindo ferramentas e fontes", 3),
     ("extrair", "Extraindo o executável da ISO", 1),
     ("recompilador", "Compilando o recompilador", 13),
@@ -65,6 +67,10 @@ class Trabalho:
             self.peso_dependencias: int | None = 3 if _cache_integridade().is_file() else 250
         except Exception:  # sem manifesto (fora da distribuição): decide em _conferir_dependencias, como antes
             self.peso_dependencias = None
+        try:
+            self.peso_baixar = 40 if baixar.pendentes() else 0  # também fixo: o total não muda no meio da instalação
+        except (OSError, ValueError):
+            self.peso_baixar = 0
         self.proc: subprocess.Popen | None = None
         self.log: Path | None = None
         self.inicio = time.time()
@@ -156,11 +162,18 @@ class Trabalho:
             caminho_iso = pref["iso"]
             livre = shutil.disk_usage(_ancestral_existente(d)).free
             precisa = ESPACO_NECESSARIO if not (d / "build").is_dir() or self.modo == "reinstalar" else 0
+            faltam = baixar.pendentes()
+            precisa += sum(f["tam"] + f["tam_extraido"] for f in faltam)  # o zip e a pasta extraída (REX-NATIVE-14)
             self._escrever(f"espaço livre {livre / 2**20:.0f} MB; necessário {precisa / 2**20:.0f} MB")
             if livre < precisa:
                 raise RuntimeError(idioma.t("inst.espaco_insuficiente", livre=f"{livre / 2**20:.0f}", precisa=f"{precisa / 2**20:.0f}"))
             estado.update(iso=caminho_iso, iso_sha256=st_iso.get("sha256"))
             _salvar_estado(d, estado)
+
+            # 1b. baixar as ferramentas que faltam (variante leve); o .parcial fica se cancelar, para retomar
+            if faltam:
+                self._passo("baixar")
+                baixar.baixar_todas(lambda feito, total: self._passo("baixar", feito / total), log=self._escrever)
 
             # 2. dependências
             self._passo("dependencias")
@@ -214,7 +227,7 @@ class Trabalho:
                         cmd += ["--seeds", s]
                     self._executar(cmd, env, rec["fonte"], self._fase_build_maximo)
                     estado["build_maximo_ok"] = True
-                    estado["etapas_ok"] = ["verificar", "dependencias", "extrair", "recompilador", "traduzir", "compilar"]
+                    estado["etapas_ok"] = ["verificar", "baixar", "dependencias", "extrair", "recompilador", "traduzir", "compilar"]
                     _salvar_estado(d, estado)
 
                 # 7. ganchos (idêntico ao fenix\build.ps1 -EstiloArmas)
@@ -363,6 +376,10 @@ def _tipo(rel: str, info: dict) -> str:
     return info.get("tipo") or ("doc" if rel.lower().endswith(".md") else "critico")  # manifestos da v0.2.0 não têm 'tipo'
 
 
+# 'baixavel' (variante leve, REX-NATIVE-14): ferramenta baixada na etapa "baixar", que roda antes da conferência; depois é crítica.
+_CRITICOS = ("critico", "baixavel")
+
+
 def _cache_integridade() -> Path:
     man = ambiente.manifesto()
     return ambiente.DATA_DIR / f"integridade-{man.get('commit', 'x')[:12]}-{man.get('gerado', '').replace(':', '')}.json"
@@ -385,7 +402,7 @@ def conferir_integridade(progresso=None) -> dict:
     feito = 0
     for rel, info in arquivos.items():
         p = ambiente.DIST_DIR / rel
-        critico = _tipo(rel, info) == "critico"
+        critico = _tipo(rel, info) in _CRITICOS
         feito += info["tam"]
         if not p.is_file():
             (faltando if critico else avisos).append(rel)
@@ -415,7 +432,7 @@ def conferir_integridade(progresso=None) -> dict:
     except OSError:
         pass  # sem cache, a próxima conferência só demora mais
     return {"faltando": faltando, "alterados": alterados, "avisos": avisos, "hash_calculados": calculados,
-            "criticos": sum(1 for r, i in arquivos.items() if _tipo(r, i) == "critico")}
+            "criticos": sum(1 for r, i in arquivos.items() if _tipo(r, i) in _CRITICOS)}
 
 
 def verificar_instalacao(d: Path) -> dict:
@@ -515,7 +532,12 @@ def estado() -> dict:
     rec = ambiente.recursos()
     base = {"disponivel": rec is not None, "destino": str(d) if d else "", "destino_padrao": ambiente.destino_padrao(),
             "portatil": ambiente.PORTATIL, "gravavel": _gravavel_cache() if ambiente.PORTATIL else True,
-            "etapas": [{"id": e, "rotulo": _rotulo(e)} for e, _, _ in ETAPAS], "necessario_mb": ESPACO_NECESSARIO // 2**20}
+            "etapas": [{"id": e, "rotulo": _rotulo(e)} for e, _, _ in ETAPAS
+                                                         if e != "baixar" or ambiente.manifesto().get("ferramentas") == "baixar"], "necessario_mb": ESPACO_NECESSARIO // 2**20}
+    try:  # MB que a instalação ainda vai baixar (0 na distribuição completa)
+        base["download_mb"] = -(-baixar.faltam_bytes() // 2**20)
+    except (OSError, ValueError):
+        base["download_mb"] = 0
     if d:
         try:
             base["livre_mb"] = shutil.disk_usage(_ancestral_existente(d)).free // 2**20
@@ -526,6 +548,7 @@ def estado() -> dict:
         pesos = {e: p for e, _, p in ETAPAS}
         if t.peso_dependencias:
             pesos["dependencias"] = t.peso_dependencias
+        pesos["baixar"] = t.peso_baixar
         ordem = [x for x, _, _ in ETAPAS]
         etapa, fracao = t.posicao  # uma leitura só: etapa e fração da mesma atualização
         antes = sum(pesos[e] for e in ordem[: ordem.index(etapa)])

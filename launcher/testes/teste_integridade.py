@@ -36,6 +36,9 @@ def esperar(parar_em=None):
 ok(ambiente.DIST_DIR == DIST.resolve(), f"cópia da distribuição em uso: {ambiente.DIST_DIR}")
 MANIFESTO = json.loads((DIST / "runtime" / "manifesto.json").read_text(encoding="utf-8"))
 NATIVO = (DIST / "MaximoReX-Native.exe").is_file()  # ReX Native (REX-NATIVE-03): sem WebView2
+if MANIFESTO.get("ferramentas") == "baixar":  # variante leve (REX-NATIVE-14): baixa llvm-mingw e cmake; depois é a conferência de sempre
+    from rexlauncher import baixar
+    baixar.baixar_todas(lambda feito, total: None, log=print)
 ok(ambiente.LAUNCHER_VERSAO == MANIFESTO["launcher"], f"versão {ambiente.LAUNCHER_VERSAO} igual à do manifesto")
 
 t = time.time()
