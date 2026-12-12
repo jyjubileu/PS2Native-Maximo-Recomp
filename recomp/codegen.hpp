@@ -20,6 +20,9 @@ struct Toggle {
     std::uint32_t word{};
     std::uint32_t cond_addr{};
     std::uint16_t value{};
+    // A switch of the host (ps2::host_switch(cond_addr), run-time options such as the aspect ratio) instead of a game variable:
+    // `word` runs while the switch is on, the instruction in the ELF while it is off. `value` is not used.
+    bool host{};
 };
 
 struct CodegenOptions {

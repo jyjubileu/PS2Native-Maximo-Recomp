@@ -1,0 +1,189 @@
+<rml>
+<!-- Tela principal do Maximo ReX Launcher em RML (REX-NATIVE-01, Etapa A): a mesma estrutura de ui/index.html da v0.3.2.
+     Lido na abertura (F5 recarrega). Coordenadas em dp do canvas 1670x942 do kit; o host aplica a escala. -->
+<head>
+	<title>Maximo ReX Launcher</title>
+	<link type="text/rcss" href="icones.rcss"/>
+	<link type="text/rcss" href="rex.rcss"/>
+</head>
+<body>
+
+<div id="barra-titulo">
+	<img id="elmo" src="../ui/assets/icone_elmo_referencia_52x48.png"/>
+	<div id="barra-texto">Maximo ReX Launcher</div>
+	<div id="controles-janela">
+		<div class="jan" id="jan-minimizar"><img sprite="i-jan-min"/></div>
+		<div class="jan" id="jan-maximizar"><img class="ic-max" sprite="i-jan-max"/><img class="ic-rest" sprite="i-jan-rest"/></div>
+		<div class="jan fechar" id="jan-fechar"><img sprite="i-jan-fechar"/></div>
+	</div>
+</div>
+
+<div id="tela" class="pagina-inicio">
+
+	<!-- cena: fundo e artes -->
+	<div class="cena">
+		<div class="cena-fundo"><div class="cena-fundo-arte"/></div>
+		<div class="cena-brilho"/>
+		<div class="cena-lua"/>
+		<div class="cena-inimigos-caixa"><div class="cena-inimigos"/><div class="cena-inimigos-topo"/></div>
+		<img class="cena-duo" src="../ui/assets/maximo_e_companheira.png"/>
+		<img class="cena-logo" src="../ui/assets/logo_maximo_rex_vs_army_of_zin.png"/>
+		<div class="cena-chao"/>
+	</div>
+
+	<!-- navegação -->
+	<div class="nav">
+		<div class="aba" data-pagina="inicio"><div class="aba-fundo inativa"/><div class="aba-fundo ativa"/><img sprite="i-casa"/><span data-t="nav.inicio">Início</span></div><div class="sep"/>
+		<div class="aba" data-pagina="jogar"><div class="aba-fundo inativa"/><div class="aba-fundo ativa"/><img class="ic-play" sprite="i-play"/><span data-t="nav.jogar">Jogar</span></div><div class="sep"/>
+		<div class="aba" data-pagina="graficos"><div class="aba-fundo inativa"/><div class="aba-fundo ativa"/><img sprite="i-monitor"/><span data-t="nav.graficos">Gráficos</span></div><div class="sep"/>
+		<div class="aba" data-pagina="controles"><div class="aba-fundo inativa"/><div class="aba-fundo ativa"/><img sprite="i-controle"/><span data-t="nav.controles">Controles</span></div><div class="sep"/>
+		<div class="aba" data-pagina="mods"><div class="aba-fundo inativa"/><div class="aba-fundo ativa"/><img sprite="i-mods"/><span data-t="nav.mods">Mods</span></div><div class="sep"/>
+	</div>
+
+	<!-- INÍCIO -->
+	<div class="pagina" id="pg-inicio">
+		<div class="botao-jogar" id="btn-jogar"><span data-t="btn.jogar">JOGAR</span></div>
+		<div class="estado-jogar" id="estado-jogar" data-t="ini.carregando">Carregando…</div>
+		<div class="lema">
+			<div class="lema-1">THE LEGEND OF MAXIMO RETURNS</div>
+			<div class="lema-linha"/>
+			<div class="lema-2">REMASTERED<span class="ponto">·</span>REBUILT<span class="ponto">·</span><span class="rex">ReX</span></div>
+		</div>
+
+		<div class="cartao-versao">
+			<div class="cartao-miniatura"/>
+			<div class="cartao-texto">
+				<div class="cartao-rotulo" data-t="ini.versao_instalada">VERSÃO INSTALADA</div>
+				<h2 id="cv-titulo">Maximo ReX</h2>
+				<p id="cv-desc">—</p>
+				<div class="link-vermelho" id="btn-notas" data-t="ini.notas">Notas da versão ›</div>
+			</div>
+		</div>
+
+		<div class="painel-config">
+			<div class="painel-fundo"/>
+			<h2><img sprite="i-engrenagem"/><span data-t="ini.config">Configurações</span></h2>
+			<div class="linha"><img sprite="i-proporcao"/><div class="rotulo" data-t="rot.aspect">Proporção</div>
+				<select id="sel-aspect" data-chave="aspect"><option value="16:9">16:9 (widescreen)</option><option value="4:3">4:3 (original)</option></select></div>
+			<div class="linha"><img sprite="i-telacheia"/><div class="rotulo" data-t="rot.fullscreen">Tela cheia</div><div class="chave" id="chave-fullscreen" data-chave="fullscreen" data-on="on" data-off="off"/></div>
+			<div class="linha"><img sprite="i-sync"/><div class="rotulo">V-Sync</div><div class="chave" id="chave-sync" data-chave="sync" data-on="fifo" data-off="immediate"/></div>
+			<div class="linha"><img sprite="i-globo"/><div class="rotulo" data-t="rot.language">Idioma do jogo</div>
+				<select id="sel-idioma" data-chave="language"><option value="english">English</option><option value="french">Français</option><option value="spanish">Español</option><option value="german">Deutsch</option><option value="italian">Italiano</option></select></div>
+			<div class="linha linha-saves"><img sprite="i-pasta"/><div class="rotulo" data-t="ini.saves">Local dos saves</div></div>
+			<div class="caminho-saves"><div class="caminho" id="h-saves">—</div><div class="abrir" id="btn-abrir-saves"><img sprite="i-pasta"/></div></div>
+		</div>
+	</div>
+
+	<!-- JOGAR (REX-NATIVE-03, B2): mesma estrutura da v0.3.2 -->
+	<div class="pagina pagina-cheia" id="pg-jogar">
+		<h1 data-t="jogar.titulo">Jogar</h1>
+		<div class="colunas">
+			<div class="bloco">
+				<h2><img sprite="i-disco"/><span data-t="jogar.instalacao">Instalação</span></h2>
+				<h3 data-t="jogar.h_iso">1. ISO do jogo (PAL SLES_517.59)</h3>
+				<div class="campo-iso">
+					<input type="text" id="j-iso" spellcheck="false"/>
+					<div class="btn" id="btn-procurar"><span data-t="jogar.procurar">Procurar…</span></div>
+					<div class="btn btn-primario" id="btn-verificar"><span data-t="jogar.verificar">Verificar</span></div>
+				</div>
+				<div class="iso-estado" id="j-iso-estado"/>
+				<div class="barra oculto" id="j-iso-barra"><div class="barra-cheia" id="j-iso-barra-int"/></div>
+				<h3 data-t="jogar.h_pasta">2. Pasta de instalação</h3>
+				<!-- instalação portátil (REX-NATIVE-04): pasta fixa jogo\ ao lado do exe, sem escolha -->
+				<div class="campo-fixo" id="j-destino"/>
+				<div class="nota" id="j-espaco"/>
+				<h3 data-t="jogar.h_instalar">3. Instalar</h3>
+				<div class="iso-estado" id="j-inst-estado"/>
+				<div class="inst-progresso oculto" id="j-inst-progresso">
+					<div class="inst-etapa"><span id="j-inst-etapa"/><span id="j-inst-pct"/></div>
+					<div class="barra"><div class="barra-cheia" id="j-inst-barra"/></div>
+					<div class="mono inst-linha" id="j-inst-linha"/>
+				</div>
+				<div class="botoes-inst">
+					<div class="btn btn-primario" id="btn-instalar" data-modo="instalar"><span data-t="jogar.instalar">Instalar</span></div>
+					<div class="btn btn-primario" id="btn-retomar" data-modo="retomar"><span data-t="jogar.retomar">Retomar</span></div>
+					<div class="btn" id="btn-reparar" data-modo="reparar"><span data-t="jogar.reparar">Verificar e reparar</span></div>
+					<div class="btn" id="btn-reinstalar" data-modo="reinstalar"><span data-t="jogar.reinstalar">Reinstalar</span></div>
+					<div class="btn" id="btn-cancelar"><span data-t="jogar.cancelar">Cancelar</span></div>
+				</div>
+				<div class="nota" id="j-inst-log"/>
+			</div>
+			<div class="bloco">
+				<h2><img sprite="i-cartao"/><span>Memory Card</span></h2>
+				<div class="dado"><div class="dt" data-t="jogar.cartao">Cartão</div><div class="dd mono" id="j-cartao">—</div></div>
+				<div class="dado"><div class="dt" data-t="jogar.situacao">Situação</div><div class="dd" id="j-cartao-info">—</div></div>
+				<div class="btn" id="btn-abrir-saves-2"><img sprite="i-pasta"/><span data-t="jogar.abrir_saves">Abrir pasta dos saves</span></div>
+				<div class="futuro" id="futuro-saves_backup"/>
+				<h2 class="mt"><img sprite="i-play"/><span data-t="jogar.execucao">Execução</span></h2>
+				<div class="pendencias" id="j-pendencias"/>
+				<div class="botao-jogar botao-jogar-p" id="btn-jogar-2"><span data-t="btn.jogar">JOGAR</span></div>
+				<div class="nota" id="j-log"/>
+			</div>
+		</div>
+	</div>
+
+	<!-- GRÁFICOS, CONTROLES e MODS (REX-NATIVE-03, B3): mesma estrutura da v0.3.2; linhas geradas em main.cpp (render_config) -->
+	<div class="pagina pagina-cheia" id="pg-graficos">
+		<h1 data-t="graf.titulo">Gráficos</h1>
+		<p class="intro" data-t="graf.intro.rml">Opções reais do runtime, gravadas no <span class="mono" id="g-ini">rex-settings.ini</span>. Com o jogo aberto, use o F1.</p>
+		<div class="grade-opcoes" id="g-editaveis"/>
+		<h3 data-t="graf.so_f1">Ajustadas só pelo F1 nesta versão do launcher</h3>
+		<div class="grade-opcoes somente-leitura" id="g-leitura"/>
+	</div>
+	<div class="pagina pagina-cheia" id="pg-controles">
+		<h1 data-t="ctrl.titulo">Controles</h1>
+		<p class="intro" data-t="ctrl.intro.rml">Mapeamento atual do controle (leitura do <span class="mono">rex-settings.ini</span>). Remapeie no jogo: F1 → Controles.</p>
+		<div class="colunas">
+			<div class="bloco tabela"><div class="tr th"><div class="td" data-t="ctrl.botao_ps2">Botão do PS2</div><div class="td" data-t="ctrl.controle_sdl">Controle (SDL)</div></div><div id="c-botoes"/></div>
+			<div class="bloco">
+				<div id="c-ajustes"/>
+				<div class="futuro"><strong><span data-t="ctrl.futuro_titulo">Edição do mapeamento pelo launcher</span><span class="selo" data-t="selo.dev">EM DESENVOLVIMENTO</span></strong><span data-t="ctrl.futuro_texto">Por enquanto o mapeamento é feito no F1 do jogo.</span></div>
+			</div>
+		</div>
+	</div>
+	<div class="pagina pagina-cheia" id="pg-mods">
+		<h1 data-t="mods.titulo">Mods</h1>
+		<div class="colunas">
+			<div class="bloco futuro futuro-grande" id="futuro-mods"/>
+			<div class="bloco futuro futuro-grande" id="futuro-atualizacoes"/>
+		</div>
+	</div>
+
+	<div class="rodape">
+		<div id="rodape-versao">Launcher —</div>
+		<div class="links">
+			<div class="link" id="btn-leiame"><img sprite="i-livro"/><span data-t="rod.leiame">Leia-me</span></div>
+			<div class="link" id="btn-suporte"><img sprite="i-ajuda"/><span data-t="rod.suporte">Suporte</span></div>
+				<!-- idioma do launcher (REX-NATIVE-13): sem data-chave, não grava no rex-settings.ini; tratado em OuvinteMudanca -->
+				<div class="link-idioma"><img sprite="i-globo"/><select id="sel-idioma-launcher"><option value="pt-BR">Português (Brasil)</option><option value="en">English</option><option value="es">Español</option><option value="fr">Français</option><option value="de">Deutsch</option><option value="it">Italiano</option></select></div>
+		</div>
+	</div>
+</div>
+
+<div id="aviso-area"><div id="aviso"/></div>
+
+<!-- modal (Notas da versão, "Em desenvolvimento"), como na v0.3.2 -->
+<div class="sombra" id="modal">
+	<div class="modal">
+		<h2 id="modal-titulo"/>
+		<div id="modal-corpo"/>
+		<div class="btn btn-primario" id="modal-fechar"><span data-t="modal.fechar">Fechar</span></div>
+	</div>
+</div>
+
+<!-- diálogo de confirmação do Maximo ReX (v0.3.2, REX-LAUNCHER-DIALOGS-01); textos no catálogo (ui-rml/idiomas) -->
+<div class="sombra sombra-dialogo" id="dialogo">
+	<div class="dialogo" id="dialogo-caixa">
+		<div class="dialogo-canto c1"/><div class="dialogo-canto c2"/><div class="dialogo-canto c3"/><div class="dialogo-canto c4"/>
+		<h2 id="dialogo-titulo"/>
+		<div class="dialogo-filete"/>
+		<p id="dialogo-texto"/>
+		<div class="dialogo-botoes">
+			<div class="btn" id="dialogo-nao"><span id="dialogo-nao-texto"/></div>
+			<div class="btn btn-primario" id="dialogo-sim"><span id="dialogo-sim-texto"/></div>
+		</div>
+	</div>
+</div>
+
+</body>
+</rml>

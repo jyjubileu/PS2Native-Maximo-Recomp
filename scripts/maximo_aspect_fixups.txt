@@ -1,0 +1,20 @@
+# Fix-ups of the unified Maximo build (SLES_517.59, CRC 86E533E0): values the game copies into memory once, at start-up, from the
+# constants of the code that the 16:9 patch changes. When the screen shape changes while the game runs the code does not run again,
+# so the runtime turns the copies itself (runtime/src/system.cpp, apply_fixups; build_maximo.py appends these lines to patches.txt).
+#
+# Format of a patch line: PLACE ADDRESS BYTES VALUE (hex, one word, 16 digits here). Place 3 is a fix-up: VALUE is (value for 16:9 << 32) | value for 4:3, BYTES is
+# the size of each of the two (4). On a change of shape (and at boot, and after a state is loaded) the word at ADDRESS is replaced
+# by the value of the new shape only if it holds exactly the value of the other shape; anything else is left alone.
+#
+# Both addresses were found by comparing the EE memory of two saved states of the same place in the game, one from the 4:3 build and
+# one from the 16:9 build (inputs/checkpoints/4x3-f004111/report.state and inputs/checkpoints/16x9-f005270/report.state). The state
+# file holds the raw 32 MB of EE RAM from offset 0x5C4 on, so the address is the file offset minus 0x5C4.
+
+# 0x00313854: the camera's aspect ratio (a static object; its field of view, 60.0, is at 0x00313850). The initialisation at 0x0019DDB8
+# loads it with "lui v0,0x3FB3" (4:3, 1.4 as a float: 0x3FB33333); the 16:9 patch at 0x0019DDC8 makes it "lui v0,0x3FEF" (0x3FEF3333).
+3 00313854 4 3FEF33333FB33333
+
+# 0x003080D0 (gp-31520): the global pixel aspect ratio of the 60 Hz video mode, set by the function at 0x0018A990 (called once). 4:3 is
+# 0x3FAC28F6; the 16:9 patch at 0x0018A9D0/0x0018A9D8 (lui/ori) makes it 0x3FE57D41. At 50 Hz it is 0x3FB33333 in both builds, so it
+# is not touched.
+3 003080D0 4 3FE57D413FAC28F6

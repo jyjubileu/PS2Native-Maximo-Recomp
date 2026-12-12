@@ -69,6 +69,11 @@ bool vu0_busy(Cpu &c);
 void vu0_wait(Cpu &c);
 std::uint8_t *vu0_data();
 
+// Switches of the host that the translation reads (eerecomp --toggles lines "ADDRESS WORD host N"): 0 = widescreen. They change at a
+// frame boundary (runtime/src/system.cpp, aspect_apply). The live translation (ee_live.cpp) never emits host_switch: it gets no toggles.
+extern std::uint8_t g_host_switch[8];
+inline bool host_switch(unsigned n) { return g_host_switch[n & 7u] != 0; }
+
 inline void set32(Reg128 &r, std::uint32_t v) { r.sd[0] = static_cast<std::int32_t>(v); }
 inline void set64(Reg128 &r, std::uint64_t v) { r.d[0] = v; }
 

@@ -106,7 +106,8 @@ std::vector<Snr2Module> read_overlays(const std::string &dir) {
     return overlays;
 }
 
-// One switched instruction per line: ADDRESS WORD COND_ADDRESS VALUE, all hex; '#' starts a comment.
+// One switched instruction per line: ADDRESS WORD COND_ADDRESS VALUE, all hex; or ADDRESS WORD host N, where N (decimal, or hex
+// with 0x) is the index of a host switch (ps2::host_switch). '#' starts a comment.
 std::map<std::uint32_t, Toggle> read_toggles(const std::string &path) {
     std::ifstream in(ps2::os::path(path));
     if (!in) throw std::runtime_error("cannot read " + path);
@@ -114,9 +115,24 @@ std::map<std::uint32_t, Toggle> read_toggles(const std::string &path) {
     for (std::string text; std::getline(in, text);) {
         text = text.substr(0, text.find('#'));
         std::istringstream fields(text);
-        std::uint32_t address, word, cond, value;
-        if (!(fields >> std::hex >> address >> word >> cond >> value)) continue;
-        toggles[address] = {word, cond, static_cast<std::uint16_t>(value)};
+        std::uint32_t address, word;
+        std::string cond;
+        if (!(fields >> std::hex >> address >> word >> cond)) continue;
+        if (cond == "host") {
+            std::string index;
+            if (!(fields >> index)) throw std::runtime_error("toggles: 'host' needs a switch index: " + text);
+            const unsigned long n = std::stoul(index, nullptr, 0);
+            if (n >= 8) throw std::runtime_error("toggles: host switch index out of range (0-7): " + text);
+            Toggle t;
+            t.word = word;
+            t.cond_addr = static_cast<std::uint32_t>(n);
+            t.host = true;
+            toggles[address] = t;
+            continue;
+        }
+        std::uint32_t value;
+        if (!(fields >> std::hex >> value)) continue;
+        toggles[address] = {word, static_cast<std::uint32_t>(std::stoul(cond, nullptr, 16)), static_cast<std::uint16_t>(value)};
     }
     return toggles;
 }
