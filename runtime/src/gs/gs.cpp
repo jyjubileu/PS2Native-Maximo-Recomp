@@ -7,9 +7,11 @@
 #include "../kernel.hpp"
 #ifdef PS2_GPU
 #include "gpu/gpu.hpp"
+#include "gpu/texrep.hpp"
 #endif
 
 #include "ps2/hitch.hpp"
+#include "ps2/memory.hpp"
 #include "ps2/os.hpp"
 #include "ps2/state.hpp"
 #include "ps2/system.hpp"
@@ -57,9 +59,26 @@ constexpr std::uint64_t kFinishDelay = 1000; // EE cycles from the FINISH write 
 #ifdef PS2_GPU
 bool gpu_on() { return gpu::mode() != gpu::Mode::off; }
 bool cpu_raster() { return gpu::mode() != gpu::Mode::primary; }
+// The CPU copy of graphics memory and of the palette (g_memory, g_state.clut) is kept when the CPU draws, or when a PCSX2-style texture pack
+// is in use (gpu::tex_shadow): then uploads, palette loads and local copies are replayed on it, and texrep is told about the writes the
+// GPU makes that it cannot replay (draws, depth restores) and about the downloads that make it exact. Otherwise nothing of this runs.
+bool cpu_memory() { return gpu::mode() != gpu::Mode::primary || gpu::tex_shadow(); }
+bool shadow() { return gpu::tex_shadow(); }
+// REX-LIGHTING-05: the main camera's projection (SLES_517.59, object at 0x313770: fx, fy, centre x/y, Z offset, Z constant;
+// ReverseEngineering\Lighting\CAMERA-PROJECAO.md). Read only, on the emulation thread at the vblank, so it is never torn by the
+// game's own writes, and handed to the renderer in order with the frame's drawing. The renderer checks the values (gpu::camera).
+void camera_projection(float out[gpu::kCameraValues]) {
+    static constexpr std::uint32_t kAt[6] = {0x313780u, 0x313794u, 0x3137A0u, 0x3137A4u, 0x3137A8u, 0x3137B8u};
+    for (int i = 0; i < 6; ++i) std::memcpy(&out[i], PS2_RAM + kAt[i], 4);
+    // REX-LIGHTING-10: the pose, R (three columns of 3 floats), t and the eye; read for the ReX Temporal pass, a plain copy here
+    static constexpr std::uint32_t kPose[5] = {0x313800u, 0x313810u, 0x313820u, 0x313830u, 0x313840u};
+    for (int i = 0; i < 5; ++i) std::memcpy(&out[6 + 3 * i], PS2_RAM + kPose[i], 12);
+}
 #else
 constexpr bool gpu_on() { return false; }
 constexpr bool cpu_raster() { return true; }
+constexpr bool cpu_memory() { return true; }
+constexpr bool shadow() { return false; }
 #endif
 
 bool trace_display() {
@@ -280,10 +299,12 @@ void download_source(const State &s) {
     g_transfer_stale = false;
     if (!w || !h || x + w > 2048 || y + h > 2048 || end > kMemorySize) {
         gpu::download(g_memory);
+        if (shadow()) texrep::exact(0, kMemorySize);
         return;
     }
     const std::pair<std::uint32_t, std::uint32_t> range{first, end - first};
-    if (queue::active() && std::find(g_seen_ranges.begin(), g_seen_ranges.end(), range) != g_seen_ranges.end()) {
+    // with the shadow on the copy is never async: a late collect_download would put old GPU bytes over an upload made after it (E4a V0)
+    if (!shadow() && queue::active() && std::find(g_seen_ranges.begin(), g_seen_ranges.end(), range) != g_seen_ranges.end()) {
         gpu::download_async(g_memory, first, end - first, g_transfer_serial);
         g_transfer_stale = true;
         g_stale_first = first;
@@ -291,6 +312,7 @@ void download_source(const State &s) {
         return;
     }
     gpu::download(g_memory, first, end - first);
+    if (shadow()) texrep::exact(first, end - first);
     g_seen_ranges.push_back(range);
     if (g_seen_ranges.size() > 8) g_seen_ranges.erase(g_seen_ranges.begin());
 }
@@ -317,7 +339,12 @@ void transfer_pixel(std::uint32_t value) {
     write_pixel(dpsm, dbp, dbw, (dsax + g_transfer.x) & 0x7FFu, (dsay + g_transfer.y) & 0x7FFu, value);
     if (++g_transfer.x >= rrw) {
         g_transfer.x = 0;
-        if (++g_transfer.y >= rrh) g_transfer.active = false;
+        if (++g_transfer.y >= rrh) {
+            g_transfer.active = false;
+#ifdef PS2_GPU
+            if (shadow() && (g_state.trxdir & 3u) == 0) texrep::rect_written(dbp, dbw, dpsm, dsax, dsay, rrw, rrh, true);  // every pixel of the rectangle arrived
+#endif
+        }
     }
 }
 
@@ -328,7 +355,7 @@ void feed_image(const std::uint8_t *data, std::size_t bytes) {
 #ifdef PS2_GPU
     if (gpu_on() && (g_state.trxdir & 3u) == 0) gpu::image_data(data, bytes);
 #endif
-    if (!cpu_raster()) return;
+    if (!cpu_memory()) return;
     if (!g_transfer.active || (g_state.trxdir & 3u) != 0) return;
     const std::uint32_t psm = static_cast<std::uint32_t>(g_state.bitbltbuf >> 56) & 0x3Fu;
     const std::uint32_t bits = bits_per_pixel(psm);
@@ -369,6 +396,9 @@ void local_copy() {
             write_pixel(dpsm, dbp, dbw, (dsax + x) & 0x7FFu, (dsay + y) & 0x7FFu, pixels[sy * rrw + sx]);
         }
     }
+#ifdef PS2_GPU
+    if (shadow()) texrep::rect_copied(sbp, sbw, spsm, ssax, ssay, dbp, dbw, dpsm, dsax, dsay, rrw, rrh);
+#endif
 }
 
 void load_clut(std::uint64_t tex0) {
@@ -399,7 +429,7 @@ void load_clut(std::uint64_t tex0) {
 #ifdef PS2_GPU
     if (gpu_on()) gpu::load_clut(tex0, g_state.texclut);
 #endif
-    if (!cpu_raster()) return;
+    if (!cpu_memory()) return;
     const bool eight = psm == PSMT8 || psm == PSMT8H;
     const std::uint32_t entries = eight ? 256u : 16u;
     const std::uint32_t texclut = static_cast<std::uint32_t>(g_state.texclut);
@@ -426,6 +456,9 @@ void load_clut(std::uint64_t tex0) {
         const std::uint32_t slot = eight ? i : ((csa & 15u) * 16u + i) & 255u;
         g_state.clut[slot] = c;
     }
+#ifdef PS2_GPU
+    if (shadow()) texrep::clut_loaded(tex0, g_state.texclut);
+#endif
 }
 
 }
@@ -564,6 +597,9 @@ void render_reset() {
 #endif
     std::memset(&g_state, 0, sizeof g_state);
     std::memset(g_memory, 0, sizeof g_memory);
+#ifdef PS2_GPU
+    if (shadow()) texrep::memory_loaded(), texrep::span_stale(0, kMemorySize);  // g_memory is zero again, the GPU's memory is not: nothing is exact until it is downloaded or written
+#endif
     ++g_setup_generation;
     g_transfer = Transfer{};
     g_primitives = 0;
@@ -904,8 +940,17 @@ void write(std::uint32_t reg, std::uint64_t value) {
             else if ((value & 3u) == 1 && !cpu_raster()) download_source(s);
         }
 #endif
-        if ((value & 3u) == 0) g_transfer.active = true;
-        else if ((value & 3u) == 2) { if (cpu_raster()) local_copy(); }
+        if ((value & 3u) == 0) {
+            g_transfer.active = true;
+#ifdef PS2_GPU
+            // the pixels that arrive change these pages even if the transfer is never finished (the finished one also clears stale blocks)
+            if (shadow()) texrep::rect_written(static_cast<std::uint32_t>(s.bitbltbuf >> 32) & 0x3FFFu, static_cast<std::uint32_t>(s.bitbltbuf >> 48) & 0x3Fu,
+                                              static_cast<std::uint32_t>(s.bitbltbuf >> 56) & 0x3Fu, static_cast<std::uint32_t>(s.trxpos >> 32) & 0x7FFu,
+                                              static_cast<std::uint32_t>(s.trxpos >> 48) & 0x7FFu, static_cast<std::uint32_t>(s.trxreg) & 0xFFFu,
+                                              static_cast<std::uint32_t>(s.trxreg >> 32) & 0xFFFu, false);
+#endif
+        }
+        else if ((value & 3u) == 2) { if (cpu_memory()) local_copy(); }
         else if ((value & 3u) == 1) g_transfer.active = true;
         break;
     case 0x54:
@@ -946,6 +991,7 @@ void signal(std::uint32_t reg, std::uint64_t value) {
         raise(1);
         break;
     case 0x61:
+        queue::note_finish();   // PS2_WAIT_STATS only
         // The GS only gets to FINISH after it has drawn what came before, so it must not be visible the
         // moment the DMA starts: ps2sdk's graph_wait_vsync writes CSR back right after starting the DMA,
         // and a FINISH that is already set would be wiped before draw_wait_finish ever sees it.
@@ -1074,6 +1120,334 @@ void write_image(const std::uint8_t *data, std::uint32_t qwords) { feed_image(da
 
 std::atomic<std::uint32_t> g_downloads{0};
 
+// The depth round trip (issue #122). Digital Devil Saga reads its whole depth buffer back every frame and later
+// writes the same bytes back, never looking at them on the EE; waiting for the drawing thread for that was half of its emulation
+// thread's time. Here such a download does not wait: the drawing thread copies the depth (every sample) where the download stands in
+// the drawing order, and main memory is left as it was under a page guard. Exact for every game, because no one sees the missing bytes:
+//  - any touch of the guarded pages (a load or store of the game, a DMA, the IOP, a save state; any thread, any code) stops in the
+//    guard handler, which waits for the real bytes, writes them and drops the guard, before the access goes on;
+//  - a GIF upload whose data are exactly those bytes (same address, same length, still guarded, so unchanged since the download) is
+//    sent as a ticket; the drawing thread puts the saved depth back when that upload is the download's rectangle and format and has
+//    had no data yet, and otherwise uploads the real bytes, read from the copy.
+// Only rectangles that are whole pages of PSMZ32, PSMZ16 or PSMZ16S, downloaded in one piece into main memory, on the compute path,
+// where page guards exist (Windows). Off by default until a game that does depth round trips confirms it: PS2_DEPTH_TRIP=1 turns it on (otherwise every depth download waits, as before); PS2_DEPTH_TRIP_LOG=1
+// prints what it did once in a while.
+namespace {
+namespace trip {
+#ifdef PS2_GPU
+constexpr std::uint32_t kSlots = gpu::kTripSlots;
+
+bool enabled() {
+    static const bool on = [] {
+        const char *v = std::getenv("PS2_DEPTH_TRIP");
+        return v && std::atoi(v) != 0;
+    }();
+    return on;
+}
+
+bool log_on() {
+    static const bool on = [] {
+        const char *v = std::getenv("PS2_DEPTH_TRIP_LOG");
+        return v && std::atoi(v) != 0;
+    }();
+    return on;
+}
+
+// The download's rectangle as whole pages: first byte and length in graphics memory (equal to the bytes the download gives).
+bool shape(std::uint64_t buf, std::uint64_t pos, std::uint64_t reg, std::uint32_t &first, std::uint32_t &bytes) {
+    const std::uint32_t sbp = static_cast<std::uint32_t>(buf) & 0x3FFFu, sbw = static_cast<std::uint32_t>(buf >> 16) & 0x3Fu;
+    const std::uint32_t spsm = static_cast<std::uint32_t>(buf >> 24) & 0x3Fu;
+    const std::uint32_t ssax = static_cast<std::uint32_t>(pos) & 0x7FFu, ssay = static_cast<std::uint32_t>(pos >> 16) & 0x7FFu;
+    const std::uint32_t rrw = static_cast<std::uint32_t>(reg) & 0xFFFu, rrh = static_cast<std::uint32_t>(reg >> 32) & 0xFFFu;
+    if (spsm != PSMZ32 && spsm != PSMZ16 && spsm != PSMZ16S) return false;
+    const std::uint32_t ph = spsm == PSMZ32 ? 32u : 64u;  // a page is 64 pixels wide in all three
+    if (!sbw || sbp % 32u || ssax || rrw != sbw * 64u || rrw > 2048 || !rrh || ssay % ph || rrh % ph || ssay + rrh > 2048) return false;
+    const std::uint64_t at = static_cast<std::uint64_t>(sbp) * 256 + static_cast<std::uint64_t>(ssay / ph) * sbw * 8192;
+    const std::uint64_t size = static_cast<std::uint64_t>(rrh / ph) * sbw * 8192;
+    if (at + size > kMemorySize) return false;
+    first = static_cast<std::uint32_t>(at);
+    bytes = static_cast<std::uint32_t>(size);
+    return true;
+}
+
+// What a download of this rectangle gives, read from g_memory (16- and 32-bit formats: the pixels one after another).
+void decode_rect(std::uint64_t buf, std::uint64_t pos, std::uint64_t reg, std::uint8_t *out, std::uint32_t bytes) {
+    const std::uint32_t sbp = static_cast<std::uint32_t>(buf) & 0x3FFFu, sbw = static_cast<std::uint32_t>(buf >> 16) & 0x3Fu;
+    const std::uint32_t spsm = static_cast<std::uint32_t>(buf >> 24) & 0x3Fu;
+    const std::uint32_t ssax = static_cast<std::uint32_t>(pos) & 0x7FFu, ssay = static_cast<std::uint32_t>(pos >> 16) & 0x7FFu;
+    const std::uint32_t rrw = static_cast<std::uint32_t>(reg) & 0xFFFu;
+    const std::uint32_t step = bits_per_pixel(spsm) / 8;
+    for (std::uint32_t i = 0; (i + 1) * step <= bytes; ++i) {
+        const std::uint32_t v = read_pixel(spsm, sbp, sbw, (ssax + i % rrw) & 0x7FFu, (ssay + i / rrw) & 0x7FFu);
+        std::memcpy(out + static_cast<std::size_t>(i) * step, &v, step);
+    }
+}
+
+struct Payload {
+    std::uint64_t buf, pos, reg;
+    std::uint32_t slot, id;
+};
+
+// The drawing thread's side, one per slot.
+struct Slot {
+    std::uint32_t id = 0;
+    bool saved = false, have_real = false;
+    std::uint64_t buf = 0, pos = 0, reg = 0;
+    std::uint32_t first = 0, bytes = 0;
+    std::vector<std::uint8_t> real;
+    std::atomic<std::uint32_t> wanted{0}, ready{0};
+};
+Slot g_slots[kSlots];
+std::atomic<std::uint32_t> g_wants{0};
+std::uint32_t g_served = 0;
+
+// The emulation side: downloads whose bytes are not in main memory yet.
+struct Armed {
+    bool on = false;
+    std::uint32_t id = 0;
+    std::uint8_t *lo = nullptr, *hi = nullptr;            // the bytes the download wrote
+    std::uint8_t *page_lo = nullptr, *page_hi = nullptr;  // the guarded pages around them
+};
+std::recursive_mutex g_mutex;
+Armed g_armed[kSlots];
+std::atomic<std::uint32_t> g_armed_count{0};
+std::uint32_t g_next_id = 0;
+
+struct Counts {
+    std::atomic<std::uint32_t> kept{0}, restored{0}, uploaded{0}, resolved{0}, touches{0};
+} g_counts;
+
+void report() {
+    if (!log_on()) return;
+    static std::atomic<std::uint32_t> last{0};
+    const std::uint32_t kept = g_counts.kept.load();
+    if (kept - last.load() < 300 && kept != 1) return;
+    last = kept;
+    std::fprintf(stderr, "[depth-trip] frame %llu: %u depth downloads not waited for, %u uploads put back from the copy, %u uploads from its bytes, %u times the game touched them first (%u guard stops)\n",
+                 static_cast<unsigned long long>(frame_count()), kept, g_counts.restored.load(), g_counts.uploaded.load(), g_counts.resolved.load(), g_counts.touches.load());
+}
+
+// Drawing thread: the real bytes of slot k, from its copy.
+void decode(std::uint32_t k) {
+    Slot &s = g_slots[k];
+    std::vector<std::uint8_t> pages(s.bytes), keep(g_memory + s.first, g_memory + s.first + s.bytes);
+    gpu::trip_read(k, s.bytes, pages.data());
+    std::memcpy(g_memory + s.first, pages.data(), s.bytes);
+    s.real.assign(s.bytes, 0);
+    decode_rect(s.buf, s.pos, s.reg, s.real.data(), s.bytes);
+    std::memcpy(g_memory + s.first, keep.data(), s.bytes);
+    s.have_real = true;
+}
+
+void serve(std::uint32_t k) {
+    Slot &s = g_slots[k];
+    const std::uint32_t want = s.wanted.load(std::memory_order_acquire);
+    if (!want || want != s.id || s.ready.load(std::memory_order_acquire) == want || !(s.saved || s.have_real)) return;
+    if (!s.have_real) decode(k);
+    s.ready.store(want, std::memory_order_release);
+    queue::notify(s.ready);
+}
+
+void serve_all() {
+    const std::uint32_t w = g_wants.load(std::memory_order_acquire);
+    if (w == g_served) return;
+    g_served = w;
+    for (std::uint32_t k = 0; k < kSlots; ++k) serve(k);
+}
+
+// Drawing thread, at the download's place in the drawing order.
+void on_download(const Payload &p, std::uint32_t qwords) {
+    Slot &s = g_slots[p.slot % kSlots];
+    s.id = p.id;
+    s.saved = s.have_real = false;
+    s.buf = p.buf, s.pos = p.pos, s.reg = p.reg;
+    if (!shape(p.buf, p.pos, p.reg, s.first, s.bytes)) s.bytes = qwords * 16;
+    const bool same = g_transfer.active && (g_state.trxdir & 3u) == 1 && g_state.bitbltbuf == p.buf && g_state.trxpos == p.pos && g_state.trxreg == p.reg &&
+                      g_transfer.x == 0 && g_transfer.y == 0 && s.bytes == qwords * 16;
+    if (same && gpu_on() && !cpu_raster() && gpu::trip_supported()) {
+        g_transfer_stale = false;  // the download started by download_source is not needed
+        gpu::trip_save(p.slot % kSlots, s.first, s.bytes);
+        s.saved = true;
+        g_transfer.active = false;
+    } else {  // not the transfer the emulation side saw (never expected): read it as kDownload does, and keep that
+        exact_download();
+        s.real.assign(static_cast<std::size_t>(qwords) * 16, 0);
+        render_read_image(s.real.data(), qwords);
+        s.have_real = true;
+    }
+    serve(p.slot % kSlots);
+}
+
+// Any thread but the drawing one: the real bytes of the trip in slot k, id; waits for the drawing thread to reach the download.
+std::vector<std::uint8_t> fetch(std::uint32_t k, std::uint32_t id) {
+    Slot &s = g_slots[k];
+    if (queue::role() == queue::Role::Render) {  // the drawing thread touched the memory itself: it cannot wait for itself
+        if (s.id == id && (s.saved || s.have_real)) {
+            if (!s.have_real) decode(k);
+            return s.real;
+        }
+        std::fprintf(stderr, "[depth-trip] the drawing thread touched a download it has not reached yet\n");
+        return {};
+    }
+    if (queue::role() == queue::Role::Vu) queue::outbox().flush();  // its held batch may hold the download
+    s.wanted.store(id, std::memory_order_release);
+    g_wants.fetch_add(1, std::memory_order_acq_rel);
+    queue::render().wake();
+    for (std::uint32_t r = s.ready.load(std::memory_order_acquire); r != id; r = s.ready.load(std::memory_order_acquire)) queue::wait(s.ready, r, queue::Wait::Download);
+    return s.real;
+}
+
+// Puts the real bytes of every armed trip into main memory and drops the guards. g_mutex held.
+void resolve_all() {
+    for (std::uint32_t k = 0; k < kSlots; ++k) {
+        Armed &a = g_armed[k];
+        if (!a.on) continue;
+        const std::vector<std::uint8_t> real = fetch(k, a.id);
+        queue::guard(a.page_lo, static_cast<std::size_t>(a.page_hi - a.page_lo), false);
+        if (real.size() == static_cast<std::size_t>(a.hi - a.lo)) std::memcpy(a.lo, real.data(), real.size());
+        a.on = false;
+        g_armed_count.fetch_sub(1);
+        g_counts.resolved.fetch_add(1);
+    }
+    report();
+}
+
+std::uint8_t *page_down(std::uint8_t *p) { return reinterpret_cast<std::uint8_t *>(reinterpret_cast<std::uintptr_t>(p) & ~(queue::guard_page() - 1)); }
+std::uint8_t *page_up(std::uint8_t *p) { return page_down(p + queue::guard_page() - 1); }
+
+bool on_fault(std::uintptr_t address) {
+    const std::uintptr_t ram = reinterpret_cast<std::uintptr_t>(g_ram);
+    if (address < ram || address >= ram + kRamSize) return false;
+    std::lock_guard lock(g_mutex);
+    g_counts.touches.fetch_add(1);
+    for (const Armed &a : g_armed)
+        if (a.on && address >= reinterpret_cast<std::uintptr_t>(a.page_lo) && address < reinterpret_cast<std::uintptr_t>(a.page_hi)) {
+            resolve_all();
+            return true;
+        }
+    // Nothing armed there (any more): another thread made it right meanwhile. Nothing else guards main memory, so open the page.
+    queue::guard(page_down(reinterpret_cast<std::uint8_t *>(address)), queue::guard_page(), false);
+    return true;
+}
+
+// Emulation side: any armed trip whose pages meet these bytes is made right first (a download into that memory).
+void touch(const std::uint8_t *data, std::size_t bytes) {
+    if (!g_armed_count.load(std::memory_order_acquire)) return;
+    std::lock_guard lock(g_mutex);
+    for (const Armed &a : g_armed)
+        if (a.on && a.page_lo < data + bytes && data < a.page_hi) {
+            resolve_all();
+            return;
+        }
+}
+
+// Emulation side, for a depth download: true when it was left to the drawing thread.
+bool arm(const DownloadKey &key, std::uint8_t *data, std::uint32_t qwords) {
+    const std::size_t bytes = static_cast<std::size_t>(qwords) * 16;
+    std::uint32_t first = 0, size = 0;
+    if (!enabled() || key.offset || !shape(key.buf, key.pos, key.reg, first, size) || size != bytes || !gpu::trip_supported()) return false;
+    std::uint8_t *lo = data, *hi = data + bytes, *page_lo = page_down(lo), *page_hi = page_up(hi);
+    if (page_lo < g_ram || page_hi > g_ram + kRamSize) return false;
+    static const bool handler = (queue::on_guard_fault(on_fault), true);
+    (void)handler;
+    std::lock_guard lock(g_mutex);
+    for (Armed &a : g_armed) {
+        if (!a.on || a.page_hi <= page_lo || page_hi <= a.page_lo) continue;
+        if (a.lo == lo && a.hi == hi) {  // the same bytes again: the new download overwrites all of them, so the old ones are never seen
+            a.on = false;
+            g_armed_count.fetch_sub(1);
+            continue;
+        }
+        resolve_all();
+        break;
+    }
+    std::uint32_t slot = kSlots;
+    for (std::uint32_t k = 0; k < kSlots && slot == kSlots; ++k)
+        if (!g_armed[k].on) slot = k;
+    if (slot == kSlots) {
+        resolve_all();
+        slot = 0;
+    }
+    if (!queue::guard(page_lo, static_cast<std::size_t>(page_hi - page_lo), true)) return false;
+    if (!++g_next_id) ++g_next_id;
+    g_armed[slot] = Armed{true, g_next_id, lo, hi, page_lo, page_hi};
+    g_armed_count.fetch_add(1);
+    const Payload p{key.buf, key.pos, key.reg, slot, g_next_id};
+    queue::post(queue::kDownloadTrip, qwords, 0, &p, sizeof p);
+    g_counts.kept.fetch_add(1);
+    report();
+    return true;
+}
+#else
+void serve_all() {}
+void touch(const std::uint8_t *, std::size_t) {}
+bool arm(const DownloadKey &, std::uint8_t *, std::uint32_t) { return false; }
+#endif
+}  // namespace trip
+}  // namespace
+
+bool trip_match(const std::uint8_t *data, std::uint32_t qwc, TripTicket &ticket) {
+#ifdef PS2_GPU
+    if (!trip::g_armed_count.load(std::memory_order_acquire)) return false;
+    std::lock_guard lock(trip::g_mutex);
+    for (std::uint32_t k = 0; k < trip::kSlots; ++k) {
+        const trip::Armed &a = trip::g_armed[k];
+        if (a.on && a.lo == data && a.hi == data + static_cast<std::size_t>(qwc) * 16) {
+            ticket = TripTicket{k, a.id};
+            return true;
+        }
+    }
+#else
+    (void)data, (void)qwc, (void)ticket;
+#endif
+    return false;
+}
+
+std::vector<std::uint8_t> trip_fetch(const TripTicket &ticket) {
+#ifdef PS2_GPU
+    return trip::fetch(ticket.slot % trip::kSlots, ticket.id);
+#else
+    (void)ticket;
+    return {};
+#endif
+}
+
+bool trip_restore(const TripTicket &ticket, std::uint32_t qwc) {
+#ifdef PS2_GPU
+    trip::Slot &s = trip::g_slots[ticket.slot % trip::kSlots];
+    if (s.id != ticket.id || !s.saved || static_cast<std::size_t>(qwc) * 16 != s.bytes) return false;
+    const std::uint64_t buf = g_state.bitbltbuf, pos = g_state.trxpos, reg = g_state.trxreg;
+    const bool same = g_transfer.active && (g_state.trxdir & 3u) == 0 && ((buf >> 32) & 0x3FFFu) == (s.buf & 0x3FFFu) && ((buf >> 48) & 0x3Fu) == ((s.buf >> 16) & 0x3Fu) &&
+                      ((buf >> 56) & 0x3Fu) == ((s.buf >> 24) & 0x3Fu) && ((pos >> 32) & 0x7FFu) == (s.pos & 0x7FFu) && ((pos >> 48) & 0x7FFu) == ((s.pos >> 16) & 0x7FFu) &&
+                      (reg & 0xFFFu) == (s.reg & 0xFFFu) && ((reg >> 32) & 0xFFFu) == ((s.reg >> 32) & 0xFFFu);
+    if (!same || !gpu::trip_restore(ticket.slot % trip::kSlots, s.first, s.bytes)) return false;
+    g_transfer.active = false;
+    if (shadow()) texrep::span_stale(s.first, static_cast<std::uint64_t>(s.first) + s.bytes);  // the GPU put its copy in: g_memory has not seen these bytes
+    trip::g_counts.restored.fetch_add(1);
+    return true;
+#else
+    (void)ticket, (void)qwc;
+    return false;
+#endif
+}
+
+const std::vector<std::uint8_t> &trip_bytes(const TripTicket &ticket) {
+    static const std::vector<std::uint8_t> none;
+#ifdef PS2_GPU
+    trip::Slot &s = trip::g_slots[ticket.slot % trip::kSlots];
+    if (s.id != ticket.id || !(s.saved || s.have_real)) {
+        std::fprintf(stderr, "[depth-trip] an upload ticket for a download the drawing thread does not have\n");
+        return none;
+    }
+    if (!s.have_real) trip::decode(ticket.slot % trip::kSlots);
+    trip::g_counts.uploaded.fetch_add(1);
+    return s.real;
+#else
+    (void)ticket;
+    return none;
+#endif
+}
+
 void read_image(std::uint8_t *data, std::uint32_t qwords) {
     if (!queue::active()) {
         render_read_image(data, qwords);
@@ -1083,6 +1457,9 @@ void read_image(std::uint8_t *data, std::uint32_t qwords) {
     key.qwords = qwords;
     g_shadow.offset += qwords * 16;
     const std::size_t bytes = static_cast<std::size_t>(qwords) * 16;
+    const std::uint32_t kind = static_cast<std::uint32_t>(key.buf >> 24) & 0x3Fu;
+    if ((kind == PSMZ32 || kind == PSMZ16 || kind == PSMZ16S) && trip::arm(key, data, qwords)) return;
+    trip::touch(data, bytes);  // a download into memory a depth trip still holds: that one is made right first
     // A depth buffer is always read as it is now: a game that reads its depth and writes it back (Digital Devil Saga does it in
     // every frame) would otherwise put the depth of the frame before back and draw against it (lights that are tested against
     // the ceiling go missing while the camera moves).
@@ -1102,7 +1479,7 @@ void read_image(std::uint8_t *data, std::uint32_t qwords) {
     const std::uint32_t seen = g_downloads.load();
     const std::uintptr_t target = reinterpret_cast<std::uintptr_t>(data);
     queue::post(queue::kDownload, qwords, 0, &target, sizeof target);
-    while (g_downloads.load() == seen) queue::wait(g_downloads, seen);
+    while (g_downloads.load() == seen) queue::wait(g_downloads, seen, queue::Wait::Download);
     remember(key, data, bytes);
 }
 
@@ -1234,11 +1611,20 @@ void vblank(bool start) {
     if (start) {
         g_odd_field = !g_odd_field;
         raise(8);
+#ifdef PS2_GPU
+        float camera[gpu::kCameraValues];
+        camera_projection(camera);
+        if (queue::active()) queue::post(queue::kVblank, static_cast<std::uint32_t>(frame_count()), 0, camera, sizeof camera);
+#else
         if (queue::active()) queue::post(queue::kVblank, static_cast<std::uint32_t>(frame_count()), 0, nullptr, 0);
+#endif
         else {
             trace::frame_start(frame_count());
 #ifdef PS2_GPU
-            if (gpu_on()) gpu::flush();
+            if (gpu_on()) {
+                gpu::camera(camera);
+                gpu::flush();
+            }
 #endif
         }
     }
@@ -1419,7 +1805,8 @@ void post_present() {
     const DisplayRegs regs = display_regs();
     queue::post(queue::kPresent, static_cast<std::uint32_t>(frame_count()), 0, &regs, sizeof regs);
     ++g_posted_presents;
-    for (std::uint32_t done = g_presented.load(); g_posted_presents - done > 2; done = g_presented.load()) queue::wait(g_presented, done);
+    queue::stats_vblank(static_cast<std::uint32_t>(frame_count()), g_posted_presents - g_presented.load());   // PS2_WAIT_STATS only
+    for (std::uint32_t done = g_presented.load(); g_posted_presents - done > 2; done = g_presented.load()) queue::wait(g_presented, done, queue::Wait::Present);
 }
 
 Rendered render_pending(const std::function<void(const DisplayRegs &)> &on_present, double budget_ms) {
@@ -1427,13 +1814,19 @@ Rendered render_pending(const std::function<void(const DisplayRegs &)> &on_prese
     queue::Header h;
     const std::uint8_t *payload = nullptr;
     const auto start = std::chrono::steady_clock::now();
+    struct BusyNote {   // PS2_WAIT_STATS only: how long the window thread works, for the share of its time
+        std::chrono::steady_clock::time_point from;
+        ~BusyNote() { if (queue::wait_stats()) queue::note_window_busy(static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - from).count())); }
+    } busy_note{start};
     // PS2_HITCH_LOG=<ms>: per picture, how long the window thread worked on each kind of message (wall clock and its own CPU time), and any
     // single message that took longer than the limit (docs/hitches.md). The picture's lines are printed when it is handed to the screen.
     static double busy[16] = {};
     static std::uint32_t messages[16] = {}, last_frame = 0;
     static double cpu_at_start = 0;
     const bool hitch_on = hitch::on();
+    trip::serve_all();
     for (std::uint32_t n = 1; queue::render().peek(h, payload); ++n) {
+        trip::serve_all();  // a thread that touched a depth download's memory waits for its bytes
         if (!(n & 7u) && std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count() > budget_ms) return Rendered::busy;
         bool presented = false;
         hitch::Clock::time_point step_start{};
@@ -1451,7 +1844,14 @@ Rendered render_pending(const std::function<void(const DisplayRegs &)> &on_prese
         case queue::kVblank:
             trace::frame_start(h.arg0);
 #ifdef PS2_GPU
-            if (gpu_on()) gpu::flush();
+            if (gpu_on()) {
+                if (h.bytes == sizeof(float) * gpu::kCameraValues) {
+                    float camera[gpu::kCameraValues];
+                    std::memcpy(camera, payload, sizeof camera);
+                    gpu::camera(camera);
+                }
+                gpu::flush();
+            }
 #endif
             break;
         case queue::kPresent: {
@@ -1470,6 +1870,14 @@ Rendered render_pending(const std::function<void(const DisplayRegs &)> &on_prese
             render_read_image(reinterpret_cast<std::uint8_t *>(target), h.arg0);
             g_downloads.fetch_add(1);
             queue::notify(g_downloads);
+            break;
+        }
+        case queue::kDownloadTrip: {
+#ifdef PS2_GPU
+            trip::Payload p;
+            std::memcpy(&p, payload, sizeof p);
+            trip::on_download(p, h.arg0);
+#endif
             break;
         }
         case queue::kDownloadAsync: {
@@ -1535,6 +1943,7 @@ std::uint64_t primitives_drawn() { return g_primitives; }
 void dump_region(const char *spec) {
 #ifdef PS2_GPU
     if (gpu_on() && !cpu_raster()) gpu::download(g_memory);
+    if (shadow()) texrep::exact(0, kMemorySize);
 #endif
     unsigned bp = 0, bw = 0, psm = 0, w = 0, h = 0;
     char path[256] = {};
@@ -1555,6 +1964,7 @@ void dump_region(const char *spec) {
 void dump_raw(const char *path) {
 #ifdef PS2_GPU
     if (gpu_on() && !cpu_raster()) gpu::download(g_memory);
+    if (shadow()) texrep::exact(0, kMemorySize);
 #endif
     std::uint64_t h = 1469598103934665603ull;
     for (std::uint32_t i = 0; i < kMemorySize; ++i) h = (h ^ g_memory[i]) * 1099511628211ull;
@@ -1633,6 +2043,7 @@ void render_state(ps2::state::Stream &s) {
 #ifdef PS2_GPU
     if (s.saving() && gpu_on()) {
         gpu::download(g_memory);
+        if (shadow()) texrep::exact(0, kMemorySize);
         gpu::read_state(vram, scale, clut);
     }
 #endif
@@ -1649,6 +2060,13 @@ void render_state(ps2::state::Stream &s) {
             scale = 1;
         }
         gpu::write_state(vram, scale, clut);
+        if (shadow()) {
+            // g_memory came out of the state (saved after a download, so it is the GPU's); the palette of a state saved in GPU mode is the GPU's `clut`,
+            // 512 slots in the layout of g_state.clut (CSM1 4-bit: (CSA & 15) * 16 + i, 8-bit: i, CSM2: CSA * 16 + i), while g_state.clut came from the
+            // pod and is as old as the last CPU-side load. A state with no GPU palette (a CPU-mode save) keeps g_state.clut, which is then the right one.
+            if (clut.size() >= 512) std::memcpy(g_state.clut, clut.data(), sizeof g_state.clut);
+            texrep::memory_loaded();
+        }
     }
 #endif
 }
@@ -1677,7 +2095,7 @@ void state(ps2::state::Stream &s) {
     const std::uint32_t seen = g_state_done.load();
     const std::uintptr_t target = reinterpret_cast<std::uintptr_t>(&s);
     queue::post(queue::kState, 0, 0, &target, sizeof target);
-    while (g_state_done.load() == seen) queue::wait(g_state_done, seen);
+    while (g_state_done.load() == seen) queue::wait(g_state_done, seen, queue::Wait::State);
     if (!g_state_error.empty()) throw std::runtime_error(g_state_error);
 }
 
