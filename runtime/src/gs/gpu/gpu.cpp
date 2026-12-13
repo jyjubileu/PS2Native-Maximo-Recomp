@@ -10,6 +10,7 @@
 #include "ps2/rexao.hpp"
 #include "ps2/system.hpp"
 #include "ps2/video.hpp"
+#include "../../ipu/ipu.hpp"
 
 #include <webgpu/webgpu.h>
 #ifndef __EMSCRIPTEN__
@@ -99,8 +100,13 @@ struct alignas(16) BlitParams {
     std::uint32_t align_source;
     std::uint32_t older, motion_history;
     std::uint32_t oldest, dual_history;
-    std::uint32_t padding[2]{};
+    float uv_y;  // vertical scale of the picture's UV around the middle: 1 normally, 0.75 for a 4:3 film zoomed into a 16:9 window
+    std::uint32_t padding{};
 };
+// How a film is shown in a 16:9 game (decided once per present; the same value serves present_again): 0 stretched, 1 4:3 with bars, 2 zoomed.
+std::atomic<unsigned> g_movie_mode{0};
+float present_aspect() { return ps2::widescreen() && g_movie_mode.load(std::memory_order_relaxed) != 1 ? 16.0f / 9.0f : 4.0f / 3.0f; }
+float present_uv_y() { return g_movie_mode.load(std::memory_order_relaxed) == 2 ? 0.75f : 1.0f; }
 // The overlay (overlay.hpp): the quick menu's panel, drawn over the game's picture in the present pass with alpha blending. Its pixels
 // sit in a storage buffer like everything else here (no texture: the same code on every backend and in the browser build).
 struct Overlay {
@@ -2345,7 +2351,7 @@ void submit(WGPUTextureView present_view = nullptr) {
         rd.colorAttachmentCount = 1;
         rd.colorAttachments = &color;
         const float w = static_cast<float>(g_surface_width), h = static_cast<float>(g_surface_height);
-        const float aspect = ps2::widescreen() ? 16.0f / 9.0f : 4.0f / 3.0f;
+        const float aspect = present_aspect();
         const float vw = std::min(w, h * aspect), vh = vw / aspect;
         const auto video = ps2::video_options();
         const auto mode = video & kVideoSMAA ? aa::Mode::smaa : video & kVideoFXAA ? aa::Mode::fxaa : aa::Mode::off;
@@ -4960,7 +4966,7 @@ bool attach_surface(const SurfaceTarget &target) {
     le[0].visibility = WGPUShaderStage_Fragment;
     le[0].buffer.type = WGPUBufferBindingType_ReadOnlyStorage;
     le[1].binding = 1;
-    le[1].visibility = WGPUShaderStage_Fragment;
+    le[1].visibility = WGPUShaderStage_Vertex | WGPUShaderStage_Fragment;  // the vertex stage reads uv_y (a zoomed film)
     le[1].buffer.type = WGPUBufferBindingType_Uniform;
     WGPUBindGroupLayoutDescriptor ld = WGPU_BIND_GROUP_LAYOUT_DESCRIPTOR_INIT;
     ld.entryCount = 2;
@@ -5173,11 +5179,14 @@ bool present(const DisplaySource &src, const DisplayRegs &regs) {
     const std::uint32_t param = display_params(src, current);
     push_display(src, current, param);
     const float sw = static_cast<float>(g_surface_width), sh = static_cast<float>(g_surface_height);
-    const float aspect = ps2::widescreen() ? 16.0f / 9.0f : 4.0f / 3.0f;
+    // a film (IPU) in a 16:9 game: stretched, 4:3 with bars or zoomed, by the F1 choice
+    g_movie_mode.store(ps2::widescreen() && ps2::ipu::movie_active() ? (video & kVideoMovieZoom ? 2u : video & kVideoMoviePillarbox ? 1u : 0u) : 0u,
+                       std::memory_order_relaxed);
+    const float aspect = present_aspect();
     const float vw = std::min(sw, sh * aspect), vh = vw / aspect;
     const BlitParams blit{src.width * g_scale, src.height * g_scale, current, previous, history ? 1u : 0u,
                           static_cast<std::uint32_t>(vw), static_cast<std::uint32_t>(vh), video,
-                          phase, align_source ? 1u : 0u, older, motion_history ? 1u : 0u, oldest, dual_history ? 1u : 0u};
+                          phase, align_source ? 1u : 0u, older, motion_history ? 1u : 0u, oldest, dual_history ? 1u : 0u, present_uv_y()};
     post::drain();  // the last picture is presented before this one's acquire
     post::g_blit = blit;  // written by the next submit before the frame's other writes
     post::g_blit_pending = true;
@@ -5376,8 +5385,10 @@ bool present_again() {
     // the same picture as the last present (its fields are still in the scratch buffer: the game draws nothing while it waits), with the
     // window's size and the picture look of now
     const float sw = static_cast<float>(g_surface_width), sh = static_cast<float>(g_surface_height);
-    const float aspect = ps2::widescreen() ? 16.0f / 9.0f : 4.0f / 3.0f;
+    const float aspect = present_aspect();  // the film state of the last present
     const float vw = std::min(sw, sh * aspect), vh = vw / aspect;
+    const float uv_y = present_uv_y();
+    wgpuQueueWriteBuffer(g_queue, g_blit_params, offsetof(BlitParams, uv_y), &uv_y, sizeof uv_y);
     const std::uint32_t tail[3] = {static_cast<std::uint32_t>(vw), static_cast<std::uint32_t>(vh), ps2::video_options()};
     wgpuQueueWriteBuffer(g_queue, g_blit_params, offsetof(BlitParams, out_width), tail, sizeof tail);
     WGPUSurfaceTexture st = WGPU_SURFACE_TEXTURE_INIT;

@@ -255,6 +255,20 @@ int settings_test(const std::string &path) {
         check(rexsettings::save(sharp_path, off, why) && rexsettings::load(sharp_path).sharp_reduction, "sharp_reduction = on survives saving and loading");
     }
     {
+        const auto fmv_path = path + "/fmv-aspect-roundtrip.ini";
+        using rexsettings::MovieAspect;
+        check(rexsettings::load(fmv_path).fmv_aspect == MovieAspect::pillarbox, "a profile without a choice shows films 4:3 with bars (default)");
+        auto fmv = rexsettings::Preferences{};
+        for (const auto mode : {MovieAspect::stretch, MovieAspect::zoom, MovieAspect::pillarbox}) {
+            fmv.fmv_aspect = mode;
+            check(rexsettings::save(fmv_path, fmv, why) && rexsettings::load(fmv_path).fmv_aspect == mode, "fmv_aspect survives saving and loading");
+        }
+        std::ofstream(ps2::os::path(fmv_path)) << "fmv_aspect = zoom\n";
+        check(rexsettings::load(fmv_path).fmv_aspect == MovieAspect::zoom, "fmv_aspect = zoom is read");
+        std::ofstream(ps2::os::path(fmv_path)) << "fmv_aspect = banana\n";
+        check(rexsettings::load(fmv_path).fmv_aspect == MovieAspect::pillarbox, "an unknown fmv_aspect falls back to the default");
+    }
+    {
         const auto ao_path = path + "/ao-roundtrip.ini";
         const auto none = rexsettings::load(ao_path);
         check(none.ao_mode == ps2::rexao::Mode::off && none.ao_intensity == ps2::rexao::Settings{}.intensity, "a profile without a choice leaves ReX Lighting off");

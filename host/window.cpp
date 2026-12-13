@@ -141,6 +141,8 @@ void apply_video_options() {
     }
     if (g_settings.area_reduction) options |= ps2::kVideoAreaReduction;
     if (sharp_reduction_on(g_settings)) options |= ps2::kVideoSharpReduction;
+    if (g_settings.fmv_aspect == rexsettings::MovieAspect::pillarbox) options |= ps2::kVideoMoviePillarbox;
+    if (g_settings.fmv_aspect == rexsettings::MovieAspect::zoom) options |= ps2::kVideoMovieZoom;
     using rexsettings::AntiAliasing;
     if (g_settings.anti_aliasing == AntiAliasing::fxaa) options |= ps2::kVideoFXAA;
     if (g_settings.anti_aliasing == AntiAliasing::smaa) options |= ps2::kVideoSMAA;
@@ -1262,6 +1264,7 @@ quickmenu::View menu_view(int w, int h) {
         constexpr const char *kLooks[] = {"Nítida", "Nítida + contornos", "Suave", "Suave + contornos", "Realçada", "Realçada + contornos"};
         constexpr const char *kFilters[] = {"Suave", "Nítido", "Mais nítido"};
         constexpr const char *kAntiAliasing[] = {"Desligado", "FXAA", "SMAA 1x"};
+        constexpr const char *kMovieAspects[] = {"Esticar", "4:3 com faixas", "4:3 com zoom"};
         const bool gpu = gpu_choices();
 #ifdef PS2_GPU
         const bool change_renderer = !g_renderer_locked;
@@ -1320,6 +1323,9 @@ quickmenu::View menu_view(int w, int h) {
              true, g_gpu_present},
             {Command::none, "Saída", std::to_string(w) + " x " + std::to_string(h), "Redimensione a janela para ajustar a saída.", false, false},
             aspect_row(),
+            {Command::fmv_aspect, "Vídeos em 16:9", kMovieAspects[static_cast<int>(g_draft.fmv_aspect)],
+             g_gpu_present ? "Como as cenas pré-renderizadas (4:3) aparecem com o jogo em 16:9. Aplicação imediata."
+                           : "Disponível com apresentação WebGPU.", true, g_gpu_present},
         };
         {
             constexpr const char *kAoQualityLabels[] = {"Baixa", "Média", "Alta"};
@@ -1678,6 +1684,9 @@ void menu_command(quickmenu::Selection choice) {
     case Command::cas: g_draft.cas = !g_draft.cas; break;
     case Command::sharp_reduction: g_draft.sharp_reduction = !g_draft.sharp_reduction; break;
     case Command::aspect: g_draft.aspect = g_draft.aspect == 1 ? 0 : 1; break;
+    case Command::fmv_aspect:
+        g_draft.fmv_aspect = static_cast<rexsettings::MovieAspect>((static_cast<int>(g_draft.fmv_aspect) + step + 3) % 3);
+        break;
     case Command::cas_strength: g_draft.cas_strength = std::clamp(g_draft.cas_strength + 5 * step, 0, 100); break;
     case Command::ao_mode:
         g_draft.ao_mode = g_draft.ao_mode == ps2::rexao::Mode::off ? ps2::rexao::Mode::ssao : ps2::rexao::Mode::off;

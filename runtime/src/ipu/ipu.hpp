@@ -17,5 +17,7 @@ void write_fifo(const std::uint8_t *qword);
 void read_fifo(std::uint8_t *qword);
 void dma_started(int channel);
 void stats();
+// A film is playing: the IPU decoded a picture (IDEC / BDEC) in the last 10 frames. Any thread.
+bool movie_active();
 
 }

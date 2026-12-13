@@ -15,6 +15,7 @@ namespace rexsettings {
 enum class Renderer { automatic, d3d12, vulkan, cpu };
 enum class Sync { automatic, fifo, immediate };
 enum class AntiAliasing { off, fxaa, smaa };
+enum class MovieAspect { stretch, pillarbox, zoom };  // films (IPU) in a 16:9 game
 enum class WeaponSwitch { original, radial, dpad };
 
 constexpr int kLeftTrigger = SDL_CONTROLLER_BUTTON_MAX, kRightTrigger = kLeftTrigger + 1;
@@ -53,6 +54,7 @@ struct Preferences {
     int cas_strength = 30;
     bool area_reduction = false;
     bool sharp_reduction = true;  // stage 11B: sharpen a reduced picture with the sharp look (F1: "Nitidez na redução")
+    MovieAspect fmv_aspect = MovieAspect::pillarbox;  // F1: "Vídeos em 16:9"
     // ReX Lighting (experimental SSAO from the game's depth); defaults come from ps2::rexao::Settings (off).
     ps2::rexao::Mode ao_mode = ps2::rexao::Settings{}.mode;
     ps2::rexao::Quality ao_quality = ps2::rexao::Settings{}.quality;

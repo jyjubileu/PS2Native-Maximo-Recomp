@@ -25,6 +25,10 @@ inline constexpr std::uint32_t kVideoSMAA = 1u << 9;
 inline constexpr unsigned kVideoCasShift = 10;
 inline constexpr std::uint32_t kVideoCasMask = 127u << kVideoCasShift;
 inline constexpr std::uint32_t kVideoSharpReduction = 1u << 17;
+// bits 18 and 19: a film (IPU picture) in a 16:9 game is shown 4:3 with side bars (18) or 4:3 zoomed to the width (19, cuts the top and bottom
+// eighth); with neither the film is stretched. Zoom wins over bars.
+inline constexpr std::uint32_t kVideoMoviePillarbox = 1u << 18;
+inline constexpr std::uint32_t kVideoMovieZoom = 1u << 19;
 void set_video_options(std::uint32_t options);
 std::uint32_t video_options();
 }

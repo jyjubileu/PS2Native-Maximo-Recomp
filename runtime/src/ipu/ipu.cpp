@@ -9,6 +9,7 @@
 #include "ps2/system.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -30,6 +31,7 @@ struct BadCode {};
 
 constexpr std::uint32_t kEcd = 0x4000u, kScd = 0x8000u, kReset = 0x40000000u;
 constexpr std::size_t kFifoBytes = 128;
+std::atomic<std::uint64_t> g_last_picture_frame{0};  // frames_run() + 1 of the last IDEC / BDEC; 0 = none yet
 
 constexpr std::uint8_t kDefaultIntra[64] = {
     8,  16, 19, 22, 26, 27, 29, 34, 16, 16, 22, 24, 27, 29, 34, 37, 19, 22, 26, 27, 29, 34, 34, 38, 22, 22, 26, 27, 29, 34, 37, 40,
@@ -875,6 +877,8 @@ void write32(std::uint32_t a, std::uint32_t v) {
         g_qsc = (v >> 16) & 0x1Fu;
         g_first = true;
         g_count = v & 0x7FFu;
+        // Only a film feeds the IPU pictures (IDEC / BDEC): the game's own 2D and 3D never decode MPEG.
+        if ((v >> 28) == kIdec || (v >> 28) == kBdec) g_last_picture_frame.store(ps2::frames_run() + 1, std::memory_order_relaxed);
         step();
         {
             static const char *trace = std::getenv("PS2_TRACE_IPU");
@@ -923,6 +927,15 @@ void read_fifo(std::uint8_t *qword) {
 }
 
 void dma_started(int) { step(); }
+
+bool movie_active() {
+    static std::atomic<bool> was{false};  // only to log the transitions; called once per picture
+    const std::uint64_t last = g_last_picture_frame.load(std::memory_order_relaxed), now = ps2::frames_run();
+    const bool on = last != 0 && now < last - 1 + 10;
+    if (was.exchange(on) != on)
+        std::fprintf(stderr, "[fmv] %s no quadro %llu\n", on ? "início" : "fim", static_cast<unsigned long long>(now));
+    return on;
+}
 
 void stats() {
     std::fprintf(stderr, "[ipu] commands:");
