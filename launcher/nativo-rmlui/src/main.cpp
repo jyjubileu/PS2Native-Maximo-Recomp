@@ -545,13 +545,13 @@ void pedir_fechar() {
 }
 // ---------- abas Gráficos, Controles e Mods (REX-NATIVE-03, B3; renderConfig do app.js da v0.3.2) ----------
 // Rótulos e opções vêm do catálogo: rot.<chave>, opt.<chave>.<valor> (ver rotulo_opcao), pad.<id> (direcionais e ajustes).
-const char* const GRAFICOS[] = {"aspect", "fullscreen", "sync", "renderer", "anti_aliasing", "cas", "sharp_reduction", "fps"};
+const char* const GRAFICOS[] = {"aspect", "fmv_aspect", "fullscreen", "sync", "renderer", "anti_aliasing", "cas", "sharp_reduction", "fps"};
 const char* const SO_F1[] = {"scale", "cas_strength", "look", "sharp_2d", "area_reduction"};  // ordem do ESQUEMA
 const std::pair<const char*, const char*> PAD[] = {  // texto vazio = rótulo do catálogo (pad.<id>)
     {"cross", "✕ Cross"}, {"circle", "○ Circle"}, {"square", "□ Square"}, {"triangle", "△ Triangle"}, {"l1", "L1"}, {"r1", "R1"},
     {"l2", "L2"}, {"r2", "R2"}, {"l3", "L3"}, {"r3", "R3"}, {"start", "Start"}, {"select", "Select"}, {"up", ""},
     {"down", ""}, {"left", ""}, {"right", ""}};
-const char* const PAD_AJUSTES[] = {"deadzone", "sensitivity", "rumble", "weapon_switch", "left_reference_gain",
+const char* const PAD_AJUSTES[] = {"deadzone", "sensitivity", "rumble", "weapon_switch",
                                    "invert_lx", "invert_ly", "invert_rx", "invert_ry"};bool g_config_montada = false;
 
 // ---------- aplicação do idioma do launcher (REX-NATIVE-13) ----------
@@ -649,6 +649,7 @@ void render_config() {
             if (ilegivel && desc < 0) s->Add(t("msg.valor_desconhecido"), DESCONHECIDO);
             if (!ilegivel && desc >= 0) s->Remove(desc);
             std::string x = ilegivel ? std::string(DESCONHECIDO) : val;
+            if (!ilegivel && k == "fmv_aspect" && x != "stretch" && x != "zoom") x = "pillarbox";  // ausente ou desconhecido = padrão
             if (x.empty()) x = k == "language" ? "english" : s->GetOption(0) ? s->GetOption(0)->GetAttribute<Rml::String>("value", "") : "";
             if (ilegivel && s->IsSelectBoxVisible()) s->CancelSelectBox();
             if (!s->IsSelectBoxVisible() && s->GetValue() != x) s->SetValue(x);
