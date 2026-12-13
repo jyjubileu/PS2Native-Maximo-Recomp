@@ -19,7 +19,6 @@ enum class WeaponSwitch { original, radial, dpad };
 
 constexpr int kLeftTrigger = SDL_CONTROLLER_BUTTON_MAX, kRightTrigger = kLeftTrigger + 1;
 constexpr int kPadButtons = 16;
-constexpr int kPcsx2StickGain = 133;
 
 struct Pad {
     // SDL inputs in the order of the PS2 pad bits.
@@ -33,7 +32,6 @@ struct Pad {
     WeaponSwitch weapon_switch = WeaponSwitch::original;
     int deadzone = 0;
     int sensitivity = 100;
-    bool left_reference_gain = false;
     std::array<bool, 4> invert{};  // LX, LY, RX, RY.
     bool rumble = true;
 };
@@ -80,5 +78,6 @@ bool assign_weapon_wheel(Pad &pad, int input, std::string &message);
 bool weapon_wheel_button(const Pad &pad, int input);
 bool assign_pad(Pad &pad, int bit, int input, std::string &message);
 std::uint8_t stick_value(int raw, const Pad &pad, int axis);
+void left_stick_values(int raw_x, int raw_y, const Pad &pad, std::uint8_t &x, std::uint8_t &y);
 
 }  // namespace rexsettings

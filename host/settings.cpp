@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <charconv>
+#include <cmath>
 #include <cstdio>
 #include <sstream>
 #include <string_view>
@@ -102,7 +103,10 @@ bool read_pad(Pad &pad, std::string_view key, std::string_view value) {
     if (key == "weapon_switch" || key == "l2_mode") return option(value, kWeaponSwitches, pad.weapon_switch);
     if (key == "deadzone") return number(value, 0, 40, pad.deadzone);
     if (key == "sensitivity") return number(value, 50, 150, pad.sensitivity);
-    if (key == "left_reference_gain") return flag(value, pad.left_reference_gain);
+    if (key == "left_reference_gain") {  // the 133% option before the square left stick; launcher 0.6.0 still writes it
+        bool ignored = false;
+        return flag(value, ignored);
+    }
     if (key == "rumble") return flag(value, pad.rumble);
     for (int i = 0; i < 4; ++i)
         if (key == kAxes[i]) return flag(value, pad.invert[i]);
@@ -272,7 +276,6 @@ bool save(const std::string &path, const Preferences &p, std::string &why) {
     out << "\n# Gamepad inputs after SDL's device mapping\n"
         << "pad.deadzone = " << p.pad.deadzone << '\n'
         << "pad.sensitivity = " << p.pad.sensitivity << '\n'
-        << "pad.left_reference_gain = " << (p.pad.left_reference_gain ? "on" : "off") << '\n'
         << "pad.rumble = " << (p.pad.rumble ? "on" : "off") << '\n'
         << "pad.weapon_switch = " << kWeaponSwitches[static_cast<int>(p.pad.weapon_switch)] << '\n';
     if (p.pad.weapon_wheel >= 0) out << "pad.weapon_wheel = " << p.pad.weapon_wheel << '\n';
@@ -355,7 +358,7 @@ bool assign_pad(Pad &pad, int bit, int input, std::string &message) {
 
 std::uint8_t stick_value(int raw, const Pad &pad, int axis) {
     if (pad.invert[axis]) raw = std::clamp(-raw, -32768, 32767);
-    const int sensitivity = axis < 2 && pad.left_reference_gain ? kPcsx2StickGain : pad.sensitivity;
+    const int sensitivity = pad.sensitivity;
     if (pad.deadzone || sensitivity != 100) {
         const int limit = raw < 0 ? 32768 : 32767;
         const int deadzone = limit * pad.deadzone / 100;
@@ -364,6 +367,28 @@ std::uint8_t stick_value(int raw, const Pad &pad, int axis) {
         raw = raw < 0 ? -scaled : scaled;
     }
     return static_cast<std::uint8_t>((raw + 32768) >> 8);
+}
+
+// The DualShock 2's left stick reaches the corners of its square; a pad with a round gate stops at 0.71 on each axis in a diagonal,
+// which the game reads as a partial push (Maximo walks slower on diagonals). Same direction, but the circle is stretched onto the
+// square: the distance from the middle becomes max(|x|, |y|). Dead zone and sensitivity act on that distance, not per axis.
+void left_stick_values(int raw_x, int raw_y, const Pad &pad, std::uint8_t &x, std::uint8_t &y) {
+    if (pad.invert[0]) raw_x = std::clamp(-raw_x, -32768, 32767);
+    if (pad.invert[1]) raw_y = std::clamp(-raw_y, -32768, 32767);
+    const auto unit = [](int raw) { return raw < 0 ? raw / 32768.0 : raw / 32767.0; };
+    const double ux = unit(raw_x), uy = unit(raw_y);
+    const double r = std::min(1.0, std::hypot(ux, uy));
+    const double deadzone = pad.deadzone / 100.0;
+    const int sensitivity = pad.sensitivity;
+    const double push = r <= deadzone ? 0.0 : std::min(1.0, (r - deadzone) / (1.0 - deadzone) * sensitivity / 100.0);
+    const double longest = std::max(std::abs(ux), std::abs(uy));
+    const auto byte = [&](double u) {
+        const double v = push > 0.0 ? u / longest * push : 0.0;
+        const long scaled = std::lround(v < 0 ? v * 32768.0 : v * 32767.0);
+        return static_cast<std::uint8_t>((std::clamp(scaled, -32768L, 32767L) + 32768) >> 8);
+    };
+    x = byte(ux);
+    y = byte(uy);
 }
 
 }  // namespace rexsettings

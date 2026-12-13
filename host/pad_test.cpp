@@ -398,33 +398,25 @@ int settings_test(const std::string &path) {
     send_key(SDL_SCANCODE_F2);
     check(ps2::video_options() & ps2::kVideoCurrentField, "F2 changes the filter without resetting field presentation");
 
-    send_key(SDL_SCANCODE_F1);
-    send_key(SDL_SCANCODE_TAB);
-    for (int i = 0; i < 9; ++i) send_key(SDL_SCANCODE_DOWN);
-    send_key(SDL_SCANCODE_RIGHT);  // left stick reference gain
-    send_key(SDL_SCANCODE_RETURN, KMOD_CTRL);
-    check(rexsettings::load(ini).pad.left_reference_gain, "left stick gain is persisted through the menu");
-
     struct Direction { int x, y, lx, ly; };
-    for (const auto c : {Direction{0, -32768, 128, 0}, Direction{23170, -23170, 248, 7},
-                         Direction{32767, 0, 255, 128}, Direction{23170, 23170, 248, 248},
-                         Direction{0, 32767, 128, 255}, Direction{-23170, 23170, 7, 248},
-                         Direction{-32768, 0, 0, 128}, Direction{-23170, -23170, 7, 7}}) {
+    for (const auto c : {Direction{0, -32768, 128, 0}, Direction{23170, -23170, 255, 0},
+                         Direction{32767, 0, 255, 128}, Direction{23170, 23170, 255, 255},
+                         Direction{0, 32767, 128, 255}, Direction{-23170, 23170, 0, 255},
+                         Direction{-32768, 0, 0, 128}, Direction{-23170, -23170, 0, 0}}) {
         axis(0, SDL_CONTROLLER_AXIS_LEFTX, c.x);
         axis(0, SDL_CONTROLLER_AXIS_LEFTY, c.y);
         const auto state = poll_state(0);
-        check(state[7] == c.lx && state[8] == c.ly, "reference gain at (%d, %d): SIO2 left stick %u %u", c.x, c.y, state[7], state[8]);
+        check(state[7] == c.lx && state[8] == c.ly, "square left stick at (%d, %d): SIO2 left stick %u %u", c.x, c.y, state[7], state[8]);
     }
     axis(0, SDL_CONTROLLER_AXIS_LEFTX, -22272);
     axis(0, SDL_CONTROLLER_AXIS_LEFTY, -24192);
     const auto northwest = poll_state(0);
-    check(northwest[7] == 12 && northwest[8] == 2, "the GameSir north-west example reaches 12, 2 at SIO2");
+    check(northwest[7] == 10 && northwest[8] == 0, "the GameSir north-west example reaches 10, 0 at SIO2 (square, same direction)");
     axis(0, SDL_CONTROLLER_AXIS_LEFTX, -8192);
     axis(0, SDL_CONTROLLER_AXIS_LEFTY, 0);
     axis(0, SDL_CONTROLLER_AXIS_RIGHTX, 16384);
     const auto partial = poll_state(0);
-    check(partial[7] == 85 && partial[8] == 128 && partial[5] == 192,
-          "partially deflected left input stays analog and right input retains the original gain");
+    check(partial[7] == 96 && partial[8] == 128 && partial[5] == 192, "partially deflected left and right input stay analog");
     axis(0, SDL_CONTROLLER_AXIS_LEFTX, 0);
     axis(0, SDL_CONTROLLER_AXIS_RIGHTX, 0);
 
@@ -434,8 +426,7 @@ int settings_test(const std::string &path) {
     send_key(SDL_SCANCODE_RETURN);
     send_key(SDL_SCANCODE_RETURN, KMOD_CTRL);
     const auto reset = rexsettings::load(ini);
-    check(!reset.current_field && !reset.pad.left_reference_gain && !(ps2::video_options() & ps2::kVideoCurrentField),
-          "Defaults clears the current-field override and the left-stick gain");
+    check(!reset.current_field && !(ps2::video_options() & ps2::kVideoCurrentField), "Defaults clears the current-field override");
     check(reset.dual_motion_fields && (ps2::video_options() & ps2::kVideoDualMotionFields), "Defaults selects dual-motion fields");
     std::ifstream file(ps2::os::path(legacy));
     check(std::string(std::istreambuf_iterator<char>(file), {}) == legacy_text, "legacy keys.ini remains unchanged");
@@ -573,6 +564,17 @@ int main(int argc, char **argv) {
         axis(0, s.sdl, 0);
         check(ok, "%-14s from full left/up to full right/down:%s (expected 00 40 80 C0 FF, the others stay 80)", s.name, seen.c_str());
     }
+    // A round gate onto the DualShock 2's square: full diagonals reach the corners, half a push stays half on both axes.
+    struct Diagonal { int x, y, lx, ly; };
+    for (const auto d : {Diagonal{23170, -23170, 0xFF, 0x00}, Diagonal{-23170, 23170, 0x00, 0xFF}, Diagonal{-23170, -23170, 0x00, 0x00},
+                         Diagonal{23170, 23170, 0xFF, 0xFF}, Diagonal{11585, 11585, 0xC0, 0xC0}, Diagonal{-22272, -24192, 0x0A, 0x00}}) {
+        axis(0, SDL_CONTROLLER_AXIS_LEFTX, d.x);
+        axis(0, SDL_CONTROLLER_AXIS_LEFTY, d.y);
+        const auto a = poll_state(0);
+        check(a[7] == d.lx && a[8] == d.ly, "left stick diagonal (%d, %d): %02X %02X (expected %02X %02X)", d.x, d.y, a[7], a[8], d.lx, d.ly);
+    }
+    axis(0, SDL_CONTROLLER_AXIS_LEFTX, 0);
+    axis(0, SDL_CONTROLLER_AXIS_LEFTY, 0);
 
     std::printf("rumble\n");
     {

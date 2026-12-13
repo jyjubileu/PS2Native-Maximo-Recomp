@@ -813,10 +813,10 @@ void show_key_card(const char *why) {
 #endif
 }
 
-// A stick pushed by keys: all the way in a direction; two keys make a diagonal that is as far from the middle as a straight push
-// (not 1.4 times as far, which the game would take as a push past the stick's circle).
-void push_stick(int dx, int dy, std::uint8_t &x, std::uint8_t &y) {
-    const bool diagonal = dx != 0 && dy != 0;
+// A stick pushed by keys: all the way in a direction. Two keys make a diagonal in the corner, as a DualShock 2's left stick does
+// (corners = true, see rexsettings::left_stick_values), or on the circle, as far from the middle as a straight push.
+void push_stick(int dx, int dy, std::uint8_t &x, std::uint8_t &y, bool corners = false) {
+    const bool diagonal = !corners && dx != 0 && dy != 0;
     if (dx) x = diagonal ? static_cast<std::uint8_t>(0x80 + dx * 90) : (dx < 0 ? 0x00 : 0xFF);
     if (dy) y = diagonal ? static_cast<std::uint8_t>(0x80 + dy * 90) : (dy < 0 ? 0x00 : 0xFF);
 }
@@ -886,7 +886,7 @@ void read_keyboard(std::uint16_t &pressed, std::uint8_t &lx, std::uint8_t &ly, s
     const int ldy = (any(keymap::LeftDown) ? 1 : 0) - (any(keymap::LeftUp) ? 1 : 0);
     const int rdx = (any(keymap::RightRight) ? 1 : 0) - (any(keymap::RightLeft) ? 1 : 0);
     const int rdy = (any(keymap::RightDown) ? 1 : 0) - (any(keymap::RightUp) ? 1 : 0);
-    push_stick(ldx, ldy, lx, ly);
+    push_stick(ldx, ldy, lx, ly, true);
     push_stick(rdx, rdy, rx, ry);
     if ((ldx || ldy) && !g_menu.is_open() && !g_block_input[0] && !g_focus_suspended) {
         g_last_dx = ldx;
@@ -1003,7 +1003,11 @@ void poll_port(int port) {
                 }
             }
             std::uint8_t *axes[] = {&lx, &ly, &rx, &ry};
-            for (int a = 0; a < 4; ++a) {
+            const bool left_free = lx == 0x80 && ly == 0x80;  // the keys push nothing on the left stick
+            if (left_free)  // both axes together, onto the DualShock 2's square
+                rexsettings::left_stick_values(SDL_GameControllerGetAxis(pad, SDL_CONTROLLER_AXIS_LEFTX),
+                                               SDL_GameControllerGetAxis(pad, SDL_CONTROLLER_AXIS_LEFTY), g_settings.pad, lx, ly);
+            for (int a = left_free ? 2 : 0; a < 4; ++a) {
                 if (*axes[a] != 0x80) continue;
                 const auto raw = SDL_GameControllerGetAxis(pad, static_cast<SDL_GameControllerAxis>(SDL_CONTROLLER_AXIS_LEFTX + a));
                 *axes[a] = rexsettings::stick_value(raw, g_settings.pad, a);
@@ -1385,8 +1389,6 @@ quickmenu::View menu_view(int w, int h) {
             for (int axis = 0; axis < 4; ++axis)
                 v.rows.push_back({Command::invert, invert[axis], flag(g_draft.pad.invert[axis]), "Inverte o eixo indicado.", true, true, axis});
             v.rows.push_back({Command::rumble, "Vibração", flag(g_draft.pad.rumble), "Envia vibração a controles compatíveis com SDL.", true});
-            v.rows.push_back({Command::left_reference_gain, "Ganho esquerdo (PCSX2)", g_draft.pad.left_reference_gain ? "133%" : "Geral",
-                              "Escala de referência no esquerdo. Direito mantém o ganho geral.", true});
             for (int port = 0; port < 2; ++port) {
                 auto *pad = g_pads[port];
                 v.rows.push_back({Command::none, "Controle " + std::to_string(port + 1),
@@ -1727,7 +1729,6 @@ void menu_command(quickmenu::Selection choice) {
     case Command::sensitivity:
         g_draft.pad.sensitivity = std::clamp(g_draft.pad.sensitivity + 10 * step, 50, 150);
         break;
-    case Command::left_reference_gain: g_draft.pad.left_reference_gain = !g_draft.pad.left_reference_gain; break;
     case Command::invert: g_draft.pad.invert[choice.index] = !g_draft.pad.invert[choice.index]; break;
     case Command::rumble: g_draft.pad.rumble = !g_draft.pad.rumble; break;
     case Command::reset_keys:
@@ -2660,6 +2661,22 @@ void finish_audio() {
 
 void poll_input() { poll(); }
 
+// upstream 3816081: loading what earlier runs compiled (main.cpp) and the shader compile at the graphics start can take long; Windows
+// marks a window that takes no message for 5 s "not responding" and ends it with CFFFFFFF when clicked. The work runs on a helper
+// thread (the emulation's big stack) while this thread lets SDL queue the window's events; a close request waits for run_window.
+void while_window_answers(const std::function<void()> &work) {
+    std::atomic<bool> finished{false};
+    ps2::host::BigStackThread helper([&] {
+        work();
+        finished.store(true);
+    });
+    while (!finished.load()) {
+        SDL_PumpEvents();
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    }
+    helper.join();
+}
+
 bool open_window(bool fullscreen) {
     const std::string script = ps2::os::env("PS2_PAD_SCRIPT"), pad_log = ps2::os::env("PS2_PAD_LOG"), no_beep = ps2::os::env("PS2_NO_BEEP");
     g_beep_on = no_beep.empty() || no_beep == "0";
@@ -2891,7 +2908,13 @@ bool maximo::weapon_equipment_point(ps2::Cpu &cpu, std::uint32_t depth) {
 #endif
 
 int run_window(const std::function<int()> &emulate) {
+#ifdef _WIN32
+    // upstream 3f20af6: the shader compile at the graphics start (37 s with FXC on a weak PC) must not stop the window answering.
+    // wgpu's device, queue and pipelines may be made on any thread; the surface is still made below (attach_gpu), on this thread.
+    while_window_answers([] { ps2::init_graphics(); });
+#else
     ps2::init_graphics();
+#endif
     g_gpu_present = attach_gpu();
     std::fprintf(stderr, "[window] %s, GS %s %dx\n", g_gpu_present ? "presenting through WebGPU" : "presenting through SDL",
                  renderer_name(), std::string_view(renderer_name()) == "CPU" ? 1 : g_scale_now);
