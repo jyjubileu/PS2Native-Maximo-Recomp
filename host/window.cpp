@@ -2440,8 +2440,10 @@ void show_speed() {
     const double queued = queued_ms();
     char stretched[40] = "";  // "audio 62 ms" is the game's sound waiting; when it is played slower, by how much
     if (g_pipe && g_pipe->tempo() < 0.995) std::snprintf(stretched, sizeof stretched, ", stretched x%.1f", 1.0 / g_pipe->tempo());
-    std::snprintf(title, sizeof title, "ps2-native-recomp  %.1f fps  CPU %.0f%%  GPU %.0f%%  RAM %.0f MB  audio %.0f ms%s", static_cast<double>(frames) / seconds,
-                  (cpu - cpu_start) / seconds * 100.0, (gpu - gpu_start) / (seconds * 10.0), resident_mb(), queued, stretched);
+    // CPU as the Task Manager shows it (share of the whole machine), then the cores' worth the threads used together
+    const double cores = (cpu - cpu_start) / seconds;
+    std::snprintf(title, sizeof title, "ps2-native-recomp  %.1f fps  CPU %.0f%% (%.1f cores)  GPU %.0f%%  RAM %.0f MB  audio %.0f ms%s", static_cast<double>(frames) / seconds,
+                  cores * 100.0 / std::max(1u, std::thread::hardware_concurrency()), cores, (gpu - gpu_start) / (seconds * 10.0), resident_mb(), queued, stretched);
     g_speed_title = title;
     refresh_title();
     if (g_settings.fps && !g_menu.is_open()) {
