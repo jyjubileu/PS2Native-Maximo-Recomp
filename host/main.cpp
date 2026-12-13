@@ -10,6 +10,7 @@
 #include "big_stack_thread.hpp"
 #ifdef PS2_WINDOW
 #include "window.hpp"
+#include "maximo_menu_mouse.hpp"
 #endif
 #ifdef PS2_PROFILE
 #include "profile.hpp"
@@ -905,6 +906,8 @@ int main(int argc, char **argv) {
 #endif
     };
 #ifdef PS2_WINDOW
+    // PS2_MENU_MOUSE_SCRIPT drives the menu mouse in a headless run too (a window run installs it in run_window)
+    if (!window && !ps2::os::env("PS2_MENU_MOUSE_SCRIPT").empty()) maximo::MenuMouse::install();
     if (window) {
         log_machine();
         return run_window(emulate);

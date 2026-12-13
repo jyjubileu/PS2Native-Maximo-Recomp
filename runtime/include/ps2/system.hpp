@@ -61,6 +61,8 @@ struct Options {
     std::vector<AxisPress> axis_presses;
     std::vector<Patch> patches;
     std::function<void()> on_vblank;
+    // Optional buttons added to each port 1 poll on the emulation thread. Receives the original buttons and left-stick Y.
+    std::uint16_t (*port1_extra_buttons)(std::uint16_t, std::uint8_t) = nullptr;
     // Called about every 20 ms by the game's own thread while it waits for something long (a live translation, ee_live.cpp). Set by a window run
     // that has the game on the window thread (--frames-dir, PS2_ONE_THREAD): that thread must go on taking window messages, or Windows marks the
     // window "not responding" after 5 s and ends the program when the player closes it (no crash line: nothing crashed). Empty when the window has a thread of its own.

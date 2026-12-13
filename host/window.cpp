@@ -47,6 +47,7 @@
 
 #include "keymap.hpp"
 #include "maximo_weapons.hpp"
+#include "maximo_menu_mouse.hpp"
 #include "quickmenu.hpp"
 #include "settings.hpp"
 #include "ps2/crash.hpp"
@@ -199,6 +200,8 @@ bool g_beep_on = true;
 // nothing until its buttons are all let go (the Enter or Cross that chose "Resume" must not reach the game).
 quickmenu::Menu g_menu;
 maximo::WeaponWheel g_weapon_wheel;
+bool g_menu_mouse_enabled = false, g_menu_pointer = false;  // a recognized game menu is up: the mouse points and clicks instead of playing
+Uint32 g_menu_consumed_buttons = 0;  // mouse buttons pressed over a menu: the game does not see them until they are let go
 maximo::WheelView g_painted_wheel;
 constexpr int kWheelCapture = rexsettings::kPadButtons;
 bool g_wheel_keyboard = false;
@@ -617,7 +620,7 @@ void play_pad_script() {
 
 void apply_mouse_mode() {
     // a mouse that pushes a stick needs the pointer locked in the window, else it runs into the window's edge
-    const bool want = g_window && g_keys.mouse_stick != 0 && !g_menu.is_open() && (SDL_GetWindowFlags(g_window) & SDL_WINDOW_INPUT_FOCUS);
+    const bool want = g_window && g_keys.mouse_stick != 0 && !g_menu.is_open() && !g_menu_pointer && (SDL_GetWindowFlags(g_window) & SDL_WINDOW_INPUT_FOCUS);
     if ((SDL_GetRelativeMouseMode() == SDL_TRUE) != want) SDL_SetRelativeMouseMode(want ? SDL_TRUE : SDL_FALSE);
     g_mouse_sum_x = g_mouse_sum_y = 0;
     g_mouse_vx = g_mouse_vy = 0.0;
@@ -848,7 +851,7 @@ void read_keyboard(std::uint16_t &pressed, std::uint8_t &lx, std::uint8_t &ly, s
     // mouse buttons only count while the window is the one in front (a click on another window is not for the game)
     const bool focus = !g_window || (SDL_GetWindowFlags(g_window) & SDL_WINDOW_INPUT_FOCUS);
     if (!focus) return;
-    const Uint32 mouse = SDL_GetMouseState(nullptr, nullptr);
+    const Uint32 mouse = g_menu_pointer ? 0 : SDL_GetMouseState(nullptr, nullptr) & ~g_menu_consumed_buttons;
     const Uint32 now = SDL_GetTicks();
     const auto down = [&](int input) {
         if (selecting_weapon && input >= SDL_SCANCODE_RIGHT && input <= SDL_SCANCODE_UP) return false;
@@ -898,7 +901,7 @@ void read_keyboard(std::uint16_t &pressed, std::uint8_t &lx, std::uint8_t &ly, s
         const bool walking = ldx || ldy;
         push_stick(walking ? ldx : g_last_dx, walking ? ldy : g_last_dy, rx, ry);
     }
-    if (g_keys.mouse_stick) {
+    if (g_keys.mouse_stick && !g_menu_pointer) {
         std::uint8_t mx = 0x80, my = 0x80;
         mouse_stick_value(mx, my);
         std::uint8_t &sx = g_keys.mouse_stick == 1 ? lx : rx, &sy = g_keys.mouse_stick == 1 ? ly : ry;
@@ -1491,6 +1494,7 @@ void open_menu(const char *why) {
     g_draft.fullscreen = fullscreen();
     if (g_draft.aspect < 0 && ps2::widescreen()) g_draft.aspect = 1;  // the shape of this run, when it was not saved
     g_menu.open();
+    if (g_menu_mouse_enabled) maximo::menu_mouse().cancel();
     g_controls_page = ControlsPage::overview;
     g_quit_armed = false;
     g_key_capture = g_pad_capture = -1;
@@ -1784,6 +1788,49 @@ void menu_pointer(int &x, int &y) {
     window_pixels(pw, ph);
     x = x * pw / std::max(ww, 1);
     y = y * ph / std::max(wh, 1);
+}
+
+// the mouse over the game's own menus (host/maximo_menu_mouse.cpp): the pointer shows and clicks become pad pulses while one is up
+void refresh_menu_pointer() {
+    if (!g_menu_mouse_enabled) return;
+    const bool show = maximo::menu_mouse().active() && !g_focus_suspended && !g_menu.is_open() && g_card.state.load() == 0 &&
+                      (SDL_GetWindowFlags(g_window) & SDL_WINDOW_INPUT_FOCUS);
+    if (show == g_menu_pointer) return;
+    g_menu_pointer = show;
+    if (!show) maximo::menu_mouse().cancel();
+    if (!g_menu.is_open() && g_card.state.load() == 0) SDL_ShowCursor(show ? SDL_ENABLE : SDL_DISABLE);
+    apply_mouse_mode();
+}
+
+void post_menu_mouse(maximo::MenuMouse::Act act) {
+    int x = 0, y = 0, pw = 0, ph = 0;
+    menu_pointer(x, y);
+    window_pixels(pw, ph);
+    double fx = -1, fy = -1;
+    maximo::MenuMouse::to_frame(x, y, pw, ph, pw, ph, ps2::widescreen(), fx, fy);  // outside the menu box the point hits nothing
+    maximo::menu_mouse().post(act, fx, fy);
+}
+
+bool menu_mouse_event(const SDL_Event &e) {
+    if ((e.type == SDL_MOUSEBUTTONDOWN || e.type == SDL_MOUSEBUTTONUP) && (e.button.button == 0 || e.button.button > 32)) return false;
+    if (e.type == SDL_MOUSEBUTTONUP) {
+        const auto bit = Uint32{1} << (e.button.button - 1);
+        const bool consumed = (g_menu_consumed_buttons & bit) != 0;
+        g_menu_consumed_buttons &= ~bit;
+        return consumed || g_menu_pointer;
+    }
+    if (!g_menu_pointer) return false;
+    if (e.type == SDL_MOUSEBUTTONDOWN) {
+        if (e.button.windowID != SDL_GetWindowID(g_window)) return false;
+        g_menu_consumed_buttons |= Uint32{1} << (e.button.button - 1);
+        if (e.button.button == SDL_BUTTON_LEFT) post_menu_mouse(maximo::MenuMouse::Act::left);
+        else if (e.button.button == SDL_BUTTON_RIGHT) post_menu_mouse(maximo::MenuMouse::Act::right);
+        return true;
+    }
+    if (e.type == SDL_MOUSEMOTION) post_menu_mouse(maximo::MenuMouse::Act::move);
+    else if (e.type == SDL_MOUSEWHEEL && e.wheel.y != 0)
+        post_menu_mouse(e.wheel.y > 0 ? maximo::MenuMouse::Act::wheel_up : maximo::MenuMouse::Act::wheel_down);
+    return e.type == SDL_MOUSEMOTION || e.type == SDL_MOUSEWHEEL;
 }
 
 bool menu_event(const SDL_Event &e) {
@@ -2117,6 +2164,7 @@ void poll() {
     if (!g_script.empty()) play_pad_script();
     ps2::quick_watchdog();
     take_key_card_answer();
+    refresh_menu_pointer();
     SDL_Event e;
     while (timed_poll_event(e)) {
         window_stage("handling a window event");
@@ -2127,7 +2175,7 @@ void poll() {
             close_menu("the window was closed");  // a game that waits for the menu must go on to see the halt
         }
         remember_l2_event(e);
-        if (menu_event(e) || weapon_wheel_event(e)) continue;
+        if (menu_event(e) || weapon_wheel_event(e) || (g_menu_mouse_enabled && menu_mouse_event(e))) continue;
         if (e.type == SDL_KEYDOWN && e.key.keysym.scancode == SDL_SCANCODE_F11 && !e.key.repeat) toggle_fullscreen();
         // F1 the quick menu (menu_event), F5 quick save, F8 quick load, F9 "something is wrong here" (the game's own buttons: keys.ini,
         // host/keymap.cpp); a help key of the player's own shows the key card at once
@@ -2136,7 +2184,10 @@ void poll() {
                 show_key_card((std::string("key ") + SDL_GetScancodeName(e.key.keysym.scancode) + " went down").c_str());
             if (e.key.keysym.scancode == SDL_SCANCODE_F2) cycle_look();
             if (e.key.keysym.scancode == SDL_SCANCODE_F5) ps2::quick_request(ps2::QuickKey::save);
-            else if (e.key.keysym.scancode == SDL_SCANCODE_F8) ps2::quick_request(ps2::QuickKey::load);
+            else if (e.key.keysym.scancode == SDL_SCANCODE_F8) {
+                if (g_menu_mouse_enabled) maximo::menu_mouse().cancel();
+                ps2::quick_request(ps2::QuickKey::load);
+            }
             else if (e.key.keysym.scancode == SDL_SCANCODE_F9) ps2::quick_request(ps2::QuickKey::report);
         }
         if (e.type == SDL_WINDOWEVENT && e.window.event == SDL_WINDOWEVENT_SIZE_CHANGED && g_gpu_present) {
@@ -2156,6 +2207,7 @@ void poll() {
                 g_focus_gained_ticks = SDL_GetTicks();
                 reload_keys_if_changed();
             }
+            refresh_menu_pointer();
             apply_mouse_mode();
         }
         if (e.type == SDL_MOUSEMOTION && g_keys.mouse_stick) {
@@ -2183,6 +2235,8 @@ void poll() {
                          or_unknown(SDL_JoystickNameForIndex(e.jdevice.which)));
     }
     window_stage("reading the controllers");
+    if (g_menu_consumed_buttons && !g_menu_pointer) g_menu_consumed_buttons &= SDL_GetMouseState(nullptr, nullptr);
+    refresh_menu_pointer();
     const auto after_events = ps2::hitch::on() ? ps2::hitch::Clock::now() : ps2::hitch::Clock::time_point{};
     // Check for focus loss, cancellation and detach events before accepting a release.
     poll_l2_wheel();
@@ -2450,6 +2504,7 @@ FrameLog g_frame_log;
 
 void on_vblank() {
     g_weapon_wheel.frame();
+    if (g_menu_mouse_enabled) maximo::menu_mouse().observe();
     show_speed();
     poll();
     present();
@@ -2919,6 +2974,7 @@ int run_window(const std::function<int()> &emulate) {
     std::fprintf(stderr, "[window] %s, GS %s %dx\n", g_gpu_present ? "presenting through WebGPU" : "presenting through SDL",
                  renderer_name(), std::string_view(renderer_name()) == "CPU" ? 1 : g_scale_now);
     if (!g_gpu_present && !create_renderer()) return 1;
+    g_menu_mouse_enabled = maximo::MenuMouse::install();
     const bool threads = !std::getenv("PS2_ONE_THREAD") && !std::getenv("PS2_TIME") && ps2::g_options.frames_dir.empty();
     if (!threads) {
         ps2::g_options.on_vblank = on_vblank;
@@ -2934,6 +2990,7 @@ int run_window(const std::function<int()> &emulate) {
     }
     ps2::g_options.on_vblank = [] {
         g_weapon_wheel.frame();
+        if (g_menu_mouse_enabled) maximo::menu_mouse().observe();
         const auto t0 = WaitLog::Clock::now();
         ps2::post_present();
         const auto t1 = WaitLog::Clock::now();
