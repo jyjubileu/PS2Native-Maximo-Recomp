@@ -269,6 +269,20 @@ int settings_test(const std::string &path) {
         check(rexsettings::load(fmv_path).fmv_aspect == MovieAspect::pillarbox, "an unknown fmv_aspect falls back to the default");
     }
     {
+        const auto cam_path = path + "/camera-mode-roundtrip.ini";
+        using rexsettings::CameraMode;
+        check(rexsettings::load(cam_path).camera_mode == CameraMode::classic, "a profile without a choice keeps the classic camera (default)");
+        auto cam = rexsettings::Preferences{};
+        for (const auto mode : {CameraMode::modern, CameraMode::classic}) {
+            cam.camera_mode = mode;
+            check(rexsettings::save(cam_path, cam, why) && rexsettings::load(cam_path).camera_mode == mode, "camera_mode survives saving and loading");
+        }
+        std::ofstream(ps2::os::path(cam_path)) << "camera_mode = modern\n";
+        check(rexsettings::load(cam_path).camera_mode == CameraMode::modern, "camera_mode = modern is read");
+        std::ofstream(ps2::os::path(cam_path)) << "camera_mode = banana\n";
+        check(rexsettings::load(cam_path).camera_mode == CameraMode::classic, "an unknown camera_mode falls back to classic");
+    }
+    {
         const auto ao_path = path + "/ao-roundtrip.ini";
         const auto none = rexsettings::load(ao_path);
         check(none.ao_mode == ps2::rexao::Mode::off && none.ao_intensity == ps2::rexao::Settings{}.intensity, "a profile without a choice leaves ReX Lighting off");

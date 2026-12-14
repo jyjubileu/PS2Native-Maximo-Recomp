@@ -47,6 +47,7 @@
 
 #include "keymap.hpp"
 #include "maximo_weapons.hpp"
+#include "maximo_camera.hpp"
 #include "maximo_menu_mouse.hpp"
 #include "quickmenu.hpp"
 #include "settings.hpp"
@@ -148,6 +149,9 @@ void apply_video_options() {
     if (g_settings.anti_aliasing == AntiAliasing::smaa) options |= ps2::kVideoSMAA;
     if (g_settings.cas) options |= static_cast<std::uint32_t>(g_settings.cas_strength) << ps2::kVideoCasShift;
     ps2::set_video_options(options);
+    // PS2_CAMERA (modern|classic; anything else is classic) wins over the ini.
+    const std::string camera = ps2::os::env("PS2_CAMERA");
+    ps2::set_camera_modern(camera.empty() ? g_settings.camera_mode == rexsettings::CameraMode::modern : camera == "modern");
 }
 
 // ReX Lighting (experimental SSAO). REX_AO=0|1 and REX_AO_DEBUG=0|depth|ao win over ao_mode / ao_debug in rex-settings.ini
@@ -622,7 +626,7 @@ void play_pad_script() {
 
 void apply_mouse_mode() {
     // a mouse that pushes a stick needs the pointer locked in the window, else it runs into the window's edge
-    const bool want = g_window && g_keys.mouse_stick != 0 && !g_menu.is_open() && !g_menu_pointer && (SDL_GetWindowFlags(g_window) & SDL_WINDOW_INPUT_FOCUS);
+    const bool want = g_window && (g_keys.mouse_stick != 0 || maximo::camera::modern()) && !g_menu.is_open() && !g_menu_pointer && (SDL_GetWindowFlags(g_window) & SDL_WINDOW_INPUT_FOCUS);
     if ((SDL_GetRelativeMouseMode() == SDL_TRUE) != want) SDL_SetRelativeMouseMode(want ? SDL_TRUE : SDL_FALSE);
     g_mouse_sum_x = g_mouse_sum_y = 0;
     g_mouse_vx = g_mouse_vy = 0.0;
@@ -1398,6 +1402,8 @@ quickmenu::View menu_view(int w, int h) {
             for (int axis = 0; axis < 4; ++axis)
                 v.rows.push_back({Command::invert, invert[axis], flag(g_draft.pad.invert[axis]), "Inverte o eixo indicado.", true, true, axis});
             v.rows.push_back({Command::rumble, "Vibração", flag(g_draft.pad.rumble), "Envia vibração a controles compatíveis com SDL.", true});
+            v.rows.push_back({Command::camera_mode, "Câmera", g_draft.camera_mode == rexsettings::CameraMode::modern ? "Moderna" : "Clássica",
+                              "Moderna: o analógico direito e o mouse giram a câmera. Aplicação imediata.", true});
             for (int port = 0; port < 2; ++port) {
                 auto *pad = g_pads[port];
                 v.rows.push_back({Command::none, "Controle " + std::to_string(port + 1),
@@ -1733,6 +1739,9 @@ void menu_command(quickmenu::Selection choice) {
             for (int t = 0; t < 2; ++t)
                 g_trigger_capture_ready[port][t] = g_pads[port] && trigger_value(g_pads[port], rexsettings::kLeftTrigger + t) <= kTriggerThreshold;
         break;
+    case Command::camera_mode:
+        g_draft.camera_mode = g_draft.camera_mode == rexsettings::CameraMode::modern ? rexsettings::CameraMode::classic : rexsettings::CameraMode::modern;
+        break;
     case Command::weapon_switch:
         g_draft.pad.weapon_switch = static_cast<WeaponSwitch>((3 + static_cast<int>(g_draft.pad.weapon_switch) + step) % 3);
         break;
@@ -1801,6 +1810,11 @@ void menu_pointer(int &x, int &y) {
 
 // the mouse over the game's own menus (host/maximo_menu_mouse.cpp): the pointer shows and clicks become pad pulses while one is up
 void refresh_menu_pointer() {
+    static bool camera_was_modern = false;  // the F1 menu flips it: the pointer is captured in play with the modern camera
+    if (camera_was_modern != maximo::camera::modern()) {
+        camera_was_modern = !camera_was_modern;
+        apply_mouse_mode();
+    }
     if (!g_menu_mouse_enabled) return;
     const bool show = maximo::menu_mouse().active() && !g_focus_suspended && !g_menu.is_open() && g_card.state.load() == 0 &&
                       (SDL_GetWindowFlags(g_window) & SDL_WINDOW_INPUT_FOCUS);
@@ -2223,6 +2237,8 @@ void poll() {
             g_mouse_sum_x += e.motion.xrel;
             g_mouse_sum_y += e.motion.yrel;
         }
+        if (e.type == SDL_MOUSEMOTION && !g_keys.mouse_stick && SDL_GetRelativeMouseMode() == SDL_TRUE && !g_menu_pointer && !g_menu.is_open())
+            maximo::camera::mouse_motion(e.motion.xrel, e.motion.yrel);  // dropped by the hook when the camera is classic or a game menu is up
         if (e.type == SDL_MOUSEWHEEL) {
             // a turn of the wheel is a press of about a tenth of a second, which the game sees for a few frames
             (e.wheel.y > 0 ? g_wheel_up_until : g_wheel_down_until) = SDL_GetTicks() + 100;

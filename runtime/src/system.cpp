@@ -1,3 +1,6 @@
+#include <atomic>
+#include <cstdlib>
+#include <string_view>
 #include "dmac.hpp"
 #include "gs/gif.hpp"
 #include "vif.hpp"
@@ -591,6 +594,11 @@ bool request_state_operation(bool loading, const char *path, void (*complete)(bo
     return true;
 }
 
+namespace {
+std::atomic<bool> g_camera_modern{[] { const char *v = std::getenv("PS2_CAMERA"); return v && std::string_view(v) == "modern"; }()};
+}
+void set_camera_modern(bool modern) { g_camera_modern.store(modern, std::memory_order_relaxed); }
+bool camera_modern() { return g_camera_modern.load(std::memory_order_relaxed); }
 void set_video_options(std::uint32_t options) { g_video_options.store(options, std::memory_order_relaxed); }
 std::uint32_t video_options() { return g_video_options.load(std::memory_order_relaxed); }
 
@@ -677,10 +685,16 @@ bool save_state(const std::string &path) {
     }
 }
 
+namespace {
+std::atomic<std::uint32_t> g_state_loads{0};
+}
+std::uint32_t state_loads() { return g_state_loads.load(std::memory_order_relaxed); }
+
 bool load_state(const std::uint8_t *data, std::size_t size) {
     try {
         state::Reader r(data, size);
         machine_state(r);
+        g_state_loads.fetch_add(1, std::memory_order_relaxed);
         g_resumed = true;
         aspect_after_load();
         std::fprintf(stderr, "[state] loaded frame %llu\n", static_cast<unsigned long long>(g_frames));

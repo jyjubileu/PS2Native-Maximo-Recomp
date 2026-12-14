@@ -128,6 +128,7 @@ void halt(const std::string &reason);
 bool save_state(const std::string &path);
 bool load_state(const std::string &path);
 bool load_state(const std::uint8_t *data, std::size_t size);
+std::uint32_t state_loads();  // how many states were loaded so far (the modern camera drops its pitch when it changes)
 bool halted();
 const std::string &halt_reason();
 std::uint64_t frame_count();

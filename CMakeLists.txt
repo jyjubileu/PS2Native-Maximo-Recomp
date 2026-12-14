@@ -33,6 +33,12 @@ if(PS2_MAXIMO_HUD_ANCHOR AND NOT PS2_GENERATED)
     message(FATAL_ERROR "The HUD anchor needs generated Maximo PAL EE units")
 endif()
 
+# OFF for other games; scripts/build_maximo.py turns it on for every Maximo ReX build (cmake/maximo-camera.cmake). Classic mode runs unchanged.
+option(PS2_MAXIMO_CAMERA "Maximo ReX modern camera of SLES_517.59 PAL (third person pitch), hooks in the generated camera code" OFF)
+if(PS2_MAXIMO_CAMERA AND NOT PS2_GENERATED)
+    message(FATAL_ERROR "The modern camera needs generated Maximo PAL EE units")
+endif()
+
 # ps2run.exe with no DLL next to it (SDL2 and winpthread linked in): the single-file pack (scripts/extract_disc.py bundle). The normal Windows build
 # keeps SDL2.dll beside the program.
 option(PS2_WIN_STATIC "Link ps2run.exe fully static, for the single-file pack" OFF)
@@ -521,7 +527,12 @@ if(PS2_GENERATED)
     if(PS2_MAXIMO_HUD_ANCHOR)
         include(cmake/maximo-hud-anchor.cmake)
     endif()
+    if(PS2_MAXIMO_CAMERA)
+        include(cmake/maximo-camera.cmake)
+    endif()
     add_library(ps2game STATIC ${PS2_UNITS})
+    target_sources(ps2game PRIVATE host/maximo_camera.cpp)
+    target_include_directories(ps2game PRIVATE host)
     if(PS2_MAXIMO_MODERN_BOOT)
         target_sources(ps2game PRIVATE host/maximo_boot.cpp)
         target_include_directories(ps2game PRIVATE host)
