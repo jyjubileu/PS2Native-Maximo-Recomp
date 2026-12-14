@@ -137,6 +137,7 @@ bool read_option(Preferences &p, std::string_view key, std::string_view value) {
     if (key == "anti_aliasing") return option(value, kAntiAliasing, p.anti_aliasing);
     if (key == "fmv_aspect") return option(value, kMovieAspects, p.fmv_aspect);
     if (key == "camera_mode") return option(value, kCameraModes, p.camera_mode);
+    if (key == "texture_pack") return flag(value, p.texture_pack);
     if (key == "cas") return flag(value, p.cas);
     if (key == "cas_strength") {
         int percent = 0;
@@ -254,6 +255,7 @@ bool save(const std::string &path, const Preferences &p, std::string &why) {
         << "anti_aliasing = " << kAntiAliasing[static_cast<int>(p.anti_aliasing)] << '\n'
         << "fmv_aspect = " << kMovieAspects[static_cast<int>(p.fmv_aspect)] << '\n'
         << "camera_mode = " << kCameraModes[static_cast<int>(p.camera_mode)] << '\n'
+        << "texture_pack = " << (p.texture_pack ? "on" : "off") << '\n'
         << "cas = " << (p.cas ? "on" : "off") << '\n'
         << "cas_strength = " << p.cas_strength << '\n'
         << "area_reduction = " << (p.area_reduction ? "on" : "off") << '\n'

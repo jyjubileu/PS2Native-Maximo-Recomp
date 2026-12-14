@@ -255,6 +255,16 @@ int settings_test(const std::string &path) {
         check(rexsettings::save(sharp_path, off, why) && rexsettings::load(sharp_path).sharp_reduction, "sharp_reduction = on survives saving and loading");
     }
     {
+        const auto tex_path = path + "/texture-pack-roundtrip.ini";
+        check(!rexsettings::load(tex_path).texture_pack, "texture_pack is off by default");
+        std::ofstream(ps2::os::path(tex_path)) << "texture_pack = on\n";
+        check(rexsettings::load(tex_path).texture_pack, "texture_pack = on is read");
+        auto tex = rexsettings::load(tex_path);
+        check(rexsettings::save(tex_path, tex, why) && rexsettings::load(tex_path).texture_pack, "texture_pack survives saving and loading");
+        std::ofstream(ps2::os::path(tex_path)) << "texture_pack = banana\n";
+        check(!rexsettings::load(tex_path).texture_pack, "an unknown texture_pack falls back to off");
+    }
+    {
         const auto fmv_path = path + "/fmv-aspect-roundtrip.ini";
         using rexsettings::MovieAspect;
         check(rexsettings::load(fmv_path).fmv_aspect == MovieAspect::pillarbox, "a profile without a choice shows films 4:3 with bars (default)");

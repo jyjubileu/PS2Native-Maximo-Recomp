@@ -2780,6 +2780,16 @@ bool open_window(bool fullscreen) {
     if (g_keys_path.empty()) g_keys_path = ps2::quick_folder("keys.ini");  // next to the memory card, like the quick saves
     g_settings_path = ps2::quick_folder("rex-settings.ini");
     g_settings = rexsettings::load(g_settings_path);
+    if (g_settings.texture_pack && ps2::os::env("PS2_TEX_OVERRIDES").empty() && ps2::os::env("PS2_TEX_OVERRIDE_DIR").empty()) {
+        const std::string pack = ps2::os::utf8(ps2::os::path(g_settings_path).parent_path().parent_path() / "texturas");  // the ini is in <install>\saves
+        std::error_code error;
+        if (std::filesystem::is_directory(ps2::os::path(pack), error)) {
+            ps2::os::set_env("PS2_TEX_OVERRIDES", pack);
+            std::fprintf(stderr, "[texrep] texture_pack = on: %s\n", pack.c_str());
+        } else {
+            std::fprintf(stderr, "[texrep] texture_pack = on, but %s does not exist\n", pack.c_str());
+        }
+    }
     // The language of a modern boot build (host/maximo_boot.cpp): PS2_MAXIMO_LANGUAGE wins over rex-settings.ini.
     if (!g_settings.language.empty() && ps2::os::env("PS2_MAXIMO_LANGUAGE").empty()) ps2::os::set_env("PS2_MAXIMO_LANGUAGE", g_settings.language);
     g_current_field_forced = std::getenv("PS2_NO_DEINTERLACE") != nullptr;
