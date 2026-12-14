@@ -78,6 +78,17 @@ ini = pasta / "rex-settings.ini"
 ok(ini.read_bytes() == b"# Maximo Rex Settings\naspect = 4:3\n", "ausente: gravar() cria o arquivo com a chave")
 ok(not (pasta / "rex-settings.ini.launcher-bak").exists(), "ausente: sem .launcher-bak (não havia original)")
 
+# (3b) camera_mode (classic|modern): grava, lê de volta e recusa valor desconhecido
+configuracoes.gravar("camera_mode", "modern")
+ok(ini.read_bytes() == b"# Maximo Rex Settings\naspect = 4:3\ncamera_mode = modern\n", "camera_mode: gravar() acrescenta a chave")
+ok(configuracoes.ler()["valores"].get("camera_mode") == "modern", "camera_mode: ler() devolve modern")
+try:
+    configuracoes.gravar("camera_mode", "free")
+    ok(False, "camera_mode: valor desconhecido deveria ser recusado")
+except Exception:  # noqa: BLE001
+    ok(configuracoes.ler()["valores"].get("camera_mode") == "modern", "camera_mode: valor desconhecido recusado, arquivo intacto")
+ok(configuracoes.ler()["esquema"]["camera_mode"]["valores"] == ["classic", "modern"], "camera_mode: esquema classic|modern")
+
 # (4) ACL que nega a leitura (como no REX-NATIVE-04: icacls /deny R)
 pasta = BASE / "acl" / "saves"
 pasta.mkdir(parents=True)

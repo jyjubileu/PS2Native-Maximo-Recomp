@@ -545,7 +545,7 @@ void pedir_fechar() {
 }
 // ---------- abas Gráficos, Controles e Mods (REX-NATIVE-03, B3; renderConfig do app.js da v0.3.2) ----------
 // Rótulos e opções vêm do catálogo: rot.<chave>, opt.<chave>.<valor> (ver rotulo_opcao), pad.<id> (direcionais e ajustes).
-const char* const GRAFICOS[] = {"aspect", "fmv_aspect", "fullscreen", "texture_pack", "sync", "renderer", "anti_aliasing", "cas", "sharp_reduction", "fps"};
+const char* const GRAFICOS[] = {"aspect", "fmv_aspect", "camera_mode", "fullscreen", "texture_pack", "sync", "renderer", "anti_aliasing", "cas", "sharp_reduction", "fps"};
 const char* const SO_F1[] = {"scale", "cas_strength", "look", "sharp_2d", "area_reduction"};  // ordem do ESQUEMA
 const std::pair<const char*, const char*> PAD[] = {  // texto vazio = rótulo do catálogo (pad.<id>)
     {"cross", "✕ Cross"}, {"circle", "○ Circle"}, {"square", "□ Square"}, {"triangle", "△ Triangle"}, {"l1", "L1"}, {"r1", "R1"},
@@ -631,6 +631,7 @@ void render_config() {
             for (const auto& o : esq[k]["valores"].l)
                 r += "<option value=\"" + esc(o.str()) + "\">" + esc(rotulo_opcao(k, o.str())) + "</option>";
             r += "</select></div>";
+            if (std::string(k) == "camera_mode") r += "<div class=\"nota\">" + esc(t("ajuda.camera_mode")) + "</div>";
         }
         if (auto* e = el("g-editaveis")) e->SetInnerRML(r), g_config_montada = true;
     }
@@ -650,6 +651,7 @@ void render_config() {
             if (!ilegivel && desc >= 0) s->Remove(desc);
             std::string x = ilegivel ? std::string(DESCONHECIDO) : val;
             if (!ilegivel && k == "fmv_aspect" && x != "stretch" && x != "zoom") x = "pillarbox";  // ausente ou desconhecido = padrão
+            if (!ilegivel && k == "camera_mode" && x != "modern") x = "classic";  // ausente ou desconhecido = clássica
             if (x.empty()) x = k == "language" ? "english" : s->GetOption(0) ? s->GetOption(0)->GetAttribute<Rml::String>("value", "") : "";
             if (ilegivel && s->IsSelectBoxVisible()) s->CancelSelectBox();
             if (!s->IsSelectBoxVisible() && s->GetValue() != x) s->SetValue(x);

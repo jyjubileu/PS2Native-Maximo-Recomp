@@ -14,6 +14,7 @@ from . import execucao, idioma, preferencias
 ESQUEMA = {
     "aspect":          ("opcao", ["16:9", "4:3"], True),
     "fmv_aspect":      ("opcao", ["stretch", "pillarbox", "zoom"], True),
+    "camera_mode":     ("opcao", ["classic", "modern"], True),
     "fullscreen":      ("flag", ["on", "off"], True),
     "texture_pack":    ("flag", ["on", "off"], True),
     "sync":            ("opcao", ["auto", "fifo", "immediate"], True),

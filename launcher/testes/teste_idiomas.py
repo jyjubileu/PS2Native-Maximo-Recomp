@@ -117,7 +117,7 @@ montadas |= {"pad." + x for x in re.findall(r'"(\w+)"', re.search(r"PAD_AJUSTES\
 for d in set(re.findall(r'confirmar\("(\w+)"', cpp)):
     montadas |= {f"dlg.{d}.{x}" for x in ("titulo", "texto", "sim", "nao")}
 montadas |= {f"sit.{x}" for x in ("nao_instalado", "em_andamento", "instalada", "interrompida", "falhou", "desconhecida")}
-montadas |= {"opt.aspect.16:9", "opt.aspect.4:3", "opt.fmv_aspect.stretch", "opt.fmv_aspect.pillarbox", "opt.fmv_aspect.zoom", "opt.sync.auto", "opt.sync.fifo", "opt.sync.immediate", "opt.renderer.auto",
+montadas |= {"opt.aspect.16:9", "opt.aspect.4:3", "opt.fmv_aspect.stretch", "opt.fmv_aspect.pillarbox", "opt.fmv_aspect.zoom", "opt.camera_mode.classic", "opt.camera_mode.modern", "opt.sync.auto", "opt.sync.fifo", "opt.sync.immediate", "opt.renderer.auto",
              "opt.renderer.cpu", "opt.anti_aliasing.off"}
 ok(len(montadas) > 40 and montadas <= set(pt), f"chaves montadas por tabela ({len(montadas)}) existem: {sorted(montadas - set(pt))}")
 
