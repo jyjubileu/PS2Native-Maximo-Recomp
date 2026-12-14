@@ -89,6 +89,7 @@
  "rot.aspect": "Seitenverhältnis",
  "rot.fmv_aspect": "Videos in 16:9",
  "rot.fullscreen": "Vollbild",
+ "rot.texture_pack": "HD-Texturen (Ordner texturas)",
  "rot.sync": "Vertikale Synchr.",
  "rot.language": "Spielsprache",
  "rot.renderer": "Renderer",

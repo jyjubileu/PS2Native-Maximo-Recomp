@@ -89,6 +89,7 @@
  "rot.aspect": "Aspect ratio",
  "rot.fmv_aspect": "Videos in 16:9",
  "rot.fullscreen": "Fullscreen",
+ "rot.texture_pack": "HD textures (texturas folder)",
  "rot.sync": "Vertical sync",
  "rot.language": "Game language",
  "rot.renderer": "Renderer",

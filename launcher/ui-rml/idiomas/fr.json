@@ -89,6 +89,7 @@
  "rot.aspect": "Format d'image",
  "rot.fmv_aspect": "Vidéos en 16:9",
  "rot.fullscreen": "Plein écran",
+ "rot.texture_pack": "Textures HD (dossier texturas)",
  "rot.sync": "Synchronisation verticale",
  "rot.language": "Langue du jeu",
  "rot.renderer": "Moteur de rendu",

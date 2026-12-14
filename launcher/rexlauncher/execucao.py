@@ -62,6 +62,7 @@ def iniciar(simular: bool = False) -> dict:
         return {"simulado": True, "comando": cmd}
     (destino / "saves").mkdir(parents=True, exist_ok=True)
     (destino / "logs").mkdir(parents=True, exist_ok=True)
+    (destino / "texturas").mkdir(parents=True, exist_ok=True)
     _log = destino / "logs" / time.strftime("jogo-%Y%m%d-%H%M%S.log")
     with _log.open("w", encoding="utf-8") as f:
         f.write("# comando: " + subprocess.list2cmdline(cmd) + "\n")
