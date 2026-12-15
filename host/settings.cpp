@@ -1,5 +1,6 @@
 #include "settings.hpp"
 
+#include "f1_text.hpp"
 #include "ps2/os.hpp"
 
 #include <algorithm>
@@ -161,6 +162,12 @@ bool read_option(Preferences &p, std::string_view key, std::string_view value) {
         p.language = value;
         return true;
     }
+    if (key == "ui_language") {
+        const auto *end = std::end(f1text::kLanguageCodes);
+        if (std::find(std::begin(f1text::kLanguageCodes), end, value) == end) return false;
+        p.ui_language = value;
+        return true;
+    }
     if (key == "aspect") {
         if (value != "4:3" && value != "16:9") return false;
         p.aspect = value == "16:9" ? 1 : 0;
@@ -271,6 +278,7 @@ bool save(const std::string &path, const Preferences &p, std::string &why) {
         << "ao_temporal = " << (p.ao_temporal ? "on" : "off") << '\n'
         << "default_keys = " << (p.default_keys ? "on" : "off") << '\n';
     if (p.aspect >= 0) out << "aspect = " << (p.aspect ? "16:9" : "4:3") << '\n';
+    out << "ui_language = " << p.ui_language << '\n';
     if (!p.language.empty()) out << "language = " << p.language << '\n';
     if (std::any_of(p.keys.begin(), p.keys.end(), [](const auto &keys) { return keys.has_value(); })) {
         out << "\n# Keyboard overrides (SDL scancodes and mouse codes)\n";
@@ -317,10 +325,10 @@ std::string pad_input_name(int input) {
     case SDL_CONTROLLER_BUTTON_RIGHTSHOULDER: return "RB";
     case SDL_CONTROLLER_BUTTON_LEFTSTICK: return "L3";
     case SDL_CONTROLLER_BUTTON_RIGHTSTICK: return "R3";
-    case SDL_CONTROLLER_BUTTON_DPAD_UP: return "D-pad cima";
-    case SDL_CONTROLLER_BUTTON_DPAD_DOWN: return "D-pad baixo";
-    case SDL_CONTROLLER_BUTTON_DPAD_LEFT: return "D-pad esquerda";
-    case SDL_CONTROLLER_BUTTON_DPAD_RIGHT: return "D-pad direita";
+    case SDL_CONTROLLER_BUTTON_DPAD_UP: return f1text::tr("D-pad cima");
+    case SDL_CONTROLLER_BUTTON_DPAD_DOWN: return f1text::tr("D-pad baixo");
+    case SDL_CONTROLLER_BUTTON_DPAD_LEFT: return f1text::tr("D-pad esquerda");
+    case SDL_CONTROLLER_BUTTON_DPAD_RIGHT: return f1text::tr("D-pad direita");
     default: break;
     }
     if (const auto *word = pad_word(input)) {
@@ -340,11 +348,11 @@ bool weapon_wheel_button(const Pad &pad, int input) {
 
 bool assign_weapon_wheel(Pad &pad, int input, std::string &message) {
     if (!weapon_wheel_button(pad, input)) {
-        message = "Botão em uso. Escolha um botão livre.";
+        message = f1text::tr("Botão em uso. Escolha um botão livre.");
         return false;
     }
     pad.weapon_wheel = input;
-    message = "Roda de armas configurada. Use Aplicar para salvar.";
+    message = f1text::tr("Roda de armas configurada. Use Aplicar para salvar.");
     return true;
 }
 
@@ -353,14 +361,14 @@ bool assign_pad(Pad &pad, int bit, int input, std::string &message) {
     Pad draft = pad;
     int &binding = draft.buttons[bit];
     const auto other = std::find(draft.buttons.begin(), draft.buttons.end(), input);
-    message = std::string(ps2_button_label(bit)) + " usa " + pad_input_name(input) + ".";
+    message = std::string(f1text::tr(ps2_button_label(bit))) + " " + f1text::tr("usa") + " " + pad_input_name(input) + ".";
     if (other != draft.buttons.end() && other != draft.buttons.begin() + bit) {
         *other = binding;
-        message += " Trocado com " + std::string(ps2_button_label(static_cast<int>(other - draft.buttons.begin()))) + ".";
+        message += std::string(" ") + f1text::tr("Trocado com") + " " + f1text::tr(ps2_button_label(static_cast<int>(other - draft.buttons.begin()))) + ".";
     }
     binding = input;
     if (draft.weapon_wheel >= 0 && !weapon_wheel_button(draft, draft.weapon_wheel)) {
-        message = "Botão reservado para a roda de armas.";
+        message = f1text::tr("Botão reservado para a roda de armas.");
         return false;
     }
     pad = draft;

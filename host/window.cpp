@@ -50,6 +50,7 @@
 #include "maximo_camera.hpp"
 #include "maximo_menu_aspect.hpp"
 #include "maximo_menu_mouse.hpp"
+#include "f1_text.hpp"
 #include "quickmenu.hpp"
 #include "settings.hpp"
 #include "ps2/crash.hpp"
@@ -63,6 +64,8 @@
 #endif
 
 namespace {
+
+using f1text::tr;
 
 constexpr int kL2Bit = 8, kCircleBit = 13;
 
@@ -1110,14 +1113,21 @@ const char *current_sync_name() {
     return "SDL";
 }
 
+// PS2_UI_LANGUAGE (tests) wins over rex-settings.ini.
+void apply_ui_language() {
+    const auto forced = ps2::os::env("PS2_UI_LANGUAGE");
+    f1text::set_language(forced.empty() ? g_settings.ui_language : forced);
+}
+
 bool save_preferences(const rexsettings::Preferences &p) {
     std::string why;
     if (!rexsettings::save(g_settings_path, p, why)) {
-        g_key_note = "Falha ao salvar as preferências.";
+        g_key_note = tr("Falha ao salvar as preferências.");
         std::fprintf(stderr, "[settings] %s\n", why.c_str());
         return false;
     }
     g_settings = p;
+    apply_ui_language();
     return true;
 }
 
@@ -1155,7 +1165,7 @@ bool set_fullscreen(bool full) {
 
 void toggle_fullscreen() {
     if (!set_fullscreen(!fullscreen())) {
-        g_key_note = "O SDL recusou a mudança de modo da janela.";
+        g_key_note = tr("O SDL recusou a mudança de modo da janela.");
     } else if (g_menu.is_open()) {
         g_draft.fullscreen = fullscreen();
     }
@@ -1200,7 +1210,7 @@ bool apply_preferences() {
     const auto old_weapon_switch = g_settings.pad.weapon_switch;
     const int old_aspect = g_settings.aspect;
     if (!set_fullscreen(g_draft.fullscreen)) {
-        g_key_note = "O SDL recusou a mudança de modo da janela.";
+        g_key_note = tr("O SDL recusou a mudança de modo da janela.");
         return false;
     }
     if (!save_preferences(g_draft)) {
@@ -1243,31 +1253,37 @@ bool dual_motion_fields_available() {
 #endif
 }
 
+int ui_language_index(const std::string &code) {
+    for (int i = 0; i < f1text::kLanguageCount; ++i)
+        if (code == f1text::kLanguageCodes[i]) return i;
+    return 0;
+}
+
 quickmenu::Row aspect_row() {
     using quickmenu::Command;
     if (!ps2::aspect_switchable())
-        return {Command::none, "Proporção", ps2::widescreen() ? "16:9" : "4:3",
-                "Esta build tem proporção fixa; use a build unificada para alternar no jogo.", false, false};
+        return {Command::none, tr("Proporção"), ps2::widescreen() ? "16:9" : "4:3",
+                tr("Esta build tem proporção fixa; use a build unificada para alternar no jogo."), false, false};
     if (ps2::g_options.aspect_forced)
-        return {Command::none, "Proporção", ps2::widescreen() ? "16:9" : "4:3", "Definida pela linha de comando (--aspect).", false, false};
-    return {Command::aspect, "Proporção", g_draft.aspect == 1 || maximo::menu_aspect_forced() ? "16:9" : "4:3",
-            "Aplicar troca no próximo quadro: câmera, HUD e imagem. Também salva para o próximo início.", true, true};
+        return {Command::none, tr("Proporção"), ps2::widescreen() ? "16:9" : "4:3", tr("Definida pela linha de comando (--aspect)."), false, false};
+    return {Command::aspect, tr("Proporção"), g_draft.aspect == 1 || maximo::menu_aspect_forced() ? "16:9" : "4:3",
+            tr("Aplicar troca no próximo quadro: câmera, HUD e imagem. Também salva para o próximo início."), true, true};
 }
 
 quickmenu::View menu_view(int w, int h) {
     using quickmenu::Command;
     using quickmenu::Tab;
     quickmenu::View v;
-    v.profile = ps2::aspect_switchable() ? (ps2::widescreen() ? "Proporção 16:9" : "Proporção 4:3")
-                                         : ps2::g_options.widescreen ? "Perfil 16:9 widescreen" : "Perfil 4:3 original";
+    v.profile = ps2::aspect_switchable() ? (std::string(tr("Proporção")) + (ps2::widescreen() ? " 16:9" : " 4:3"))
+                                         : ps2::g_options.widescreen ? tr("Perfil 16:9 widescreen") : tr("Perfil 4:3 original");
     const auto render_now = std::string_view(renderer_name());
     v.profile += "  |  " + std::string(render_now) + "  " + std::to_string(render_now == "CPU" ? 1 : g_scale_now) + "x";
     v.settings = true;
     v.note = g_key_note;
     if (v.note.empty()) {
-        if (g_key_capture >= 0) v.note = "Pressione uma tecla ou botão do mouse. Esc cancela.";
-        if (g_pad_capture == kWheelCapture) v.note = "Pressione um botão livre. Backspace desliga.";
-        else if (g_pad_capture >= 0) v.note = "Pressione um botão ou gatilho do controle. Esc cancela.";
+        if (g_key_capture >= 0) v.note = tr("Pressione uma tecla ou botão do mouse. Esc cancela.");
+        if (g_pad_capture == kWheelCapture) v.note = tr("Pressione um botão livre. Backspace desliga.");
+        else if (g_pad_capture >= 0) v.note = tr("Pressione um botão ou gatilho do controle. Esc cancela.");
     }
     switch (g_menu.tab()) {
     case Tab::graphics: {
@@ -1275,13 +1291,13 @@ quickmenu::View menu_view(int w, int h) {
         const bool aligned_fields = g_gpu_present && (g_draft.align_fields || motion_requested);
         const bool motion_fields = motion_fields_available() && motion_requested;
         const bool dual_motion_fields = dual_motion_fields_available() && g_draft.dual_motion_fields;
-        constexpr const char *kRendererLabels[] = {"Automático", "Direct3D 12", "Vulkan", "CPU"};
-        constexpr const char *kSyncLabels[] = {"Automática", "Ligada (FIFO)", "Imediata"};
-        constexpr const char *kLooks[] = {"Nítida", "Nítida + contornos", "Suave", "Suave + contornos", "Realçada", "Realçada + contornos"};
-        constexpr const char *kFilters[] = {"Suave", "Nítido", "Mais nítido"};
-        constexpr const char *kAntiAliasing[] = {"Desligado", "FXAA", "SMAA 1x"};
-        constexpr const char *kMovieAspects[] = {"Esticar", "4:3 com faixas", "4:3 com zoom"};
-        constexpr const char *kMenuAspects[] = {"Esticar", "4:3 com faixas", "4:3 com arte"};
+        const char *const kRendererLabels[] = {tr("Automático"), "Direct3D 12", "Vulkan", "CPU"};
+        const char *const kSyncLabels[] = {tr("Automática"), tr("Ligada (FIFO)"), tr("Imediata")};
+        const char *const kLooks[] = {tr("Nítida"), tr("Nítida + contornos"), tr("Suave"), tr("Suave + contornos"), tr("Realçada"), tr("Realçada + contornos")};
+        const char *const kFilters[] = {tr("Suave"), tr("Nítido"), tr("Mais nítido")};
+        const char *const kAntiAliasing[] = {tr("Desligado"), "FXAA", "SMAA 1x"};
+        const char *const kMovieAspects[] = {tr("Esticar"), tr("4:3 com faixas"), tr("4:3 com zoom")};
+        const char *const kMenuAspects[] = {tr("Esticar"), tr("4:3 com faixas"), tr("4:3 com arte")};
         const bool gpu = gpu_choices();
 #ifdef PS2_GPU
         const bool change_renderer = !g_renderer_locked;
@@ -1290,91 +1306,91 @@ quickmenu::View menu_view(int w, int h) {
 #endif
         const auto scale = g_scale_locked ? g_scale_now : internal_scale(g_draft);
         v.rows = {
-            {Command::renderer, "Renderizador",
+            {Command::renderer, tr("Renderizador"),
              change_renderer ? kRendererLabels[static_cast<int>(g_draft.renderer)] : renderer_name(),
-             change_renderer ? "Reinicie para aplicar o renderizador escolhido." : "Renderizador definido na inicialização.", true, change_renderer},
-            {Command::scale, "Resolução interna", std::to_string(gpu ? scale : 1) + "x",
-             !gpu ? "A renderização CPU usa 1x." : g_scale_locked ? "Controlada por PS2_SCALE." : "Reinicie para aplicar a escala interna.",
+             change_renderer ? tr("Reinicie para aplicar o renderizador escolhido.") : tr("Renderizador definido na inicialização."), true, change_renderer},
+            {Command::scale, tr("Resolução interna"), std::to_string(gpu ? scale : 1) + "x",
+             !gpu ? tr("A renderização CPU usa 1x.") : g_scale_locked ? tr("Controlada por PS2_SCALE.") : tr("Reinicie para aplicar a escala interna."),
              true, gpu && !g_scale_locked},
-            {Command::fullscreen, "Modo da janela", g_draft.fullscreen ? "Tela cheia" : "Janela",
-             "Aplicação imediata. F11 alterna o modo da sessão.", true},
-            {Command::sync, "Sincronização vertical", g_sync_locked ? current_sync_name() : kSyncLabels[static_cast<int>(g_draft.sync)],
-             !gpu ? "Disponível no caminho de apresentação WebGPU."
-                  : g_sync_locked ? "Controlada por PS2_PRESENT_MODE." : "Reinicie para aplicar. Atual: " + std::string(current_sync_name()),
+            {Command::fullscreen, tr("Modo da janela"), g_draft.fullscreen ? tr("Tela cheia") : tr("Janela"),
+             tr("Aplicação imediata. F11 alterna o modo da sessão."), true},
+            {Command::sync, tr("Sincronização vertical"), g_sync_locked ? current_sync_name() : kSyncLabels[static_cast<int>(g_draft.sync)],
+             !gpu ? tr("Disponível no caminho de apresentação WebGPU.")
+                  : g_sync_locked ? tr("Controlada por PS2_PRESENT_MODE.") : tr("Reinicie para aplicar. Atual: ") + std::string(current_sync_name()),
              true, gpu && !g_sync_locked},
-            {Command::look, "Apresentação", kLooks[g_look_forced ? g_look : picture_look(g_draft)],
-             g_look_forced ? "Controlada por PS2_LOOK." : "Ajusta a ampliação da imagem. Atalho F2.", true, !g_look_forced},
-            {Command::sharp_2d, "Filtro de texto e arte 2D",
+            {Command::look, tr("Apresentação"), kLooks[g_look_forced ? g_look : picture_look(g_draft)],
+             g_look_forced ? tr("Controlada por PS2_LOOK.") : tr("Ajusta a ampliação da imagem. Atalho F2."), true, !g_look_forced},
+            {Command::sharp_2d, tr("Filtro de texto e arte 2D"),
              kFilters[g_sharp_locked ? std::clamp(std::atoi(ps2::os::env("PS2_SHARP_2D").c_str()), 0, 2) : art_filter(g_draft)],
-             g_sharp_locked ? "Controlado por PS2_SHARP_2D." : "Filtro GPU de arte 2D ampliada. Requer reiniciar.", true, gpu && !g_sharp_locked},
-            {Command::fps, "FPS e tempo por quadro", g_draft.fps ? "Ligado" : "Desligado",
-             "Mostra a cadência do host durante o jogo.", true},
-            {Command::current_field, "Composição entrelaçada",
-             g_current_field_forced || g_draft.current_field ? "Campo atual" :
-                 dual_motion_fields ? "Adaptativos (dois pares)" :
-                 motion_fields ? "Alinhados adaptativos" : aligned_fields ? "Campos alinhados" : "Mesclar campos",
-             g_current_field_forced ? "Controlada por PS2_NO_DEINTERLACE." :
-                 dual_motion_fields ? "Compara o movimento nas duas paridades (experimental)." :
-                 motion_fields ? "Reduz a mistura nas regiões em movimento (experimental)." :
-                 g_gpu_present ? "Campos alinhados corrige a fase vertical antes da mistura." :
-                                 "Use apresentação WebGPU para selecionar Campos alinhados.",
+             g_sharp_locked ? tr("Controlado por PS2_SHARP_2D.") : tr("Filtro GPU de arte 2D ampliada. Requer reiniciar."), true, gpu && !g_sharp_locked},
+            {Command::fps, tr("FPS e tempo por quadro"), g_draft.fps ? tr("Ligado") : tr("Desligado"),
+             tr("Mostra a cadência do host durante o jogo."), true},
+            {Command::current_field, tr("Composição entrelaçada"),
+             g_current_field_forced || g_draft.current_field ? tr("Campo atual") :
+                 dual_motion_fields ? tr("Adaptativos (dois pares)") :
+                 motion_fields ? tr("Alinhados adaptativos") : aligned_fields ? tr("Campos alinhados") : tr("Mesclar campos"),
+             g_current_field_forced ? tr("Controlada por PS2_NO_DEINTERLACE.") :
+                 dual_motion_fields ? tr("Compara o movimento nas duas paridades (experimental).") :
+                 motion_fields ? tr("Reduz a mistura nas regiões em movimento (experimental).") :
+                 g_gpu_present ? tr("Campos alinhados corrige a fase vertical antes da mistura.") :
+                                 tr("Use apresentação WebGPU para selecionar Campos alinhados."),
              true, !g_current_field_forced},
             {Command::anti_aliasing, "Anti-aliasing", kAntiAliasing[static_cast<int>(g_draft.anti_aliasing)],
-             g_gpu_present ? "FXAA e SMAA substituem o tratamento de contornos na saída. Aplicação imediata."
-                           : "Disponível com apresentação WebGPU.", true, g_gpu_present},
-            {Command::cas, "Nitidez adaptativa (CAS)", g_draft.cas ? "Ligado" : "Desligado",
-             g_gpu_present ? "AMD FidelityFX CAS aplica nitidez após o anti-aliasing. Aplicação imediata."
-                           : "Disponível com apresentação WebGPU.", true, g_gpu_present},
-            {Command::cas_strength, "Intensidade do CAS", std::to_string(g_draft.cas_strength) + "%",
-             "Ajuste em passos de 5%. 0% equivale a CAS desligado.", true, g_gpu_present && g_draft.cas},
-            {Command::sharp_reduction, "Nitidez na redução", sharp_reduction_locked() ? (sharp_reduction_on(g_draft) ? "Ligado" : "Desligado")
-                                                                                   : g_draft.sharp_reduction ? "Ligado" : "Desligado",
-             sharp_reduction_locked() ? "Controlada por PS2_SHARP_REDUCTION." :
-                 !g_gpu_present ? "Disponível com apresentação WebGPU." :
-                 g_draft.cas ? "Com o CAS ligado, só o CAS aplica nitidez." :
-                 "Realce após reduzir a escala interna para a janela (aspecto nítido). Aplicação imediata.",
+             g_gpu_present ? tr("FXAA e SMAA substituem o tratamento de contornos na saída. Aplicação imediata.")
+                           : tr("Disponível com apresentação WebGPU."), true, g_gpu_present},
+            {Command::cas, tr("Nitidez adaptativa (CAS)"), g_draft.cas ? tr("Ligado") : tr("Desligado"),
+             g_gpu_present ? tr("AMD FidelityFX CAS aplica nitidez após o anti-aliasing. Aplicação imediata.")
+                           : tr("Disponível com apresentação WebGPU."), true, g_gpu_present},
+            {Command::cas_strength, tr("Intensidade do CAS"), std::to_string(g_draft.cas_strength) + "%",
+             tr("Ajuste em passos de 5%. 0% equivale a CAS desligado."), true, g_gpu_present && g_draft.cas},
+            {Command::sharp_reduction, tr("Nitidez na redução"), sharp_reduction_locked() ? (sharp_reduction_on(g_draft) ? tr("Ligado") : tr("Desligado"))
+                                                                                   : g_draft.sharp_reduction ? tr("Ligado") : tr("Desligado"),
+             sharp_reduction_locked() ? tr("Controlada por PS2_SHARP_REDUCTION.") :
+                 !g_gpu_present ? tr("Disponível com apresentação WebGPU.") :
+                 g_draft.cas ? tr("Com o CAS ligado, só o CAS aplica nitidez.") :
+                 tr("Realce após reduzir a escala interna para a janela (aspecto nítido). Aplicação imediata."),
              true, g_gpu_present && !sharp_reduction_locked()},
-            {Command::area_reduction, "Redução da janela",
-             g_gpu_present && g_draft.area_reduction ? "Por área" : "Suave",
-             "Por área usa a cobertura dos texels quando os dois eixos são reduzidos (experimental).",
+            {Command::area_reduction, tr("Redução da janela"),
+             g_gpu_present && g_draft.area_reduction ? tr("Por área") : tr("Suave"),
+             tr("Por área usa a cobertura dos texels quando os dois eixos são reduzidos (experimental)."),
              true, g_gpu_present},
-            {Command::none, "Saída", std::to_string(w) + " x " + std::to_string(h), "Redimensione a janela para ajustar a saída.", false, false},
+            {Command::none, tr("Saída"), std::to_string(w) + " x " + std::to_string(h), tr("Redimensione a janela para ajustar a saída."), false, false},
             aspect_row(),
-            {Command::fmv_aspect, "Vídeos em 16:9", kMovieAspects[static_cast<int>(g_draft.fmv_aspect)],
-             g_gpu_present ? "Como as cenas pré-renderizadas (4:3) aparecem com o jogo em 16:9. Aplicação imediata."
-                           : "Disponível com apresentação WebGPU.", true, g_gpu_present},
-            {Command::menu_aspect, "Menus em 16:9", kMenuAspects[static_cast<int>(g_draft.menu_aspect)],
-             "Como o menu inicial e o inventário aparecem com o jogo em 16:9. Em 4:3 com arte, use a imagem do launcher.",
+            {Command::fmv_aspect, tr("Vídeos em 16:9"), kMovieAspects[static_cast<int>(g_draft.fmv_aspect)],
+             g_gpu_present ? tr("Como as cenas pré-renderizadas (4:3) aparecem com o jogo em 16:9. Aplicação imediata.")
+                           : tr("Disponível com apresentação WebGPU."), true, g_gpu_present},
+            {Command::menu_aspect, tr("Menus em 16:9"), kMenuAspects[static_cast<int>(g_draft.menu_aspect)],
+             tr("Como o menu inicial e o inventário aparecem com o jogo em 16:9. Em 4:3 com arte, use a imagem do launcher."),
              true, true},
         };
         {
-            constexpr const char *kAoQualityLabels[] = {"Baixa", "Média", "Alta"};
-            constexpr const char *kAoModeLabels[] = {"Desligada", "SSAO", "GTAO"};
-            constexpr const char *kAoDebugLabels[] = {"Desligada", "Profundidade", "Oclusão"};
-            const char *help = "Experimental. Calculada a partir da profundidade real do jogo; desligada por padrão.";
+            const char *const kAoQualityLabels[] = {tr("Baixa"), tr("Média"), tr("Alta")};
+            const char *const kAoModeLabels[] = {tr("Desligada"), "SSAO", "GTAO"};
+            const char *const kAoDebugLabels[] = {tr("Desligada"), tr("Profundidade"), tr("Oclusão")};
+            const char *help = tr("Experimental. Calculada a partir da profundidade real do jogo; desligada por padrão.");
             const bool ao_on = ao_mode_now(g_draft) != ps2::rexao::Mode::off;
             const bool ao_free = g_gpu_present && !ao_mode_locked();
-            v.rows.push_back({Command::none, "ReX Lighting", "", "Iluminação experimental calculada pelo ReX.", false, false});
-            v.rows.push_back({Command::ao_mode, "Oclusão ambiente", kAoModeLabels[static_cast<int>(ao_mode_now(g_draft))],
-                              ao_mode_locked() ? "Controlada por REX_AO." : !g_gpu_present ? "Disponível com apresentação WebGPU." : help,
+            v.rows.push_back({Command::none, "ReX Lighting", "", tr("Iluminação experimental calculada pelo ReX."), false, false});
+            v.rows.push_back({Command::ao_mode, tr("Oclusão ambiente"), kAoModeLabels[static_cast<int>(ao_mode_now(g_draft))],
+                              ao_mode_locked() ? tr("Controlada por REX_AO.") : !g_gpu_present ? tr("Disponível com apresentação WebGPU.") : help,
                               true, ao_free});
-            v.rows.push_back({Command::ao_quality, "Qualidade da oclusão", kAoQualityLabels[static_cast<int>(g_draft.ao_quality)],
-                              "Mais amostras por pixel: mais suave e mais pesada para a GPU.", true, g_gpu_present && ao_on});
-            v.rows.push_back({Command::ao_intensity, "Intensidade da oclusão", std::to_string(g_draft.ao_intensity) + "%",
-                              "Quanto escurece um ponto totalmente ocluído. Passos de " + std::to_string(ps2::rexao::kIntensityStep) + "%.",
+            v.rows.push_back({Command::ao_quality, tr("Qualidade da oclusão"), kAoQualityLabels[static_cast<int>(g_draft.ao_quality)],
+                              tr("Mais amostras por pixel: mais suave e mais pesada para a GPU."), true, g_gpu_present && ao_on});
+            v.rows.push_back({Command::ao_intensity, tr("Intensidade da oclusão"), std::to_string(g_draft.ao_intensity) + "%",
+                              tr("Quanto escurece um ponto totalmente ocluído. Passos de ") + std::to_string(ps2::rexao::kIntensityStep) + "%.",
                               true, g_gpu_present && ao_on});
-            v.rows.push_back({Command::ao_radius, "Raio da oclusão", std::to_string(g_draft.ao_radius) + "%",
-                              "Alcance da busca por oclusão. Passos de " + std::to_string(ps2::rexao::kRadiusStep) + "%.",
+            v.rows.push_back({Command::ao_radius, tr("Raio da oclusão"), std::to_string(g_draft.ao_radius) + "%",
+                              tr("Alcance da busca por oclusão. Passos de ") + std::to_string(ps2::rexao::kRadiusStep) + "%.",
                               true, g_gpu_present && ao_on});
-            v.rows.push_back({Command::ao_debug, "Depuração de luz", kAoDebugLabels[static_cast<int>(ao_debug_now(g_draft))],
-                              ao_debug_locked() ? "Controlada por REX_AO_DEBUG." : "Mostra a profundidade ou só a oclusão, para diagnóstico.",
+            v.rows.push_back({Command::ao_debug, tr("Depuração de luz"), kAoDebugLabels[static_cast<int>(ao_debug_now(g_draft))],
+                              ao_debug_locked() ? tr("Controlada por REX_AO_DEBUG.") : tr("Mostra a profundidade ou só a oclusão, para diagnóstico."),
                               true, g_gpu_present && !ao_debug_locked()});
-            v.rows.push_back({Command::ao_temporal, "Filtragem temporal", ao_temporal_now(g_draft) ? "Ligada" : "Desligada",
-                              ao_temporal_locked() ? "Controlada por REX_AO_TEMPORAL." :
-                              "Experimental. Combina a oclusão com a dos quadros anteriores: menos cintilação, sobretudo parado.",
+            v.rows.push_back({Command::ao_temporal, tr("Filtragem temporal"), ao_temporal_now(g_draft) ? tr("Ligada") : tr("Desligada"),
+                              ao_temporal_locked() ? tr("Controlada por REX_AO_TEMPORAL.") :
+                              tr("Experimental. Combina a oclusão com a dos quadros anteriores: menos cintilação, sobretudo parado."),
                               true, g_gpu_present && ao_on && !ao_temporal_locked()});
-            v.rows.push_back({Command::reset_lighting, "Restaurar padrões da iluminação", "",
-                              "Volta as seis opções de iluminação aos padrões. Use Aplicar para salvar.", false, true});
+            v.rows.push_back({Command::reset_lighting, tr("Restaurar padrões da iluminação"), "",
+                              tr("Volta as seis opções de iluminação aos padrões. Use Aplicar para salvar."), false, true});
         }
         break;
     }
@@ -1382,62 +1398,64 @@ quickmenu::View menu_view(int w, int h) {
         if (g_controls_page == ControlsPage::keyboard) {
             const auto keys = rexsettings::keyboard(g_draft, g_legacy_keys);
             for (int a = 0; a < keymap::kChangeableCount; ++a)
-                v.rows.push_back({Command::key_edit, keymap::action_label(a), keymap::keys_text(keys, a), "Escolha para remapear.", false, true, a});
-            v.rows.push_back({Command::reset_keys, "Restaurar teclado", "", "Recupera as teclas padrão. Use Aplicar para salvar."});
+                v.rows.push_back({Command::key_edit, keymap::action_label(a), keymap::keys_text(keys, a), tr("Escolha para remapear."), false, true, a});
+            v.rows.push_back({Command::reset_keys, tr("Restaurar teclado"), "", tr("Recupera as teclas padrão. Use Aplicar para salvar.")});
         } else if (g_controls_page == ControlsPage::gamepad) {
             const bool connected = g_pads[0] || g_pads[1];
             for (int bit = 0; bit < rexsettings::kPadButtons; ++bit)
-                v.rows.push_back({Command::pad_edit, rexsettings::ps2_button_label(bit), rexsettings::pad_input_name(g_draft.pad.buttons[bit]),
-                                  connected ? "Escolha e pressione o botão físico." : "Conecte um gamepad para remapear.", false, connected, bit});
-            v.rows.push_back({Command::reset_pad, "Restaurar gamepad", "", "Recupera o mapeamento e ajustes padrão."});
+                v.rows.push_back({Command::pad_edit, tr(rexsettings::ps2_button_label(bit)), rexsettings::pad_input_name(g_draft.pad.buttons[bit]),
+                                  connected ? tr("Escolha e pressione o botão físico.") : tr("Conecte um gamepad para remapear."), false, connected, bit});
+            v.rows.push_back({Command::reset_pad, tr("Restaurar gamepad"), "", tr("Recupera o mapeamento e ajustes padrão.")});
         } else {
-            const char *invert[] = {"Inverter X esquerdo", "Inverter Y esquerdo", "Inverter X direito", "Inverter Y direito"};
-            const auto flag = [](bool on) { return on ? "Ligado" : "Desligado"; };
+            const char *invert[] = {tr("Inverter X esquerdo"), tr("Inverter Y esquerdo"), tr("Inverter X direito"), tr("Inverter Y direito")};
+            const auto flag = [](bool on) { return on ? tr("Ligado") : tr("Desligado"); };
             v.rows = {
-                {Command::keyboard, "Teclado e mouse", "Configurar", "Altere as teclas dos botões e direções do PS2."},
-                {Command::gamepad, "Botões do gamepad", "Configurar", "O mapeamento vale para os dois controles do perfil."},
-                {Command::deadzone, "Zona morta", std::to_string(g_draft.pad.deadzone) + "%", "Ignora pequenas deflexões perto do centro.", true},
-                {Command::sensitivity, "Sensibilidade geral", std::to_string(g_draft.pad.sensitivity) + "%",
-                 "Ajusta os analógicos sem ganho próprio.", true},
+                {Command::keyboard, tr("Teclado e mouse"), tr("Configurar"), tr("Altere as teclas dos botões e direções do PS2.")},
+                {Command::gamepad, tr("Botões do gamepad"), tr("Configurar"), tr("O mapeamento vale para os dois controles do perfil.")},
+                {Command::deadzone, tr("Zona morta"), std::to_string(g_draft.pad.deadzone) + "%", tr("Ignora pequenas deflexões perto do centro."), true},
+                {Command::sensitivity, tr("Sensibilidade geral"), std::to_string(g_draft.pad.sensitivity) + "%",
+                 tr("Ajusta os analógicos sem ganho próprio."), true},
             };
             if (g_weapon_wheel.supported()) {
                 const int input = g_draft.pad.weapon_wheel;
-                std::string label = input < 0 ? "Desligada" : rexsettings::pad_input_name(input);
-                if (label.empty()) label = "Botão " + std::to_string(input);
+                std::string label = input < 0 ? tr("Desligada") : rexsettings::pad_input_name(input);
+                if (label.empty()) label = tr("Botão ") + std::to_string(input);
                 const bool dpad_mode = g_draft.pad.weapon_switch == WeaponSwitch::dpad;
-                v.rows.push_back({Command::wheel_pad, "Roda de armas", std::move(label),
-                                  dpad_mode ? "Disponível nos outros métodos." : "Defina o botão da roda. F3 funciona no teclado.", false, !dpad_mode});
-                static constexpr const char *kMethods[] = {"Original do PS2", "HUD radial", "D-Pad"};
-                static constexpr const char *kDetails[] = {
-                    "L2 alterna a família da arma.",
-                    "Segure L2, escolha no analógico direito e solte. B cancela.",
-                    "Troca instantânea pelo direcional no jogo. L2 mantém a função original.",
+                v.rows.push_back({Command::wheel_pad, tr("Roda de armas"), std::move(label),
+                                  dpad_mode ? tr("Disponível nos outros métodos.") : tr("Defina o botão da roda. F3 funciona no teclado."), false, !dpad_mode});
+                const char *const kMethods[] = {tr("Original do PS2"), tr("HUD radial"), tr("D-Pad")};
+                const char *const kDetails[] = {
+                    tr("L2 alterna a família da arma."),
+                    tr("Segure L2, escolha no analógico direito e solte. B cancela."),
+                    tr("Troca instantânea pelo direcional no jogo. L2 mantém a função original."),
                 };
                 const auto method = static_cast<int>(g_draft.pad.weapon_switch);
-                v.rows.push_back({Command::weapon_switch, "Método de troca de armas", kMethods[method], kDetails[method], true});
+                v.rows.push_back({Command::weapon_switch, tr("Método de troca de armas"), kMethods[method], kDetails[method], true});
             }
             for (int axis = 0; axis < 4; ++axis)
-                v.rows.push_back({Command::invert, invert[axis], flag(g_draft.pad.invert[axis]), "Inverte o eixo indicado.", true, true, axis});
-            v.rows.push_back({Command::rumble, "Vibração", flag(g_draft.pad.rumble), "Envia vibração a controles compatíveis com SDL.", true});
-            v.rows.push_back({Command::camera_mode, "Câmera", g_draft.camera_mode == rexsettings::CameraMode::modern ? "Moderna" : "Clássica",
-                              "Moderna: o analógico direito e o mouse giram a câmera. Aplicação imediata.", true});
+                v.rows.push_back({Command::invert, invert[axis], flag(g_draft.pad.invert[axis]), tr("Inverte o eixo indicado."), true, true, axis});
+            v.rows.push_back({Command::rumble, tr("Vibração"), flag(g_draft.pad.rumble), tr("Envia vibração a controles compatíveis com SDL."), true});
+            v.rows.push_back({Command::camera_mode, tr("Câmera"), g_draft.camera_mode == rexsettings::CameraMode::modern ? tr("Moderna") : tr("Clássica"),
+                              tr("Moderna: o analógico direito e o mouse giram a câmera. Aplicação imediata."), true});
             for (int port = 0; port < 2; ++port) {
                 auto *pad = g_pads[port];
-                v.rows.push_back({Command::none, "Controle " + std::to_string(port + 1),
-                                  pad ? or_unknown(SDL_GameControllerName(pad)) : "Desconectado",
-                                  pad && SDL_GameControllerHasRumble(pad) ? "Detectado pelo SDL. Oferece vibração." : "Detecção de dispositivo pelo SDL.",
+                v.rows.push_back({Command::none, tr("Controle ") + std::to_string(port + 1),
+                                  pad ? or_unknown(SDL_GameControllerName(pad)) : tr("Desconectado"),
+                                  pad && SDL_GameControllerHasRumble(pad) ? tr("Detectado pelo SDL. Oferece vibração.") : tr("Detecção de dispositivo pelo SDL."),
                                   false, false});
             }
         }
         break;
     case Tab::system:
         v.rows = {
-            {Command::resume, "Voltar ao jogo", "F1", "Fecha o menu e continua a execução."},
-            {Command::save, "Salvar estado", "F5", "Salva no slot rápido."},
-            {Command::load, "Carregar estado", "F8", "Carrega o slot rápido."},
-            {Command::report, "Gerar relatório", "F9", "Captura o estado de diagnóstico do jogo."},
-            {Command::keys, "Atalhos e teclas", "Ver", "Mostra o mapa de teclas ativo."},
-            {Command::quit, "Sair do jogo", g_quit_armed ? "Confirme" : "", "Grava o cartão de memória antes de fechar."},
+            {Command::resume, tr("Voltar ao jogo"), "F1", tr("Fecha o menu e continua a execução.")},
+            {Command::save, tr("Salvar estado"), "F5", tr("Salva no slot rápido.")},
+            {Command::load, tr("Carregar estado"), "F8", tr("Carrega o slot rápido.")},
+            {Command::report, tr("Gerar relatório"), "F9", tr("Captura o estado de diagnóstico do jogo.")},
+            {Command::keys, tr("Atalhos e teclas"), tr("Ver"), tr("Mostra o mapa de teclas ativo.")},
+            {Command::ui_language, tr("Idioma do menu"), f1text::kLanguageNames[ui_language_index(g_draft.ui_language)],
+             tr("Idioma dos menus do ReX. Valem depois de Aplicar."), true},
+            {Command::quit, tr("Sair do jogo"), g_quit_armed ? tr("Confirme") : "", tr("Grava o cartão de memória antes de fechar.")},
         };
         break;
     }
@@ -1600,7 +1618,7 @@ bool capture_event(const SDL_Event &e) {
                 return std::find(v.begin(), v.end(), input) != v.end();
             };
             if (uses(keymap::Help) || uses(keymap::Menu)) {
-                g_key_note = "Esta tecla está reservada a um atalho de keys.ini.";
+                g_key_note = tr("Esta tecla está reservada a um atalho de keys.ini.");
             } else {
                 std::vector<int> changed;
                 if (keymap::assign_input(keys, g_key_capture, input, changed, g_key_note)) {
@@ -1738,7 +1756,7 @@ void menu_command(quickmenu::Selection choice) {
         g_draft.ao_radius = d.radius;
         g_draft.ao_debug = d.debug;
         g_draft.ao_temporal = d.temporal;
-        g_key_note = "Padrões da iluminação selecionados. Use Aplicar para salvar.";
+        g_key_note = tr("Padrões da iluminação selecionados. Use Aplicar para salvar.");
         break;
     }
     case Command::keyboard:
@@ -1776,23 +1794,29 @@ void menu_command(quickmenu::Selection choice) {
     case Command::reset_keys:
         g_draft.default_keys = true;
         g_draft.keys = {};
-        g_key_note = "Teclado padrão selecionado. Use Aplicar para salvar.";
+        g_key_note = tr("Teclado padrão selecionado. Use Aplicar para salvar.");
         break;
     case Command::reset_pad:
         g_draft.pad = {};
-        g_key_note = "Gamepad padrão selecionado. Use Aplicar para salvar.";
+        g_key_note = tr("Gamepad padrão selecionado. Use Aplicar para salvar.");
         break;
-    case Command::defaults:
+    case Command::defaults: {
+        const auto language = g_draft.ui_language;  // the menu keeps its language when the rest goes back to the defaults
         g_draft = {};
+        g_draft.ui_language = language;
         g_draft.default_keys = true;
         g_draft.scale = 1;
         g_draft.sharp_2d = 1;
         g_draft.look = keymap::kDefaultLook;
-        g_key_note = "Padrões selecionados. Use Aplicar para salvar.";
+        g_key_note = tr("Padrões selecionados. Use Aplicar para salvar.");
         break;
+    }
     case Command::keys:
         // the menu stays open behind the card (the game keeps holding); the card's own buttons close it when they save or load
         show_key_card("Keys in the quick menu");
+        break;
+    case Command::ui_language:
+        g_draft.ui_language = f1text::kLanguageCodes[(ui_language_index(g_draft.ui_language) + step + f1text::kLanguageCount) % f1text::kLanguageCount];
         break;
     case Command::quit:
         if (!g_quit_armed) {
@@ -2809,6 +2833,7 @@ bool open_window(bool fullscreen) {
     if (g_keys_path.empty()) g_keys_path = ps2::quick_folder("keys.ini");  // next to the memory card, like the quick saves
     g_settings_path = ps2::quick_folder("rex-settings.ini");
     g_settings = rexsettings::load(g_settings_path);
+    apply_ui_language();
     maximo::menu_aspect_set(g_settings.menu_aspect);
     if (g_settings.texture_pack && ps2::os::env("PS2_TEX_OVERRIDES").empty() && ps2::os::env("PS2_TEX_OVERRIDE_DIR").empty()) {
         const std::string pack = ps2::os::utf8(ps2::os::path(g_settings_path).parent_path().parent_path() / "texturas");  // the ini is in <install>\saves

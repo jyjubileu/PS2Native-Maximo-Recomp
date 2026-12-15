@@ -9,6 +9,7 @@
 #define SDL_MAIN_HANDLED
 #include "iop/sio2.hpp"
 #include "ps2/system.hpp"
+#include "f1_text.hpp"
 #include "window.hpp"
 #include "settings.hpp"
 #include "ps2/os.hpp"
@@ -330,6 +331,30 @@ int settings_test(const std::string &path) {
         check(bad.ao_mode == ps2::rexao::Mode::off && bad.ao_intensity == ps2::rexao::Settings{}.intensity, "invalid ReX Lighting values fall back to the defaults");
     }
     {
+        // The F1 menu language (F1IDIOMA-01): ui_language in rex-settings.ini and the table behind f1text::tr.
+        const auto ui_path = path + "/ui-language-roundtrip.ini";
+        check(rexsettings::load(ui_path).ui_language == "pt-BR", "a profile without ui_language shows the menu in pt-BR");
+        for (const char *code : f1text::kLanguageCodes) {
+            auto chosen = rexsettings::Preferences{};
+            chosen.ui_language = code;
+            check(rexsettings::save(ui_path, chosen, why) && rexsettings::load(ui_path).ui_language == code, "ui_language survives saving and loading");
+        }
+        std::ofstream(ps2::os::path(ui_path)) << "ui_language = klingon\n";
+        check(rexsettings::load(ui_path).ui_language == "pt-BR", "an unknown ui_language falls back to pt-BR");
+        f1text::set_language("en");
+        check(std::string(f1text::tr("Aplicar")) == "Apply" && f1text::language() == "en", "tr gives the English text after set_language(en)");
+        check(std::string(f1text::tr("Texto fora da tabela")) == "Texto fora da tabela", "tr keeps an unknown text as it is");
+        f1text::set_language("klingon");
+        check(f1text::language() == "pt-BR" && std::string(f1text::tr("Aplicar")) == "Aplicar", "an unknown menu language is pt-BR");
+        bool complete = f1text::row_count() > 0;
+        for (std::size_t row = 0; row < f1text::row_count(); ++row)
+            for (int lang = 0; lang < f1text::kLanguageCount; ++lang)
+                if (!*f1text::cell(row, lang)) {
+                    complete = false;
+                    std::fprintf(stderr, "[f1text] row %zu has an empty cell for %s\n", row, f1text::kLanguageCodes[lang]);
+                }
+        check(complete, "every F1 text row has six non-empty cells");
+    }    {
         // The launcher writes `language = ...` before starting the game (docs/maximo-rex/boot-moderno.md).
         const auto language_path = path + "/language-roundtrip.ini";
         check(rexsettings::load(language_path).language.empty(), "a profile without a language leaves it to the default (English)");
