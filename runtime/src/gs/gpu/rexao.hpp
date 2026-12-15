@@ -7,7 +7,7 @@
 
 namespace ps2::gs::gpu::rexao {
 
-inline constexpr int kPasses = 5;  // depth, main, blur, apply, temporal (the order of the Pipeline enum in gpu.cpp)
+inline constexpr int kPasses = 6;  // depth, main, blur, apply, temporal, gtao (the order of the Pipeline enum in gpu.cpp)
 
 // Builds the four programs from gs.wgsl's text with rexao.wgsl appended (a module of its own; gs.wgsl's programs are not
 // touched). `group0` is gpu.cpp's layout of group 0. False when the device refuses one: the effect then stays off.

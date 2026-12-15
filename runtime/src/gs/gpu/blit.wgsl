@@ -18,7 +18,8 @@ struct Blit {
     motion_history: u32,
     oldest: u32,
     dual_history: u32,
-    padding: vec2<u32>,
+    uv_y: f32,
+    padding: u32,
 }
 
 @group(0) @binding(0) var<storage, read> pixels: array<u32>;
@@ -34,7 +35,7 @@ fn vs(@builtin(vertex_index) i: u32) -> VertexOut {
     let p = vec2<f32>(f32((i << 1u) & 2u), f32(i & 2u));
     var o: VertexOut;
     o.position = vec4<f32>(p * 2.0 - 1.0, 0.0, 1.0);
-    o.uv = vec2<f32>(p.x, 1.0 - p.y);
+    o.uv = vec2<f32>(p.x, (1.0 - p.y - 0.5) * blit.uv_y + 0.5);
     return o;
 }
 

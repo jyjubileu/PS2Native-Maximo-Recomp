@@ -9,6 +9,7 @@
 #define SDL_MAIN_HANDLED
 #include "iop/sio2.hpp"
 #include "ps2/system.hpp"
+#include "f1_text.hpp"
 #include "window.hpp"
 #include "settings.hpp"
 #include "ps2/os.hpp"
@@ -255,6 +256,56 @@ int settings_test(const std::string &path) {
         check(rexsettings::save(sharp_path, off, why) && rexsettings::load(sharp_path).sharp_reduction, "sharp_reduction = on survives saving and loading");
     }
     {
+        const auto tex_path = path + "/texture-pack-roundtrip.ini";
+        check(!rexsettings::load(tex_path).texture_pack, "texture_pack is off by default");
+        std::ofstream(ps2::os::path(tex_path)) << "texture_pack = on\n";
+        check(rexsettings::load(tex_path).texture_pack, "texture_pack = on is read");
+        auto tex = rexsettings::load(tex_path);
+        check(rexsettings::save(tex_path, tex, why) && rexsettings::load(tex_path).texture_pack, "texture_pack survives saving and loading");
+        std::ofstream(ps2::os::path(tex_path)) << "texture_pack = banana\n";
+        check(!rexsettings::load(tex_path).texture_pack, "an unknown texture_pack falls back to off");
+    }
+    {
+        const auto fmv_path = path + "/fmv-aspect-roundtrip.ini";
+        using rexsettings::MovieAspect;
+        check(rexsettings::load(fmv_path).fmv_aspect == MovieAspect::pillarbox, "a profile without a choice shows films 4:3 with bars (default)");
+        auto fmv = rexsettings::Preferences{};
+        for (const auto mode : {MovieAspect::stretch, MovieAspect::zoom, MovieAspect::pillarbox}) {
+            fmv.fmv_aspect = mode;
+            check(rexsettings::save(fmv_path, fmv, why) && rexsettings::load(fmv_path).fmv_aspect == mode, "fmv_aspect survives saving and loading");
+        }
+        std::ofstream(ps2::os::path(fmv_path)) << "fmv_aspect = zoom\n";
+        check(rexsettings::load(fmv_path).fmv_aspect == MovieAspect::zoom, "fmv_aspect = zoom is read");
+        std::ofstream(ps2::os::path(fmv_path)) << "fmv_aspect = banana\n";
+        check(rexsettings::load(fmv_path).fmv_aspect == MovieAspect::pillarbox, "an unknown fmv_aspect falls back to the default");
+    }
+    {
+        const auto menu_path = path + "/menu-aspect-roundtrip.ini";
+        using rexsettings::MenuAspect;
+        check(rexsettings::load(menu_path).menu_aspect == MenuAspect::stretch, "a profile without a choice stretches the menus (default)");
+        auto menu = rexsettings::Preferences{};
+        for (const auto mode : {MenuAspect::art, MenuAspect::pillarbox, MenuAspect::stretch}) {
+            menu.menu_aspect = mode;
+            check(rexsettings::save(menu_path, menu, why) && rexsettings::load(menu_path).menu_aspect == mode, "menu_aspect survives saving and loading");
+        }
+        std::ofstream(ps2::os::path(menu_path)) << "menu_aspect = banana\n";
+        check(rexsettings::load(menu_path).menu_aspect == MenuAspect::stretch, "an unknown menu_aspect falls back to the default");
+    }
+    {
+        const auto cam_path = path + "/camera-mode-roundtrip.ini";
+        using rexsettings::CameraMode;
+        check(rexsettings::load(cam_path).camera_mode == CameraMode::classic, "a profile without a choice keeps the classic camera (default)");
+        auto cam = rexsettings::Preferences{};
+        for (const auto mode : {CameraMode::modern, CameraMode::classic}) {
+            cam.camera_mode = mode;
+            check(rexsettings::save(cam_path, cam, why) && rexsettings::load(cam_path).camera_mode == mode, "camera_mode survives saving and loading");
+        }
+        std::ofstream(ps2::os::path(cam_path)) << "camera_mode = modern\n";
+        check(rexsettings::load(cam_path).camera_mode == CameraMode::modern, "camera_mode = modern is read");
+        std::ofstream(ps2::os::path(cam_path)) << "camera_mode = banana\n";
+        check(rexsettings::load(cam_path).camera_mode == CameraMode::classic, "an unknown camera_mode falls back to classic");
+    }
+    {
         const auto ao_path = path + "/ao-roundtrip.ini";
         const auto none = rexsettings::load(ao_path);
         check(none.ao_mode == ps2::rexao::Mode::off && none.ao_intensity == ps2::rexao::Settings{}.intensity, "a profile without a choice leaves ReX Lighting off");
@@ -271,13 +322,39 @@ int settings_test(const std::string &path) {
         check(back.ao_mode == ps2::rexao::Mode::ssao && back.ao_quality == ps2::rexao::Quality::high && back.ao_intensity == 70 &&
                   back.ao_radius == 150 && back.ao_debug == ps2::rexao::Debug::ao && back.ao_temporal,
               "ao_mode, ao_quality, ao_intensity, ao_radius, ao_debug and ao_temporal survive saving and loading");
+        ao.ao_mode = ps2::rexao::Mode::gtao;
+        check(rexsettings::save(ao_path, ao, why) && rexsettings::load(ao_path).ao_mode == ps2::rexao::Mode::gtao, "ao_mode = gtao survives saving and loading");
         ao.ao_temporal = false;
         check(rexsettings::save(ao_path, ao, why) && !rexsettings::load(ao_path).ao_temporal, "ao_temporal = off survives saving and loading");
-        std::ofstream(ps2::os::path(ao_path)) << "ao_mode = gtao\nao_intensity = 900\n";
+        std::ofstream(ps2::os::path(ao_path)) << "ao_mode = hbao\nao_intensity = 900\n";
         const auto bad = rexsettings::load(ao_path);
         check(bad.ao_mode == ps2::rexao::Mode::off && bad.ao_intensity == ps2::rexao::Settings{}.intensity, "invalid ReX Lighting values fall back to the defaults");
     }
     {
+        // The F1 menu language (F1IDIOMA-01): ui_language in rex-settings.ini and the table behind f1text::tr.
+        const auto ui_path = path + "/ui-language-roundtrip.ini";
+        check(rexsettings::load(ui_path).ui_language == "pt-BR", "a profile without ui_language shows the menu in pt-BR");
+        for (const char *code : f1text::kLanguageCodes) {
+            auto chosen = rexsettings::Preferences{};
+            chosen.ui_language = code;
+            check(rexsettings::save(ui_path, chosen, why) && rexsettings::load(ui_path).ui_language == code, "ui_language survives saving and loading");
+        }
+        std::ofstream(ps2::os::path(ui_path)) << "ui_language = klingon\n";
+        check(rexsettings::load(ui_path).ui_language == "pt-BR", "an unknown ui_language falls back to pt-BR");
+        f1text::set_language("en");
+        check(std::string(f1text::tr("Aplicar")) == "Apply" && f1text::language() == "en", "tr gives the English text after set_language(en)");
+        check(std::string(f1text::tr("Texto fora da tabela")) == "Texto fora da tabela", "tr keeps an unknown text as it is");
+        f1text::set_language("klingon");
+        check(f1text::language() == "pt-BR" && std::string(f1text::tr("Aplicar")) == "Aplicar", "an unknown menu language is pt-BR");
+        bool complete = f1text::row_count() > 0;
+        for (std::size_t row = 0; row < f1text::row_count(); ++row)
+            for (int lang = 0; lang < f1text::kLanguageCount; ++lang)
+                if (!*f1text::cell(row, lang)) {
+                    complete = false;
+                    std::fprintf(stderr, "[f1text] row %zu has an empty cell for %s\n", row, f1text::kLanguageCodes[lang]);
+                }
+        check(complete, "every F1 text row has six non-empty cells");
+    }    {
         // The launcher writes `language = ...` before starting the game (docs/maximo-rex/boot-moderno.md).
         const auto language_path = path + "/language-roundtrip.ini";
         check(rexsettings::load(language_path).language.empty(), "a profile without a language leaves it to the default (English)");
@@ -398,33 +475,25 @@ int settings_test(const std::string &path) {
     send_key(SDL_SCANCODE_F2);
     check(ps2::video_options() & ps2::kVideoCurrentField, "F2 changes the filter without resetting field presentation");
 
-    send_key(SDL_SCANCODE_F1);
-    send_key(SDL_SCANCODE_TAB);
-    for (int i = 0; i < 9; ++i) send_key(SDL_SCANCODE_DOWN);
-    send_key(SDL_SCANCODE_RIGHT);  // left stick reference gain
-    send_key(SDL_SCANCODE_RETURN, KMOD_CTRL);
-    check(rexsettings::load(ini).pad.left_reference_gain, "left stick gain is persisted through the menu");
-
     struct Direction { int x, y, lx, ly; };
-    for (const auto c : {Direction{0, -32768, 128, 0}, Direction{23170, -23170, 248, 7},
-                         Direction{32767, 0, 255, 128}, Direction{23170, 23170, 248, 248},
-                         Direction{0, 32767, 128, 255}, Direction{-23170, 23170, 7, 248},
-                         Direction{-32768, 0, 0, 128}, Direction{-23170, -23170, 7, 7}}) {
+    for (const auto c : {Direction{0, -32768, 128, 0}, Direction{23170, -23170, 255, 0},
+                         Direction{32767, 0, 255, 128}, Direction{23170, 23170, 255, 255},
+                         Direction{0, 32767, 128, 255}, Direction{-23170, 23170, 0, 255},
+                         Direction{-32768, 0, 0, 128}, Direction{-23170, -23170, 0, 0}}) {
         axis(0, SDL_CONTROLLER_AXIS_LEFTX, c.x);
         axis(0, SDL_CONTROLLER_AXIS_LEFTY, c.y);
         const auto state = poll_state(0);
-        check(state[7] == c.lx && state[8] == c.ly, "reference gain at (%d, %d): SIO2 left stick %u %u", c.x, c.y, state[7], state[8]);
+        check(state[7] == c.lx && state[8] == c.ly, "square left stick at (%d, %d): SIO2 left stick %u %u", c.x, c.y, state[7], state[8]);
     }
     axis(0, SDL_CONTROLLER_AXIS_LEFTX, -22272);
     axis(0, SDL_CONTROLLER_AXIS_LEFTY, -24192);
     const auto northwest = poll_state(0);
-    check(northwest[7] == 12 && northwest[8] == 2, "the GameSir north-west example reaches 12, 2 at SIO2");
+    check(northwest[7] == 10 && northwest[8] == 0, "the GameSir north-west example reaches 10, 0 at SIO2 (square, same direction)");
     axis(0, SDL_CONTROLLER_AXIS_LEFTX, -8192);
     axis(0, SDL_CONTROLLER_AXIS_LEFTY, 0);
     axis(0, SDL_CONTROLLER_AXIS_RIGHTX, 16384);
     const auto partial = poll_state(0);
-    check(partial[7] == 85 && partial[8] == 128 && partial[5] == 192,
-          "partially deflected left input stays analog and right input retains the original gain");
+    check(partial[7] == 96 && partial[8] == 128 && partial[5] == 192, "partially deflected left and right input stay analog");
     axis(0, SDL_CONTROLLER_AXIS_LEFTX, 0);
     axis(0, SDL_CONTROLLER_AXIS_RIGHTX, 0);
 
@@ -434,8 +503,7 @@ int settings_test(const std::string &path) {
     send_key(SDL_SCANCODE_RETURN);
     send_key(SDL_SCANCODE_RETURN, KMOD_CTRL);
     const auto reset = rexsettings::load(ini);
-    check(!reset.current_field && !reset.pad.left_reference_gain && !(ps2::video_options() & ps2::kVideoCurrentField),
-          "Defaults clears the current-field override and the left-stick gain");
+    check(!reset.current_field && !(ps2::video_options() & ps2::kVideoCurrentField), "Defaults clears the current-field override");
     check(reset.dual_motion_fields && (ps2::video_options() & ps2::kVideoDualMotionFields), "Defaults selects dual-motion fields");
     std::ifstream file(ps2::os::path(legacy));
     check(std::string(std::istreambuf_iterator<char>(file), {}) == legacy_text, "legacy keys.ini remains unchanged");
@@ -573,6 +641,17 @@ int main(int argc, char **argv) {
         axis(0, s.sdl, 0);
         check(ok, "%-14s from full left/up to full right/down:%s (expected 00 40 80 C0 FF, the others stay 80)", s.name, seen.c_str());
     }
+    // A round gate onto the DualShock 2's square: full diagonals reach the corners, half a push stays half on both axes.
+    struct Diagonal { int x, y, lx, ly; };
+    for (const auto d : {Diagonal{23170, -23170, 0xFF, 0x00}, Diagonal{-23170, 23170, 0x00, 0xFF}, Diagonal{-23170, -23170, 0x00, 0x00},
+                         Diagonal{23170, 23170, 0xFF, 0xFF}, Diagonal{11585, 11585, 0xC0, 0xC0}, Diagonal{-22272, -24192, 0x0A, 0x00}}) {
+        axis(0, SDL_CONTROLLER_AXIS_LEFTX, d.x);
+        axis(0, SDL_CONTROLLER_AXIS_LEFTY, d.y);
+        const auto a = poll_state(0);
+        check(a[7] == d.lx && a[8] == d.ly, "left stick diagonal (%d, %d): %02X %02X (expected %02X %02X)", d.x, d.y, a[7], a[8], d.lx, d.ly);
+    }
+    axis(0, SDL_CONTROLLER_AXIS_LEFTX, 0);
+    axis(0, SDL_CONTROLLER_AXIS_LEFTY, 0);
 
     std::printf("rumble\n");
     {

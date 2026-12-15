@@ -383,8 +383,10 @@ void local_copy() {
     const std::uint32_t dbp = static_cast<std::uint32_t>(buf >> 32) & 0x3FFFu, dbw = static_cast<std::uint32_t>(buf >> 48) & 0x3Fu, dpsm = static_cast<std::uint32_t>(buf >> 56) & 0x3Fu;
     const std::uint32_t ssax = static_cast<std::uint32_t>(pos) & 0x7FFu, ssay = static_cast<std::uint32_t>(pos >> 16) & 0x7FFu;
     const std::uint32_t dsax = static_cast<std::uint32_t>(pos >> 32) & 0x7FFu, dsay = static_cast<std::uint32_t>(pos >> 48) & 0x7FFu;
-    const std::uint32_t dir = static_cast<std::uint32_t>(pos >> 59) & 3u;
     const std::uint32_t rrw = static_cast<std::uint32_t>(reg) & 0xFFFu, rrh = static_cast<std::uint32_t>(reg >> 32) & 0xFFFu;
+    // TRXPOS.DIR (bits 59..60) selects the GS pixel-transmission scan order for overlapping copies;
+    // it does NOT flip or mirror the copied rectangle (dst(x, y) always receives src(x, y)).
+    // Buffering the source rectangle first already preserves overlap semantics without flipping.
     std::vector<std::uint32_t> pixels(static_cast<std::size_t>(rrw) * rrh);
     for (std::uint32_t y = 0; y < rrh; ++y)
         for (std::uint32_t x = 0; x < rrw; ++x)
@@ -1607,6 +1609,19 @@ void write_privileged(std::uint32_t address, std::uint64_t value) {
     }
 }
 
+#ifdef PS2_GPU
+// TEXTURAS-01: Maximo draws into its own texture and palette pages, which the CPU copy cannot replay, so those textures answer "stale" and the
+// original is drawn until something reads the GPU's memory back (F9 did). At the frame's end the span the stale answers asked for is read back,
+// as the game's own downloads are, and the next frame finds the replacement.
+// shortcut: one synchronous read per frame that asked; pages the game redraws every frame would cost a GPU wait each frame (not seen in Maximo).
+void texrep_refresh() {
+    std::uint32_t first = 0, bytes = 0;
+    if (!shadow() || !texrep::refresh_wanted(first, bytes)) return;
+    gpu::download(g_memory, first, bytes);
+    texrep::exact(first, bytes);
+}
+#endif
+
 void vblank(bool start) {
     if (start) {
         g_odd_field = !g_odd_field;
@@ -1624,6 +1639,7 @@ void vblank(bool start) {
             if (gpu_on()) {
                 gpu::camera(camera);
                 gpu::flush();
+                texrep_refresh();
             }
 #endif
         }
@@ -1851,6 +1867,7 @@ Rendered render_pending(const std::function<void(const DisplayRegs &)> &on_prese
                     gpu::camera(camera);
                 }
                 gpu::flush();
+                texrep_refresh();
             }
 #endif
             break;

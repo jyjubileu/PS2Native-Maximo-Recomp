@@ -1381,6 +1381,35 @@ ProgramFn lookup(std::uint32_t address) {
     return e.function;
 }
 
+// CPU-01: may a VU1 program that a compiled program left at a register jump with work in flight (resume) go on in compiled code?
+// The compiled program at `pc` starts as if nothing were in flight, so it does what the interpreter would when none of the pairs that
+// issue before that work is done (at most 4: a result or flag is ready 4 cycles after it is made, the VI backup lasts 2) reads a
+// register still being written or a pending flag, writes the backed-up VI again, branches or ends. A pending Q always says no:
+// the compiled program would never take its value.
+bool quiet_start(std::uint32_t pc, std::uint32_t next, const std::uint32_t (&vf_ready)[32][4], const std::uint32_t (&vi_ready)[16],
+                 bool flags_pending, const vuops::FlagPipe &pipe, const ViBranchBackup &backup) {
+    if (pipe.q_pending && pipe.q_ready > next) return false;
+    const bool backup_live = backup.reg && backup.active(backup.reg, next);
+    for (std::uint32_t k = 0; k < 4; ++k) {
+        const std::uint32_t at = (pc + 8u * k) & 16383u;
+        std::uint32_t lo, hi;
+        std::memcpy(&lo, g_vu1_code + at, 4);
+        std::memcpy(&hi, g_vu1_code + at + 4, 4);
+        if (hi & 0x40000000u) return false;  // ends
+        const VfUse use = vf_use(lo, hi);
+        for (unsigned i = 0; i < use.nr; ++i)
+            if (vf_ready[use.lanes_read[i] >> 2][use.lanes_read[i] & 3u] > next) return false;
+        for (unsigned m = use.vi_reads; m; m &= m - 1u)
+            if (vi_ready[__builtin_ctz(m)] > next) return false;
+        if (hi & 0x80000000u) continue;  // the lower word is an immediate
+        const std::uint32_t op = lo >> 25;
+        if (op >= 0x20u && op <= 0x2Fu) return false;                      // branches and jumps
+        if (flags_pending && op >= 0x10u && op <= 0x1Bu) return false;     // FC*, FS*, FM*: flag reads (and FSSET)
+        if (backup_live && k < 2 && vi_backup_write(lo, hi) == backup.reg) return false;
+    }
+    return true;
+}
+
 void run_fast(int n, std::uint32_t address, const vuops::FlagPipe *paused,
               const ViBranchBackup *saved_backup, const Vu1RecentWrites *writes) {
     Unit u = unit_of(n);
@@ -1403,6 +1432,12 @@ void run_fast(int n, std::uint32_t address, const vuops::FlagPipe *paused,
     if (count && ++calls % 20000 == 0) std::fprintf(stderr, "[vu1] %llu calls, %llu instructions\n", (unsigned long long)calls, (unsigned long long)total);
     ViBranchBackup backup = saved_backup ? *saved_backup : ViBranchBackup{};
     u.vi_backup = &backup;
+    // Picked up from a compiled program that stopped at a register jump with work still in flight (resume): once that work is done,
+    // the next register jump's target goes back to compiled code through interpret(), as resume does when nothing is in flight,
+    // instead of interpreting the rest of the program (CPU-01: ~70% of the vector-unit thread). PS2_VU_HANDBACK=0 keeps the old way.
+    static const bool handback = ps2::os::env("PS2_VU_HANDBACK") != "0";
+    const bool may_hand_back = handback && paused && n == 1;
+    std::uint32_t jump_step = ~0u;
     for (std::uint32_t steps = 0; steps < 1'000'000; ++steps, ++total) {
         if (!(steps & 0xFFu) && halted()) return;  // the window was closed: a program that does not end must not hold the close up for seconds
         std::uint32_t lo, hi;
@@ -1432,6 +1467,7 @@ void run_fast(int n, std::uint32_t address, const vuops::FlagPipe *paused,
             std::uint32_t target = npc;
             lower(u, lo, current, target, branch);
             if (branch) npc = target;
+            if (may_hand_back && ((lo >> 25) == 0x24u || (lo >> 25) == 0x25u)) jump_step = steps;  // JR, JALR
             if (branch && record_jumps && n == 1 && ((lo >> 25) == 0x24u || (lo >> 25) == 0x25u)) lookup(target);
         }
         if (out.target > 0) {
@@ -1462,6 +1498,15 @@ void run_fast(int n, std::uint32_t address, const vuops::FlagPipe *paused,
             return;
         }
         if (hi & 0x40000000u) ending = true;
+        if (steps == jump_step + 1u && !ending && npc == ((pc + 8u) & u.code_mask)) {  // the jump's delay slot ran (and did not branch): pc is its target
+            const std::uint32_t next = pipe.t + 1u;
+            const bool flags_pending = (pipe.mh && pipe.mac_ts[(pipe.mh - 1u) & 7u] + 4u > next) || (pipe.ch && pipe.clip_ts[(pipe.ch - 1u) & 7u] + 4u > next);
+            if (quiet_start(pc, next, vf_ready, vi_ready, flags_pending, pipe, backup)) {
+                pipe.flush_q(r);  // as resume does with a Q that is ready
+                interpret(1, pc);
+                return;
+            }
+        }
     }
     std::fprintf(stderr, "[vu%d] program at 0x%04X did not end\n", n, address);
     if (std::getenv("PS2_VU_TRACE_STUCK")) {  // where a program that never ends is stuck
@@ -1484,8 +1529,19 @@ void resume(std::uint32_t pc, const vuops::FlagPipe &pipe, const ViBranchBackup 
     const std::uint32_t next = pipe.t + 1u;
     const bool pending_mac = pipe.mh && pipe.mac_ts[(pipe.mh - 1u) & 7u] + 4u > next;
     const bool pending_clip = pipe.ch && pipe.clip_ts[(pipe.ch - 1u) & 7u] + 4u > next;
-    if (writes.pending(next) || (backup.reg && backup.active(backup.reg, next)) || pending_mac || pending_clip ||
-        (pipe.q_pending && pipe.q_ready > next)) {
+    const bool pending = writes.pending(next) || (backup.reg && backup.active(backup.reg, next)) || pending_mac || pending_clip ||
+                         (pipe.q_pending && pipe.q_ready > next);
+    static const bool handback = ps2::os::env("PS2_VU_HANDBACK") != "0";
+    if (pending) {
+        if (handback) {
+            std::uint32_t vf_ready[32][4] = {}, vi_ready[16] = {};
+            writes.restore(g_vu1_code, next, vf_ready, vi_ready);
+            if (quiet_start(pc & 16383u, next, vf_ready, vi_ready, pending_mac || pending_clip, pipe, backup)) {
+                if (pipe.q_pending) g_vu1.q = pipe.q_value;
+                interpret(1, pc);
+                return;
+            }
+        }
         run_fast(1, pc, &pipe, &backup, &writes);
         return;
     }

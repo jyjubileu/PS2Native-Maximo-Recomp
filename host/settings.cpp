@@ -1,9 +1,11 @@
 #include "settings.hpp"
 
+#include "f1_text.hpp"
 #include "ps2/os.hpp"
 
 #include <algorithm>
 #include <charconv>
+#include <cmath>
 #include <cstdio>
 #include <sstream>
 #include <string_view>
@@ -15,7 +17,10 @@ namespace {
 constexpr const char *kRenderers[] = {"auto", "dx12", "vulkan", "cpu"};
 constexpr const char *kSync[] = {"auto", "fifo", "immediate"};
 constexpr const char *kAntiAliasing[] = {"off", "fxaa", "smaa"};
-constexpr const char *kAoModes[] = {"off", "ssao"};
+constexpr const char *kMovieAspects[] = {"stretch", "pillarbox", "zoom"};
+constexpr const char *kMenuAspects[] = {"stretch", "pillarbox", "art"};
+constexpr const char *kCameraModes[] = {"classic", "modern"};
+constexpr const char *kAoModes[] = {"off", "ssao", "gtao"};
 constexpr const char *kAoQualities[] = {"low", "medium", "high"};
 constexpr const char *kAoDebugs[] = {"off", "depth", "ao"};
 constexpr const char *kWeaponSwitches[] = {"original", "radial", "dpad"};
@@ -102,7 +107,10 @@ bool read_pad(Pad &pad, std::string_view key, std::string_view value) {
     if (key == "weapon_switch" || key == "l2_mode") return option(value, kWeaponSwitches, pad.weapon_switch);
     if (key == "deadzone") return number(value, 0, 40, pad.deadzone);
     if (key == "sensitivity") return number(value, 50, 150, pad.sensitivity);
-    if (key == "left_reference_gain") return flag(value, pad.left_reference_gain);
+    if (key == "left_reference_gain") {  // the 133% option before the square left stick; launcher 0.6.0 still writes it
+        bool ignored = false;
+        return flag(value, ignored);
+    }
     if (key == "rumble") return flag(value, pad.rumble);
     for (int i = 0; i < 4; ++i)
         if (key == kAxes[i]) return flag(value, pad.invert[i]);
@@ -129,6 +137,10 @@ bool read_option(Preferences &p, std::string_view key, std::string_view value) {
     if (key == "motion_fields") return flag(value, p.motion_fields);
     if (key == "dual_motion_fields") return flag(value, p.dual_motion_fields);
     if (key == "anti_aliasing") return option(value, kAntiAliasing, p.anti_aliasing);
+    if (key == "fmv_aspect") return option(value, kMovieAspects, p.fmv_aspect);
+    if (key == "menu_aspect") return option(value, kMenuAspects, p.menu_aspect);
+    if (key == "camera_mode") return option(value, kCameraModes, p.camera_mode);
+    if (key == "texture_pack") return flag(value, p.texture_pack);
     if (key == "cas") return flag(value, p.cas);
     if (key == "cas_strength") {
         int percent = 0;
@@ -148,6 +160,12 @@ bool read_option(Preferences &p, std::string_view key, std::string_view value) {
         static constexpr const char *kLanguages[] = {"english", "french", "spanish", "german", "italian"};
         if (std::find(std::begin(kLanguages), std::end(kLanguages), value) == std::end(kLanguages)) return false;
         p.language = value;
+        return true;
+    }
+    if (key == "ui_language") {
+        const auto *end = std::end(f1text::kLanguageCodes);
+        if (std::find(std::begin(f1text::kLanguageCodes), end, value) == end) return false;
+        p.ui_language = value;
         return true;
     }
     if (key == "aspect") {
@@ -244,6 +262,10 @@ bool save(const std::string &path, const Preferences &p, std::string &why) {
         << "motion_fields = " << (p.motion_fields ? "on" : "off") << '\n'
         << "dual_motion_fields = " << (p.dual_motion_fields ? "on" : "off") << '\n'
         << "anti_aliasing = " << kAntiAliasing[static_cast<int>(p.anti_aliasing)] << '\n'
+        << "fmv_aspect = " << kMovieAspects[static_cast<int>(p.fmv_aspect)] << '\n'
+        << "menu_aspect = " << kMenuAspects[static_cast<int>(p.menu_aspect)] << '\n'
+        << "camera_mode = " << kCameraModes[static_cast<int>(p.camera_mode)] << '\n'
+        << "texture_pack = " << (p.texture_pack ? "on" : "off") << '\n'
         << "cas = " << (p.cas ? "on" : "off") << '\n'
         << "cas_strength = " << p.cas_strength << '\n'
         << "area_reduction = " << (p.area_reduction ? "on" : "off") << '\n'
@@ -256,6 +278,7 @@ bool save(const std::string &path, const Preferences &p, std::string &why) {
         << "ao_temporal = " << (p.ao_temporal ? "on" : "off") << '\n'
         << "default_keys = " << (p.default_keys ? "on" : "off") << '\n';
     if (p.aspect >= 0) out << "aspect = " << (p.aspect ? "16:9" : "4:3") << '\n';
+    out << "ui_language = " << p.ui_language << '\n';
     if (!p.language.empty()) out << "language = " << p.language << '\n';
     if (std::any_of(p.keys.begin(), p.keys.end(), [](const auto &keys) { return keys.has_value(); })) {
         out << "\n# Keyboard overrides (SDL scancodes and mouse codes)\n";
@@ -272,7 +295,6 @@ bool save(const std::string &path, const Preferences &p, std::string &why) {
     out << "\n# Gamepad inputs after SDL's device mapping\n"
         << "pad.deadzone = " << p.pad.deadzone << '\n'
         << "pad.sensitivity = " << p.pad.sensitivity << '\n'
-        << "pad.left_reference_gain = " << (p.pad.left_reference_gain ? "on" : "off") << '\n'
         << "pad.rumble = " << (p.pad.rumble ? "on" : "off") << '\n'
         << "pad.weapon_switch = " << kWeaponSwitches[static_cast<int>(p.pad.weapon_switch)] << '\n';
     if (p.pad.weapon_wheel >= 0) out << "pad.weapon_wheel = " << p.pad.weapon_wheel << '\n';
@@ -303,10 +325,10 @@ std::string pad_input_name(int input) {
     case SDL_CONTROLLER_BUTTON_RIGHTSHOULDER: return "RB";
     case SDL_CONTROLLER_BUTTON_LEFTSTICK: return "L3";
     case SDL_CONTROLLER_BUTTON_RIGHTSTICK: return "R3";
-    case SDL_CONTROLLER_BUTTON_DPAD_UP: return "D-pad cima";
-    case SDL_CONTROLLER_BUTTON_DPAD_DOWN: return "D-pad baixo";
-    case SDL_CONTROLLER_BUTTON_DPAD_LEFT: return "D-pad esquerda";
-    case SDL_CONTROLLER_BUTTON_DPAD_RIGHT: return "D-pad direita";
+    case SDL_CONTROLLER_BUTTON_DPAD_UP: return f1text::tr("D-pad cima");
+    case SDL_CONTROLLER_BUTTON_DPAD_DOWN: return f1text::tr("D-pad baixo");
+    case SDL_CONTROLLER_BUTTON_DPAD_LEFT: return f1text::tr("D-pad esquerda");
+    case SDL_CONTROLLER_BUTTON_DPAD_RIGHT: return f1text::tr("D-pad direita");
     default: break;
     }
     if (const auto *word = pad_word(input)) {
@@ -326,11 +348,11 @@ bool weapon_wheel_button(const Pad &pad, int input) {
 
 bool assign_weapon_wheel(Pad &pad, int input, std::string &message) {
     if (!weapon_wheel_button(pad, input)) {
-        message = "Botão em uso. Escolha um botão livre.";
+        message = f1text::tr("Botão em uso. Escolha um botão livre.");
         return false;
     }
     pad.weapon_wheel = input;
-    message = "Roda de armas configurada. Use Aplicar para salvar.";
+    message = f1text::tr("Roda de armas configurada. Use Aplicar para salvar.");
     return true;
 }
 
@@ -339,14 +361,14 @@ bool assign_pad(Pad &pad, int bit, int input, std::string &message) {
     Pad draft = pad;
     int &binding = draft.buttons[bit];
     const auto other = std::find(draft.buttons.begin(), draft.buttons.end(), input);
-    message = std::string(ps2_button_label(bit)) + " usa " + pad_input_name(input) + ".";
+    message = std::string(f1text::tr(ps2_button_label(bit))) + " " + f1text::tr("usa") + " " + pad_input_name(input) + ".";
     if (other != draft.buttons.end() && other != draft.buttons.begin() + bit) {
         *other = binding;
-        message += " Trocado com " + std::string(ps2_button_label(static_cast<int>(other - draft.buttons.begin()))) + ".";
+        message += std::string(" ") + f1text::tr("Trocado com") + " " + f1text::tr(ps2_button_label(static_cast<int>(other - draft.buttons.begin()))) + ".";
     }
     binding = input;
     if (draft.weapon_wheel >= 0 && !weapon_wheel_button(draft, draft.weapon_wheel)) {
-        message = "Botão reservado para a roda de armas.";
+        message = f1text::tr("Botão reservado para a roda de armas.");
         return false;
     }
     pad = draft;
@@ -355,7 +377,7 @@ bool assign_pad(Pad &pad, int bit, int input, std::string &message) {
 
 std::uint8_t stick_value(int raw, const Pad &pad, int axis) {
     if (pad.invert[axis]) raw = std::clamp(-raw, -32768, 32767);
-    const int sensitivity = axis < 2 && pad.left_reference_gain ? kPcsx2StickGain : pad.sensitivity;
+    const int sensitivity = pad.sensitivity;
     if (pad.deadzone || sensitivity != 100) {
         const int limit = raw < 0 ? 32768 : 32767;
         const int deadzone = limit * pad.deadzone / 100;
@@ -364,6 +386,28 @@ std::uint8_t stick_value(int raw, const Pad &pad, int axis) {
         raw = raw < 0 ? -scaled : scaled;
     }
     return static_cast<std::uint8_t>((raw + 32768) >> 8);
+}
+
+// The DualShock 2's left stick reaches the corners of its square; a pad with a round gate stops at 0.71 on each axis in a diagonal,
+// which the game reads as a partial push (Maximo walks slower on diagonals). Same direction, but the circle is stretched onto the
+// square: the distance from the middle becomes max(|x|, |y|). Dead zone and sensitivity act on that distance, not per axis.
+void left_stick_values(int raw_x, int raw_y, const Pad &pad, std::uint8_t &x, std::uint8_t &y) {
+    if (pad.invert[0]) raw_x = std::clamp(-raw_x, -32768, 32767);
+    if (pad.invert[1]) raw_y = std::clamp(-raw_y, -32768, 32767);
+    const auto unit = [](int raw) { return raw < 0 ? raw / 32768.0 : raw / 32767.0; };
+    const double ux = unit(raw_x), uy = unit(raw_y);
+    const double r = std::min(1.0, std::hypot(ux, uy));
+    const double deadzone = pad.deadzone / 100.0;
+    const int sensitivity = pad.sensitivity;
+    const double push = r <= deadzone ? 0.0 : std::min(1.0, (r - deadzone) / (1.0 - deadzone) * sensitivity / 100.0);
+    const double longest = std::max(std::abs(ux), std::abs(uy));
+    const auto byte = [&](double u) {
+        const double v = push > 0.0 ? u / longest * push : 0.0;
+        const long scaled = std::lround(v < 0 ? v * 32768.0 : v * 32767.0);
+        return static_cast<std::uint8_t>((std::clamp(scaled, -32768L, 32767L) + 32768) >> 8);
+    };
+    x = byte(ux);
+    y = byte(uy);
 }
 
 }  // namespace rexsettings

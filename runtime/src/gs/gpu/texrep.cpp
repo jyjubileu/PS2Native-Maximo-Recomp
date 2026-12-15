@@ -56,6 +56,18 @@ std::uint64_t g_page_epoch[kPages];
 std::uint64_t g_clock = 1, g_gen = 1;
 std::uint64_t g_stale[kBlocks / 64];  // one bit per 256-byte block: the GPU wrote it and the shadow has not been made exact since
 bool g_clut_stale[32];                 // per group of 16 palette slots: the memory it was loaded from was stale at the load
+// diag (PS2_TEX_NAMES_LOG=1): the write that last made each page stale, to say why a texture was "stale"
+Marker g_marker{~0u, 0, 0, 0, 0, 0, 0, 0}, g_page_marker[kPages];
+// the span a stale answer asks to be read back (refresh_wanted); lo >= hi = nothing asked
+std::uint64_t g_want_lo = ~0ull, g_want_hi = 0;
+// frames (refresh_wanted calls) and the frame a draw last touched each page: a page drawn in the last 2 frames is a surface the game keeps
+// redrawing (an effect), never a pack texture, and is not read back. g_results counts identify answers for the PS2_TEX_NAMES_LOG summary.
+std::uint32_t g_frame = 0, g_page_drawn[kPages];
+std::uint64_t g_results[5], g_refreshes = 0, g_refresh_bytes = 0;
+// diag: stale answers by cause (0 texture drawn in the last 2 frames, 1 texture settled, 2 palette only) and whether the shadow's bytes would have hit
+std::uint64_t g_stale_kind[3][2];
+bool settled_page(std::uint32_t page) { return g_frame - g_page_drawn[page] >= 2; }
+void want(std::uint64_t lo, std::uint64_t hi) { g_want_lo = std::min(g_want_lo, lo), g_want_hi = std::max(g_want_hi, hi); }
 
 struct TexHash {
     std::uint64_t hash = 0, epoch = ~0ull;
@@ -142,6 +154,16 @@ void each_span(std::uint64_t lo, std::uint64_t hi, F f) {
         each_word(0, last - kBlocks, f);
     }
 }
+bool settled(std::uint64_t lo, std::uint64_t hi) {
+    bool ok = true;
+    each_span(lo, hi, [&](std::uint32_t w, std::uint64_t m) {
+        const std::uint64_t s = g_stale[w] & m;
+        if ((s & 0xFFFFFFFFull) && !settled_page(w * 2)) ok = false;
+        if ((s >> 32) && !settled_page(w * 2 + 1)) ok = false;
+    });
+    return ok;
+}
+
 bool any_stale(std::uint64_t lo, std::uint64_t hi) {
     bool any = false;
     each_span(lo, hi, [&](std::uint32_t w, std::uint64_t m) { any = any || (g_stale[w] & m) != 0; });
@@ -232,6 +254,7 @@ TexHash &texture_hash(const std::uint8_t *memory, std::uint32_t psm, std::uint32
 struct Why {
     std::uint64_t h0 = 0, h1 = 0;
     bool have = false;
+    int stale_page = -2;  // diag: first stale page of the texture, -1 = only its palette was stale
 };
 
 Result identify_now(const Query &q, std::uint32_t &id, Why &why) {
@@ -255,7 +278,20 @@ Result identify_now(const Query &q, std::uint32_t &id, Why &why) {
     for (std::uint16_t p : t.pages) stale = stale || page_has_stale(p);
     if (stale) {
         stale = false;
-        for (std::uint32_t a : t.blocks) stale = stale || stale_bit(a >> 8);
+        for (std::uint32_t a : t.blocks)
+            if (!stale && stale_bit(a >> 8)) stale = true, why.stale_page = static_cast<int>(a >> 13);
+    }
+    const bool tex_stale = stale;
+    bool settled_all = true;
+    if (stale) {
+        std::uint16_t p0 = 0xFFFF, p1 = 0;
+        for (std::uint16_t p : t.pages) {
+            p0 = std::min(p0, p), p1 = std::max(p1, p);
+            if (page_has_stale(p) && !settled_page(p)) settled_all = false;
+        }
+        if (settled_all) want(static_cast<std::uint64_t>(p0) * 8192, (static_cast<std::uint64_t>(p1) + 1) * 8192);
+    } else {
+        why.stale_page = -1;
     }
 
     std::uint64_t clut_hash = 0;
@@ -272,7 +308,18 @@ Result identify_now(const Query &q, std::uint32_t &id, Why &why) {
         clut_hash = hash_words(words, count * 4u);
         why.h1 = clut_hash;
     }
-    if (stale) return Result::stale;
+    if (stale) {
+        std::uint32_t probe = kNone;
+        const bool would = lookup(t.hash, clut_hash, psm | (tw << 6) | (th << 10), pal, probe) == Result::hit;
+        ++g_stale_kind[tex_stale ? (settled_all ? 1 : 0) : 2][would ? 1 : 0];
+        // TEXTURAS-01: only the palette is stale (Maximo redraws its palette strips on the GPU, with the values the shadow already has: 99% of
+        // these named a pack entry). The texture's own blocks are exact, so a 64-bit hit on the shadow's palette is that texture: use it.
+        if (!tex_stale && would) {
+            id = probe;
+            return Result::hit;
+        }
+        return Result::stale;
+    }
     return lookup(t.hash, clut_hash, psm | (tw << 6) | (th << 10), pal, id);
 }
 
@@ -409,11 +456,14 @@ Result identify(const Query &q, std::uint32_t &id) {
     Memo &memo = g_memo[(mk * 0x9E3779B97F4A7C15ull) >> 58];
     if (memo.valid && memo.tex0 == mk && memo.texa == q.texa && memo.gen == g_gen && memo.clut == q.clut && memo.memory == q.memory) {
         id = memo.id;
+        ++g_results[static_cast<int>(memo.result)];
         return memo.result;
     }
     Why why;
     const Result r = identify_now(q, id, why);
-    memo = Memo{true, mk, q.texa, g_gen, q.clut, q.memory, r, id};
+    ++g_results[static_cast<int>(r)];
+    // a stale answer is not kept: whether it asks for a read-back depends on how long ago its pages were drawn, not only on g_gen
+    memo = r == Result::stale ? Memo{} : Memo{true, mk, q.texa, g_gen, q.clut, q.memory, r, id};
     if (g_log) {
         const std::uint32_t psm = static_cast<std::uint32_t>(q.tex0 >> 20) & 0x3Fu, tw = static_cast<std::uint32_t>(q.tex0 >> 26) & 0xFu, th = static_cast<std::uint32_t>(q.tex0 >> 30) & 0xFu;
         const std::uint32_t tbp = static_cast<std::uint32_t>(q.tex0) & 0x3FFFu, tbw = static_cast<std::uint32_t>(q.tex0 >> 14) & 0x3Fu;
@@ -423,8 +473,17 @@ Result identify(const Query &q, std::uint32_t &id) {
         const std::string stem = why.have ? stem_text(why.h0, why.h1, psm | (tw << 6) | (th << 10), psm != kPsmCT32) : std::string("-");
         std::string key = stem + "|" + name(r);
         if (!why.have) key += "|" + std::to_string(tbp) + "|" + std::to_string(psm);
-        if (g_logged.insert(key).second)
+        if (g_logged.insert(key).second) {
             std::fprintf(stderr, "[texrep] %s %s psm=%u tw=%u th=%u tbp=%u tbw=%u cbp=%u csa=%u cpsm=%u mxl=%u\n", stem.c_str(), name(r), psm, tw, th, tbp, tbw, cbp, csa, cpsm, mxl);
+            if (r == Result::stale) {
+                if (why.stale_page < 0) std::fprintf(stderr, "[texrep-stale] %s: palette only\n", stem.c_str());
+                else {
+                    const Marker &m = g_page_marker[why.stale_page];
+                    std::fprintf(stderr, "[texrep-stale] %s: page %d, last marked by bp=%u bw=%u psm=%u %s box %d,%d-%d,%d\n", stem.c_str(), why.stale_page,
+                                 m.bp, m.bw, m.psm, m.z ? "Z" : "frame", m.x0, m.y0, m.x1, m.y1);
+                }
+            }
+        }
     }
     return r;
 }
@@ -436,13 +495,42 @@ Result identify(const Query &q, std::uint32_t &id) {
 //    reaches, whether or not a pixel really changed there (masks, tests, scissor are not looked at); an upload clears stale only for
 //    blocks it overwrites completely and only for formats whose write replaces every bit; a local copy marks its whole destination span
 //    when any source page it reads is stale, and never clears; a palette loaded from stale memory keeps its group stale until the next load.
-//    A stale block makes identify answer "stale": the original texture is used, never a guess from old bytes.
+//    A stale block makes identify answer "stale": the original texture is used, never a guess from old bytes. One exception (TEXTURAS-01): when only
+//    the palette is stale and the shadow's palette still names a pack entry, the texture's own blocks being exact, that entry is used.
+void set_marker(const Marker &m) { g_marker = m; }
+
+bool refresh_wanted(std::uint32_t &first, std::uint32_t &bytes) {
+    ++g_frame;
+    if (g_log && g_frame % 60 == 0)
+        std::fprintf(stderr, "[texrep-count] frame %u: hit %llu miss %llu ambiguous %llu stale %llu unidentifiable %llu | refreshes %llu (%llu bytes)\n", g_frame,
+                     (unsigned long long)g_results[0], (unsigned long long)g_results[1], (unsigned long long)g_results[2], (unsigned long long)g_results[3],
+                     (unsigned long long)g_results[4], (unsigned long long)g_refreshes, (unsigned long long)g_refresh_bytes);
+    if (g_log && g_frame % 60 == 0)
+        std::fprintf(stderr, "[texrep-why] frame %u: stale texture-recent %llu (would hit %llu) texture-settled %llu (%llu) palette %llu (%llu)\n", g_frame,
+                     (unsigned long long)(g_stale_kind[0][0] + g_stale_kind[0][1]), (unsigned long long)g_stale_kind[0][1], (unsigned long long)(g_stale_kind[1][0] + g_stale_kind[1][1]),
+                     (unsigned long long)g_stale_kind[1][1], (unsigned long long)(g_stale_kind[2][0] + g_stale_kind[2][1]), (unsigned long long)g_stale_kind[2][1]);
+    if (g_want_hi <= g_want_lo) return false;
+    const std::uint64_t hi = std::min<std::uint64_t>(g_want_hi, kMemory);
+    first = static_cast<std::uint32_t>(std::min<std::uint64_t>(g_want_lo, hi));
+    bytes = static_cast<std::uint32_t>(hi - first);
+    g_want_lo = ~0ull, g_want_hi = 0;
+    ++g_refreshes, g_refresh_bytes += bytes;
+    if (g_log) std::fprintf(stderr, "[texrep] refresh %u bytes at 0x%06X\n", bytes, first);
+    return bytes != 0;
+}
+
 void span_stale(std::uint64_t lo, std::uint64_t hi) {
     bool changed = false;
     each_span(lo, hi, [&](std::uint32_t w, std::uint64_t m) {
-        changed = changed || (m & ~g_stale[w]) != 0;
+        if (m & 0xFFFFFFFFull) g_page_drawn[w * 2] = g_frame;
+        if (m >> 32) g_page_drawn[w * 2 + 1] = g_frame;
+        const std::uint64_t fresh = m & ~g_stale[w];
+        changed = changed || fresh != 0;
+        if (g_log && (fresh & 0xFFFFFFFFull)) g_page_marker[w * 2] = g_marker;
+        if (g_log && (fresh >> 32)) g_page_marker[w * 2 + 1] = g_marker;
         g_stale[w] |= m;
     });
+    g_marker = Marker{~0u, 0, 0, 0, 0, 0, 0, 0};  // a call without set_marker before it (reset, depth restore, local copy) shows bp=4294967295
     if (changed) ++g_gen;
 }
 
@@ -498,6 +586,7 @@ void clut_loaded(std::uint64_t tex0, std::uint64_t texclut) {
         span_of(pf, cbp, 1, 0, 0, 15, 15, lo, hi);
     }
     const bool stale = any_stale(lo, hi);
+    if (stale && g_enabled && settled(lo, hi)) want(lo, hi);  // the game drew there (TEXTURAS-01): read it back at the frame's end, the next load is exact
     const std::uint32_t count = eight ? 256u : 16u;
     for (std::uint32_t i = 0; i < count; ++i) {  // the slots as load_clut in gs.cpp writes them
         const std::uint32_t slot = csm ? (csa * 16u + i) & 511u : eight ? i : ((csa & 15u) * 16u + i) & 255u;

@@ -17,7 +17,7 @@ extern const char kRexAoShader[];
 namespace ps2::gs::gpu::rexao {
 namespace {
 
-constexpr const char *kEntries[kPasses] = {"rexao_depth", "rexao_main", "rexao_blur", "rexao_apply", "rexao_temporal"};
+constexpr const char *kEntries[kPasses] = {"rexao_depth", "rexao_main", "rexao_blur", "rexao_apply", "rexao_temporal", "rexao_gtao"};
 // 3 planes of 640 x 512 pixels at scale 4, halved each way: 1280 x 1024 floats per plane (15 MB in all)
 constexpr std::uint64_t kMaxFloatsPerPlane = 1280ull * 1024ull;
 
