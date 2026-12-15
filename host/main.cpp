@@ -10,6 +10,7 @@
 #include "big_stack_thread.hpp"
 #ifdef PS2_WINDOW
 #include "window.hpp"
+#include "maximo_menu_aspect.hpp"
 #include "maximo_menu_mouse.hpp"
 #endif
 #ifdef PS2_PROFILE
@@ -538,7 +539,12 @@ static void log_machine() {
 // same names (a picture that cannot be shown, such as one while the display is off, is skipped).
 static int run_threads_headless(const std::function<int()> &emulate) {
     ps2::init_graphics();
-    ps2::g_options.on_vblank = [] { ps2::post_present(); };
+    ps2::g_options.on_vblank = [] {
+#ifdef PS2_WINDOW
+        maximo::menu_aspect_vblank();
+#endif
+        ps2::post_present();
+    };
     const std::string pictures = ps2::g_options.frames_dir;
     ps2::g_options.frames_dir.clear();  // the emulation thread must not read the picture back itself
     ps2::g_options.sync_pictures = true;
@@ -908,6 +914,13 @@ int main(int argc, char **argv) {
 #ifdef PS2_WINDOW
     // PS2_MENU_MOUSE_SCRIPT drives the menu mouse in a headless run too (a window run installs it in run_window)
     if (!window && !ps2::os::env("PS2_MENU_MOUSE_SCRIPT").empty()) maximo::MenuMouse::install();
+    if (!window) {  // the menu aspect switch (PS2_MENU_ASPECT) also runs headless
+        const auto previous = ps2::g_options.on_vblank;
+        ps2::g_options.on_vblank = [previous] {
+            maximo::menu_aspect_vblank();
+            if (previous) previous();
+        };
+    }
     if (window) {
         log_machine();
         return run_window(emulate);

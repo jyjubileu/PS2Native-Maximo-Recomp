@@ -16,6 +16,7 @@ enum class Renderer { automatic, d3d12, vulkan, cpu };
 enum class Sync { automatic, fifo, immediate };
 enum class AntiAliasing { off, fxaa, smaa };
 enum class MovieAspect { stretch, pillarbox, zoom };  // films (IPU) in a 16:9 game
+enum class MenuAspect { stretch, pillarbox, art };  // menus shown 4:3 in a 16:9 game
 enum class CameraMode { classic, modern };  // F1: "Câmera"
 enum class WeaponSwitch { original, radial, dpad };
 
@@ -56,6 +57,7 @@ struct Preferences {
     bool area_reduction = false;
     bool sharp_reduction = true;  // stage 11B: sharpen a reduced picture with the sharp look (F1: "Nitidez na redução")
     MovieAspect fmv_aspect = MovieAspect::pillarbox;  // F1: "Vídeos em 16:9"
+    MenuAspect menu_aspect = MenuAspect::stretch;  // F1: "Menus em 16:9"
     CameraMode camera_mode = CameraMode::classic;  // F1: "Câmera"; PS2_CAMERA=modern|classic wins
     bool texture_pack = false;  // PCSX2 pack in <install>\texturas (next to saves\, where the ini is); read only when the game opens
     // ReX Lighting (experimental SSAO from the game's depth); defaults come from ps2::rexao::Settings (off).

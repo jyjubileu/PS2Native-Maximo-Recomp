@@ -63,5 +63,6 @@ private:
 };
 
 MenuMouse &menu_mouse();
+bool pal_menus();  // the PAL build's menu code is in memory (SLES_517.59 only)
 
 }  // namespace maximo

@@ -17,6 +17,7 @@ constexpr const char *kRenderers[] = {"auto", "dx12", "vulkan", "cpu"};
 constexpr const char *kSync[] = {"auto", "fifo", "immediate"};
 constexpr const char *kAntiAliasing[] = {"off", "fxaa", "smaa"};
 constexpr const char *kMovieAspects[] = {"stretch", "pillarbox", "zoom"};
+constexpr const char *kMenuAspects[] = {"stretch", "pillarbox", "art"};
 constexpr const char *kCameraModes[] = {"classic", "modern"};
 constexpr const char *kAoModes[] = {"off", "ssao", "gtao"};
 constexpr const char *kAoQualities[] = {"low", "medium", "high"};
@@ -136,6 +137,7 @@ bool read_option(Preferences &p, std::string_view key, std::string_view value) {
     if (key == "dual_motion_fields") return flag(value, p.dual_motion_fields);
     if (key == "anti_aliasing") return option(value, kAntiAliasing, p.anti_aliasing);
     if (key == "fmv_aspect") return option(value, kMovieAspects, p.fmv_aspect);
+    if (key == "menu_aspect") return option(value, kMenuAspects, p.menu_aspect);
     if (key == "camera_mode") return option(value, kCameraModes, p.camera_mode);
     if (key == "texture_pack") return flag(value, p.texture_pack);
     if (key == "cas") return flag(value, p.cas);
@@ -254,6 +256,7 @@ bool save(const std::string &path, const Preferences &p, std::string &why) {
         << "dual_motion_fields = " << (p.dual_motion_fields ? "on" : "off") << '\n'
         << "anti_aliasing = " << kAntiAliasing[static_cast<int>(p.anti_aliasing)] << '\n'
         << "fmv_aspect = " << kMovieAspects[static_cast<int>(p.fmv_aspect)] << '\n'
+        << "menu_aspect = " << kMenuAspects[static_cast<int>(p.menu_aspect)] << '\n'
         << "camera_mode = " << kCameraModes[static_cast<int>(p.camera_mode)] << '\n'
         << "texture_pack = " << (p.texture_pack ? "on" : "off") << '\n'
         << "cas = " << (p.cas ? "on" : "off") << '\n'

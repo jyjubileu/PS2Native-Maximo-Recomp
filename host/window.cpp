@@ -48,6 +48,7 @@
 #include "keymap.hpp"
 #include "maximo_weapons.hpp"
 #include "maximo_camera.hpp"
+#include "maximo_menu_aspect.hpp"
 #include "maximo_menu_mouse.hpp"
 #include "quickmenu.hpp"
 #include "settings.hpp"
@@ -140,6 +141,7 @@ void apply_video_options() {
         if (g_settings.motion_fields || g_settings.dual_motion_fields) options |= ps2::kVideoMotionFields;
         if (g_settings.dual_motion_fields) options |= ps2::kVideoDualMotionFields;
     }
+    if (maximo::menu_aspect_art()) options |= ps2::kVideoMenuArt;  // on_vblank() follows the forced state after this
     if (g_settings.area_reduction) options |= ps2::kVideoAreaReduction;
     if (sharp_reduction_on(g_settings)) options |= ps2::kVideoSharpReduction;
     if (g_settings.fmv_aspect == rexsettings::MovieAspect::pillarbox) options |= ps2::kVideoMoviePillarbox;
@@ -152,6 +154,12 @@ void apply_video_options() {
     // PS2_CAMERA (modern|classic; anything else is classic) wins over the ini.
     const std::string camera = ps2::os::env("PS2_CAMERA");
     ps2::set_camera_modern(camera.empty() ? g_settings.camera_mode == rexsettings::CameraMode::modern : camera == "modern");
+}
+
+// menu-arte.png in the folder of rex-settings.ini: the picture behind the 4:3 menus (menu_aspect = art).
+void load_menu_art() {
+    if (g_gpu_present && maximo::menu_aspect_is_art())
+        ps2::gs::gpu::set_menu_art(ps2::os::utf8(ps2::os::path(g_settings_path).parent_path() / "menu-arte.png"));
 }
 
 // ReX Lighting (experimental SSAO). REX_AO=0|1|gtao and REX_AO_DEBUG=0|depth|ao win over ao_mode / ao_debug in rex-settings.ini
@@ -1190,6 +1198,7 @@ void apply_aspect() {
 bool apply_preferences() {
     const bool old_fullscreen = fullscreen();
     const auto old_weapon_switch = g_settings.pad.weapon_switch;
+    const int old_aspect = g_settings.aspect;
     if (!set_fullscreen(g_draft.fullscreen)) {
         g_key_note = "O SDL recusou a mudança de modo da janela.";
         return false;
@@ -1201,6 +1210,9 @@ bool apply_preferences() {
     if (!g_look_forced) g_look = picture_look(g_settings);
     apply_video_options();
     apply_lighting();
+    maximo::menu_aspect_set(g_settings.menu_aspect);
+    load_menu_art();
+    if (g_settings.aspect != old_aspect) maximo::menu_aspect_user_choice();  // the player's shape wins over a menu's
     apply_aspect();
     g_keys = rexsettings::keyboard(g_settings, g_legacy_keys);
     // Clear the old pad sample while F1 still holds the game.
@@ -1238,7 +1250,7 @@ quickmenu::Row aspect_row() {
                 "Esta build tem proporção fixa; use a build unificada para alternar no jogo.", false, false};
     if (ps2::g_options.aspect_forced)
         return {Command::none, "Proporção", ps2::widescreen() ? "16:9" : "4:3", "Definida pela linha de comando (--aspect).", false, false};
-    return {Command::aspect, "Proporção", g_draft.aspect == 1 ? "16:9" : "4:3",
+    return {Command::aspect, "Proporção", g_draft.aspect == 1 || maximo::menu_aspect_forced() ? "16:9" : "4:3",
             "Aplicar troca no próximo quadro: câmera, HUD e imagem. Também salva para o próximo início.", true, true};
 }
 
@@ -1269,6 +1281,7 @@ quickmenu::View menu_view(int w, int h) {
         constexpr const char *kFilters[] = {"Suave", "Nítido", "Mais nítido"};
         constexpr const char *kAntiAliasing[] = {"Desligado", "FXAA", "SMAA 1x"};
         constexpr const char *kMovieAspects[] = {"Esticar", "4:3 com faixas", "4:3 com zoom"};
+        constexpr const char *kMenuAspects[] = {"Esticar", "4:3 com faixas", "4:3 com arte"};
         const bool gpu = gpu_choices();
 #ifdef PS2_GPU
         const bool change_renderer = !g_renderer_locked;
@@ -1330,6 +1343,9 @@ quickmenu::View menu_view(int w, int h) {
             {Command::fmv_aspect, "Vídeos em 16:9", kMovieAspects[static_cast<int>(g_draft.fmv_aspect)],
              g_gpu_present ? "Como as cenas pré-renderizadas (4:3) aparecem com o jogo em 16:9. Aplicação imediata."
                            : "Disponível com apresentação WebGPU.", true, g_gpu_present},
+            {Command::menu_aspect, "Menus em 16:9", kMenuAspects[static_cast<int>(g_draft.menu_aspect)],
+             "Como o menu inicial e o inventário aparecem com o jogo em 16:9. Em 4:3 com arte, use a imagem do launcher.",
+             true, true},
         };
         {
             constexpr const char *kAoQualityLabels[] = {"Baixa", "Média", "Alta"};
@@ -1693,6 +1709,9 @@ void menu_command(quickmenu::Selection choice) {
     case Command::aspect: g_draft.aspect = g_draft.aspect == 1 ? 0 : 1; break;
     case Command::fmv_aspect:
         g_draft.fmv_aspect = static_cast<rexsettings::MovieAspect>((static_cast<int>(g_draft.fmv_aspect) + step + 3) % 3);
+        break;
+    case Command::menu_aspect:
+        g_draft.menu_aspect = static_cast<rexsettings::MenuAspect>((static_cast<int>(g_draft.menu_aspect) + step + 3) % 3);
         break;
     case Command::cas_strength: g_draft.cas_strength = std::clamp(g_draft.cas_strength + 5 * step, 0, 100); break;
     case Command::ao_mode:
@@ -2530,7 +2549,16 @@ struct FrameLog {
 };
 FrameLog g_frame_log;
 
+// menu_aspect_vblank() and the art bit of the video options, together (both vblank hooks)
+void menu_aspect_frame() {
+    maximo::menu_aspect_vblank();
+    const auto video = ps2::video_options();
+    if (((video & ps2::kVideoMenuArt) != 0) != maximo::menu_aspect_art())
+        ps2::set_video_options(video ^ ps2::kVideoMenuArt);
+}
+
 void on_vblank() {
+    menu_aspect_frame();
     g_weapon_wheel.frame();
     if (g_menu_mouse_enabled) maximo::menu_mouse().observe();
     show_speed();
@@ -2781,6 +2809,7 @@ bool open_window(bool fullscreen) {
     if (g_keys_path.empty()) g_keys_path = ps2::quick_folder("keys.ini");  // next to the memory card, like the quick saves
     g_settings_path = ps2::quick_folder("rex-settings.ini");
     g_settings = rexsettings::load(g_settings_path);
+    maximo::menu_aspect_set(g_settings.menu_aspect);
     if (g_settings.texture_pack && ps2::os::env("PS2_TEX_OVERRIDES").empty() && ps2::os::env("PS2_TEX_OVERRIDE_DIR").empty()) {
         const std::string pack = ps2::os::utf8(ps2::os::path(g_settings_path).parent_path().parent_path() / "texturas");  // the ini is in <install>\saves
         std::error_code error;
@@ -3009,6 +3038,7 @@ int run_window(const std::function<int()> &emulate) {
     ps2::init_graphics();
 #endif
     g_gpu_present = attach_gpu();
+    load_menu_art();
     std::fprintf(stderr, "[window] %s, GS %s %dx\n", g_gpu_present ? "presenting through WebGPU" : "presenting through SDL",
                  renderer_name(), std::string_view(renderer_name()) == "CPU" ? 1 : g_scale_now);
     if (!g_gpu_present && !create_renderer()) return 1;
@@ -3027,6 +3057,7 @@ int run_window(const std::function<int()> &emulate) {
         return result;
     }
     ps2::g_options.on_vblank = [] {
+        menu_aspect_frame();
         g_weapon_wheel.frame();
         if (g_menu_mouse_enabled) maximo::menu_mouse().observe();
         const auto t0 = WaitLog::Clock::now();

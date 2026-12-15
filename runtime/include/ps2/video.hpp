@@ -29,6 +29,8 @@ inline constexpr std::uint32_t kVideoSharpReduction = 1u << 17;
 // eighth); with neither the film is stretched. Zoom wins over bars.
 inline constexpr std::uint32_t kVideoMoviePillarbox = 1u << 18;
 inline constexpr std::uint32_t kVideoMovieZoom = 1u << 19;
+// bit 20: behind a menu the game forced to 4:3 in a 16:9 window, draw the user's picture (set_menu_art) instead of black bars.
+inline constexpr std::uint32_t kVideoMenuArt = 1u << 20;
 // Modern camera (host/maximo_camera.hpp): set by the window from PS2_CAMERA > rex-settings.ini; without a window it is PS2_CAMERA=modern.
 void set_camera_modern(bool modern);
 bool camera_modern();

@@ -2887,6 +2887,103 @@ void bench_capture() {
     g_bench_info.clear();
 }
 
+// The picture behind a 4:3 menu in a 16:9 window (kVideoMenuArt): covers the window, cut in the middle, bilinear.
+constexpr const char *kArtShader = R"(
+struct Rect { w: u32, h: u32, sw: u32, sh: u32 };
+@group(0) @binding(0) var<storage, read> pixels: array<u32>;
+@group(0) @binding(1) var<uniform> rect: Rect;
+@vertex
+fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4<f32> {
+    let p = vec2<f32>(f32((i << 1u) & 2u), f32(i & 2u));
+    return vec4<f32>(p * 2.0 - 1.0, 0.0, 1.0);
+}
+@fragment
+fn fs(@builtin(position) at: vec4<f32>) -> @location(0) vec4<f32> {
+    let s = max(f32(rect.sw) / f32(rect.w), f32(rect.sh) / f32(rect.h));
+    let u = (at.x - f32(rect.sw) * 0.5) / s + f32(rect.w) * 0.5;
+    let v = (at.y - f32(rect.sh) * 0.5) / s + f32(rect.h) * 0.5;
+    let f = vec2<f32>(u, v) - 0.5;  // texel centres at +0.5; four taps, clamped to the edge
+    let b = floor(f);
+    let t = f - b;
+    let x0 = u32(clamp(b.x, 0.0, f32(rect.w - 1u)));
+    let y0 = u32(clamp(b.y, 0.0, f32(rect.h - 1u)));
+    let x1 = u32(clamp(b.x + 1.0, 0.0, f32(rect.w - 1u)));
+    let y1 = u32(clamp(b.y + 1.0, 0.0, f32(rect.h - 1u)));
+    let top = mix(unpack4x8unorm(pixels[y0 * rect.w + x0]), unpack4x8unorm(pixels[y0 * rect.w + x1]), t.x);
+    let bottom = mix(unpack4x8unorm(pixels[y1 * rect.w + x0]), unpack4x8unorm(pixels[y1 * rect.w + x1]), t.x);
+    return vec4<f32>(mix(top, bottom, t.y).rgb, 1.0);
+}
+)";
+struct MenuArt {
+    std::vector<std::uint32_t> words;  // decoded, waiting for the upload (or kept for it)
+    std::uint32_t width = 0, height = 0;
+    bool uploaded = false;
+    WGPURenderPipeline pipeline = nullptr;
+    WGPUBindGroup group = nullptr;
+    WGPUBuffer pixels = nullptr, rect = nullptr;
+} g_art;
+
+// True when the art can be drawn; makes the GPU objects on first use (on the presenting thread).
+bool menu_art_ready() {
+    if (g_art.words.empty()) return false;
+    if (g_art.uploaded) return g_art.group != nullptr;
+    g_art.uploaded = true;
+    WGPUShaderSourceWGSL source = WGPU_SHADER_SOURCE_WGSL_INIT;
+    source.code = view(kArtShader);
+    WGPUShaderModuleDescriptor md = WGPU_SHADER_MODULE_DESCRIPTOR_INIT;
+    md.nextInChain = &source.chain;
+    WGPUShaderModule module = wgpuDeviceCreateShaderModule(g_device, &md);
+    WGPUBindGroupLayoutEntry le[2] = {WGPU_BIND_GROUP_LAYOUT_ENTRY_INIT, WGPU_BIND_GROUP_LAYOUT_ENTRY_INIT};
+    le[0].binding = 0;
+    le[0].visibility = WGPUShaderStage_Fragment;
+    le[0].buffer.type = WGPUBufferBindingType_ReadOnlyStorage;
+    le[1].binding = 1;
+    le[1].visibility = WGPUShaderStage_Fragment;
+    le[1].buffer.type = WGPUBufferBindingType_Uniform;
+    WGPUBindGroupLayoutDescriptor ld = WGPU_BIND_GROUP_LAYOUT_DESCRIPTOR_INIT;
+    ld.entryCount = 2;
+    ld.entries = le;
+    WGPUBindGroupLayout layout = wgpuDeviceCreateBindGroupLayout(g_device, &ld);
+    WGPUPipelineLayoutDescriptor pld = WGPU_PIPELINE_LAYOUT_DESCRIPTOR_INIT;
+    pld.bindGroupLayoutCount = 1;
+    pld.bindGroupLayouts = &layout;
+    WGPUPipelineLayout pipeline_layout = wgpuDeviceCreatePipelineLayout(g_device, &pld);
+    WGPUColorTargetState color = WGPU_COLOR_TARGET_STATE_INIT;
+    color.format = g_surface_format;
+    WGPUFragmentState fragment = WGPU_FRAGMENT_STATE_INIT;
+    fragment.module = module;
+    fragment.entryPoint = view("fs");
+    fragment.targetCount = 1;
+    fragment.targets = &color;
+    WGPURenderPipelineDescriptor rd = WGPU_RENDER_PIPELINE_DESCRIPTOR_INIT;
+    rd.layout = pipeline_layout;
+    rd.vertex.module = module;
+    rd.vertex.entryPoint = view("vs");
+    rd.fragment = &fragment;
+    g_art.pipeline = wgpuDeviceCreateRenderPipeline(g_device, &rd);
+    wgpuShaderModuleRelease(module);
+    wgpuPipelineLayoutRelease(pipeline_layout);
+    const std::uint64_t bytes = static_cast<std::uint64_t>(g_art.words.size()) * 4;
+    g_art.pixels = make_buffer(bytes, WGPUBufferUsage_Storage | WGPUBufferUsage_CopyDst);
+    g_art.rect = make_buffer(16, WGPUBufferUsage_Uniform | WGPUBufferUsage_CopyDst);
+    wgpuQueueWriteBuffer(g_queue, g_art.pixels, 0, g_art.words.data(), bytes);
+    WGPUBindGroupEntry be[2] = {WGPU_BIND_GROUP_ENTRY_INIT, WGPU_BIND_GROUP_ENTRY_INIT};
+    be[0].binding = 0;
+    be[0].buffer = g_art.pixels;
+    be[0].size = WGPU_WHOLE_SIZE;
+    be[1].binding = 1;
+    be[1].buffer = g_art.rect;
+    be[1].size = 16;
+    WGPUBindGroupDescriptor bd = WGPU_BIND_GROUP_DESCRIPTOR_INIT;
+    bd.layout = layout;
+    bd.entryCount = 2;
+    bd.entries = be;
+    g_art.group = g_art.pipeline ? wgpuDeviceCreateBindGroup(g_device, &bd) : nullptr;
+    wgpuBindGroupLayoutRelease(layout);
+    if (!g_art.group) std::fprintf(stderr, "[menu-aspect] arte: nao foi possivel criar o desenho; faixas pretas\n");
+    return g_art.group != nullptr;
+}
+
 void draw_blit(WGPURenderPassEncoder pass, WGPURenderPipeline pipeline) {
     wgpuRenderPassEncoderSetPipeline(pass, pipeline);
     wgpuRenderPassEncoderSetBindGroup(pass, 0, g_blit_group, 0, nullptr);
@@ -3161,6 +3258,14 @@ void submit(WGPUTextureView present_view = nullptr) {
         color.view = present_view;
         rd.label = view("Present");
         WGPURenderPassEncoder rp = wgpuCommandEncoderBeginRenderPass(enc, &rd);
+        if (!ps2::widescreen() && (video & kVideoMenuArt) && menu_art_ready()) {
+            const std::uint32_t rect[4] = {g_art.width, g_art.height, g_surface_width, g_surface_height};
+            wgpuQueueWriteBuffer(g_queue, g_art.rect, 0, rect, sizeof rect);
+            wgpuRenderPassEncoderSetViewport(rp, 0.0f, 0.0f, w, h, 0.0f, 1.0f);
+            wgpuRenderPassEncoderSetPipeline(rp, g_art.pipeline);
+            wgpuRenderPassEncoderSetBindGroup(rp, 0, g_art.group, 0, nullptr);
+            wgpuRenderPassEncoderDraw(rp, 3, 1, 0, 0);
+        }
         if (filtered) {
             // An integer viewport keeps the offscreen texels mapped 1:1 and leaves the bars untouched.
             wgpuRenderPassEncoderSetViewport(rp, std::floor((w - dw) * 0.5f), std::floor((h - dh) * 0.5f),
@@ -6253,6 +6358,30 @@ void set_overlay(const std::uint32_t *rgba, std::uint32_t width, std::uint32_t h
     g_overlay.width = width;
     g_overlay.height = height;
     g_overlay.on = g_overlay.group != nullptr;
+}
+
+bool set_menu_art(const std::string &path) {
+    post::drain();  // the presenting thread is not using the old picture
+    if (g_art.group) wgpuBindGroupRelease(g_art.group);
+    if (g_art.pixels) wgpuBufferRelease(g_art.pixels);
+    if (g_art.rect) wgpuBufferRelease(g_art.rect);
+    if (g_art.pipeline) wgpuRenderPipelineRelease(g_art.pipeline);
+    g_art = MenuArt{};
+    std::vector<std::uint32_t> words;
+    std::uint32_t w = 0, h = 0;
+    if (!decode_png_rgba_ps2(path, w, h, words)) {
+        std::fprintf(stderr, "[menu-aspect] arte: sem imagem valida em %s; faixas pretas\n", path.c_str());
+        return false;
+    }
+    // 8192 px a side; the storage buffer binding limit (128 MiB by default) caps the bytes too
+    if (w > 8192 || h > 8192 || static_cast<std::uint64_t>(w) * h * 4 > (128u << 20)) {
+        std::fprintf(stderr, "[menu-aspect] arte: %ux%u e grande demais; faixas pretas\n", w, h);
+        return false;
+    }
+    g_art.words = std::move(words);
+    g_art.width = w;
+    g_art.height = h;
+    return true;
 }
 
 bool present_again() {

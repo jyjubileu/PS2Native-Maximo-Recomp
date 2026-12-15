@@ -279,6 +279,18 @@ int settings_test(const std::string &path) {
         check(rexsettings::load(fmv_path).fmv_aspect == MovieAspect::pillarbox, "an unknown fmv_aspect falls back to the default");
     }
     {
+        const auto menu_path = path + "/menu-aspect-roundtrip.ini";
+        using rexsettings::MenuAspect;
+        check(rexsettings::load(menu_path).menu_aspect == MenuAspect::stretch, "a profile without a choice stretches the menus (default)");
+        auto menu = rexsettings::Preferences{};
+        for (const auto mode : {MenuAspect::art, MenuAspect::pillarbox, MenuAspect::stretch}) {
+            menu.menu_aspect = mode;
+            check(rexsettings::save(menu_path, menu, why) && rexsettings::load(menu_path).menu_aspect == mode, "menu_aspect survives saving and loading");
+        }
+        std::ofstream(ps2::os::path(menu_path)) << "menu_aspect = banana\n";
+        check(rexsettings::load(menu_path).menu_aspect == MenuAspect::stretch, "an unknown menu_aspect falls back to the default");
+    }
+    {
         const auto cam_path = path + "/camera-mode-roundtrip.ini";
         using rexsettings::CameraMode;
         check(rexsettings::load(cam_path).camera_mode == CameraMode::classic, "a profile without a choice keeps the classic camera (default)");

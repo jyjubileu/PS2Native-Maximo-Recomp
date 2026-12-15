@@ -77,14 +77,20 @@ std::vector<Menu> build() {
                  {cell(6, 0, 0, 238, 302, 317, 12), cell(7, 1, 0, 315, 385, 317, 12)}, {}, kTriangle, 0, kLeft, kRight});
     {
         // inventory (Select in play): two rows of 12 icons, idx = row * 12 + position from the left (pad: right wraps 11 -> 0)
-        Menu m{"inventory", 1, 3, 0x00345738, 0, 23, {}, {}, kTriangle, 0, kUp, kDown};
+        Menu m{"inventory", 1, 3, 0x00345738, 0, 35, {}, {}, kTriangle, 0, kUp, kDown};
         const int xs[2][12] = {{47, 102, 145, 192, 240, 287, 335, 405, 452, 492, 541, 588}, {47, 102, 145, 192, 240, 287, 335, 405, 452, 492, 532, 572}};
         const int ys[2][12] = {{115, 135, 103, 103, 103, 103, 103, 103, 127, 100, 103, 103}, {213, 238, 202, 202, 202, 202, 202, 203, 218, 207, 218, 207}};
         for (int r = 0; r < 2; ++r)
             for (int c = 0; c < 12; ++c) m.items.push_back(cell(r * 12 + c, c, r, xs[r][c] - 20, xs[r][c] + 20, ys[r][c], 20));
+        // the counters at the top right (31 Death Coin, 32/33 Soul Stone, 34 Koin, 35 Iron Key) are a row above columns 7..11
+        // (row -1); 33 is the Soul Stone again, so it gets no area of its own
+        const int hud[5] = {405, 461, 461, 519, 572};
+        for (int c = 0; c < 5; ++c) m.items.push_back(cell(31 + c, 7 + c, -1, hud[c] - 25, c == 2 ? hud[c] - 25 : hud[c] + 25, 48, 22));
         m.wrap = 12;
         t.push_back(m);
         m.mode = 5;  // the same screen while an item's hint box is up (sword, shield, ...)
+        t.push_back(m);
+        m.mode = 3;  // and with the hint box of some items (Iron Key, Spark Aura)
         t.push_back(std::move(m));
     }
     {
@@ -133,12 +139,12 @@ const Item *find_idx(const Menu &m, int idx) {
     return nullptr;
 }
 
+}  // namespace
+
 bool pal_menus() {
     // the pause handler's code, as the pause prototype checked (SLES_517.59 only)
     return ps2::ld32(0x0014027c) == 0x8c440000 && ps2::ld32(0x0014032c) == 0xac229a84;
 }
-
-}  // namespace
 
 MenuMouse &menu_mouse() {
     static MenuMouse m;
@@ -307,6 +313,7 @@ std::uint16_t MenuMouse::step(const Menu &m, int idx, std::uint64_t frame) {
     req_.from = idx;
     req_.at = frame;
     if (from->col == to->col) return pulse(to->row > from->row ? kDown : kUp);
+    if (from->row < 0 && to->row >= 0) return pulse(kDown);  // left and right only go round the counters: step down into the grid first
     // the inventory's rows wrap round (12 columns): take the shorter way
     const int ahead = m.wrap ? (to->col - from->col + m.wrap) % m.wrap : 0;
     return pulse(m.wrap ? (ahead <= m.wrap / 2 ? kRight : kLeft) : to->col > from->col ? kRight : kLeft);
