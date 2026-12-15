@@ -15,11 +15,13 @@ namespace rexsettings {
 enum class Renderer { automatic, d3d12, vulkan, cpu };
 enum class Sync { automatic, fifo, immediate };
 enum class AntiAliasing { off, fxaa, smaa };
+enum class MovieAspect { stretch, pillarbox, zoom };  // films (IPU) in a 16:9 game
+enum class MenuAspect { stretch, pillarbox, art };  // menus shown 4:3 in a 16:9 game
+enum class CameraMode { classic, modern };  // F1: "Câmera"
 enum class WeaponSwitch { original, radial, dpad };
 
 constexpr int kLeftTrigger = SDL_CONTROLLER_BUTTON_MAX, kRightTrigger = kLeftTrigger + 1;
 constexpr int kPadButtons = 16;
-constexpr int kPcsx2StickGain = 133;
 
 struct Pad {
     // SDL inputs in the order of the PS2 pad bits.
@@ -33,7 +35,6 @@ struct Pad {
     WeaponSwitch weapon_switch = WeaponSwitch::original;
     int deadzone = 0;
     int sensitivity = 100;
-    bool left_reference_gain = false;
     std::array<bool, 4> invert{};  // LX, LY, RX, RY.
     bool rumble = true;
 };
@@ -55,6 +56,10 @@ struct Preferences {
     int cas_strength = 30;
     bool area_reduction = false;
     bool sharp_reduction = true;  // stage 11B: sharpen a reduced picture with the sharp look (F1: "Nitidez na redução")
+    MovieAspect fmv_aspect = MovieAspect::pillarbox;  // F1: "Vídeos em 16:9"
+    MenuAspect menu_aspect = MenuAspect::stretch;  // F1: "Menus em 16:9"
+    CameraMode camera_mode = CameraMode::classic;  // F1: "Câmera"; PS2_CAMERA=modern|classic wins
+    bool texture_pack = false;  // PCSX2 pack in <install>\texturas (next to saves\, where the ini is); read only when the game opens
     // ReX Lighting (experimental SSAO from the game's depth); defaults come from ps2::rexao::Settings (off).
     ps2::rexao::Mode ao_mode = ps2::rexao::Settings{}.mode;
     ps2::rexao::Quality ao_quality = ps2::rexao::Settings{}.quality;
@@ -63,6 +68,7 @@ struct Preferences {
     ps2::rexao::Debug ao_debug = ps2::rexao::Settings{}.debug;
     bool ao_temporal = ps2::rexao::Settings{}.temporal;  // REX-LIGHTING-15 (F1: "Filtragem temporal")
     int aspect = -1;  // -1 not chosen (4:3), 0 4:3, 1 16:9: only a build that can change the shape in play uses it
+    std::string ui_language = "pt-BR";  // F1 menu language (f1text codes); PS2_UI_LANGUAGE wins; the launcher writes it too
     std::string language;  // empty: not chosen; english, french, spanish, german or italian (only a modern boot build uses it)
     bool default_keys = false;
     std::array<std::optional<std::vector<int>>, keymap::kChangeableCount> keys;
@@ -80,5 +86,6 @@ bool assign_weapon_wheel(Pad &pad, int input, std::string &message);
 bool weapon_wheel_button(const Pad &pad, int input);
 bool assign_pad(Pad &pad, int bit, int input, std::string &message);
 std::uint8_t stick_value(int raw, const Pad &pad, int axis);
+void left_stick_values(int raw_x, int raw_y, const Pad &pad, std::uint8_t &x, std::uint8_t &y);
 
 }  // namespace rexsettings

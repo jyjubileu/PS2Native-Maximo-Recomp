@@ -8,6 +8,7 @@
 #include <windows.h>
 #include <wincodec.h>
 
+#include "f1_text.hpp"
 #include "ps2/os.hpp"
 
 #include <algorithm>
@@ -376,7 +377,7 @@ bool Menu::draw_medieval(int width, int height, Picture &out, bool wide_canvas) 
         tabs_[i] = hit(region);
         const bool is_active = i == static_cast<int>(tab_);
         paint.plate(is_active ? Art::tab_selected : Art::tab_normal, region);
-        paint.text(box(x + 24, 163, tab_w - 48, 44), 34, kTabs[i], is_active ? ivory : muted, DT_CENTER);
+        paint.text(box(x + 24, 163, tab_w - 48, 44), 34, f1text::tr(kTabs[i]), is_active ? ivory : muted, DT_CENTER);
     }
 
     constexpr int row_x = 65, row_y = 233, row_w = 1240, row_h = 55;
@@ -425,7 +426,7 @@ bool Menu::draw_medieval(int width, int height, Picture &out, bool wide_canvas) 
             const auto texture = i == pressed_button_ ? Art::button_pressed :
                 i == hover_button_ || selected_ == n + i || i == 2 ? Art::button_hover : Art::button_normal;
             paint.plate(texture, region);
-            paint.text(box(x + 50, 784 + (i == pressed_button_ ? 2 : 0), 268, 60), 32, kButtons[i], ivory, DT_CENTER);
+            paint.text(box(x + 50, 784 + (i == pressed_button_ ? 2 : 0), 268, 60), 32, f1text::tr(kButtons[i]), ivory, DT_CENTER);
             if (selected_ == n + i) paint.plate(Art::divider_gold, box(x + 122, 838, 124, 6));
         }
     }
@@ -438,12 +439,12 @@ bool Menu::draw_medieval(int width, int height, Picture &out, bool wide_canvas) 
     keycap(135, 57, "Tab");
     keycap(211, 44, "LB");
     keycap(263, 44, "RB");
-    paint.text(box(316, 879, 102, 38), 22, "abas", muted);
+    paint.text(box(316, 879, 200, 38), 22, f1text::tr("abas"), muted);
     keycap(530, 146, "Ctrl+Enter");
     keycap(687, 35, "Y");
-    paint.text(box(735, 879, 108, 38), 22, "aplicar", muted);
+    paint.text(box(735, 879, 250, 38), 22, f1text::tr("aplicar"), muted);
     keycap(1004, 49, "F1");
-    paint.text(box(1066, 879, 198, 38), 22, "fechar", muted);
+    paint.text(box(1066, 879, 198, 38), 22, f1text::tr("fechar"), muted);
     paint.finish();
     return true;
 }

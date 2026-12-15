@@ -12,6 +12,7 @@
 // Passes, each a dispatch of 8 x 8 threads, all over one picture (the frame buffer of the draw that triggers the effect):
 //   rexao_depth   half resolution: one coherent depth layer per 2 x 2 block of internal samples
 //   rexao_main    half resolution: occlusion (Alchemy / Scalable AO estimator, McGuire et al. 2011/2012), from the half depth
+//   rexao_gtao    half resolution: the same output by GTAO (Jimenez et al. 2016) when the mode is gtao, in place of rexao_main
 //   rexao_blur    half resolution: separable bilateral filter, weights fall with depth difference (prm 13: 0 across, 1 down)
 //   rexao_apply   full internal resolution: depth-aware upsample, multiply the colour (alpha kept), or the debug views
 //
@@ -21,7 +22,7 @@
 // 19 bias (fraction of the radius), 20 focal length in pixels, 21 fade start, 22 fade end (view depth), 23 largest radius in
 // half-resolution samples, 24 contrast (exponent on the occlusion).
 // REX-LIGHTING-05 investigation switches (all zero = the 04 behaviour): 25 flags (bit 0 no near-tap weight, bit 1 no
-// compression), 26 vertical focal length in displayed lines (float; 20 is then the horizontal one), 27 sine of the angle bias
+// compression; bit 3 GTAO instead of the SAO estimator, bit 4 GTAO rotates its slices per frame, for the temporal filter), 26 vertical focal length in displayed lines (float; 20 is then the horizontal one), 27 sine of the angle bias
 // (float), 28 normal mode (0 the 04 plane test, 1 the 03 nearer side, 2 the side that best continues its own slope),
 // 29 depth mode (0 the 04 coherent layer, 1 the nearest sample of the block, 2 as 0 plus full-resolution taps),
 // debug 3 writes the raw 24-bit Z into RGB, debug 4 the reconstructed normal.
@@ -214,34 +215,20 @@ fn rexao_hash(x: u32, y: u32) -> f32 {
     return (f32(order[i]) + 0.5) / 16.0;
 }
 
-@compute @workgroup_size(8, 8)
-fn rexao_main(@builtin(global_invocation_id) gid: vec3<u32>) {
-    let hw = prm(9u);
-    let hh = prm(10u);
-    if (gid.x >= hw || gid.y >= hh) {
-        return;
-    }
-    if ((prm(31u) & 4u) != 0u) {
-        rexao_put(3u, gid.x, gid.y, 0.0);  // 08: no normal (alpha 0) until one is found below
-    }
-    let d = rexao_get(0u, gid.x, gid.y);
-    if (d <= 0.0) {
-        rexao_put(1u, gid.x, gid.y, 1.0);
-        return;
-    }
-    let fx = f32(gid.x);
-    let fy = f32(gid.y);
-    let p = rexao_pos(fx, fy, d);
-
+// The view-space normal of a half-resolution cell (facing the camera), by the modes of prm 28; zero when the neighbours give no
+// plane. Shared by rexao_main and rexao_gtao.
+fn rexao_cell_normal(gx: u32, gy: u32, hw: u32, hh: u32, d: f32, p: vec3<f32>) -> vec3<f32> {
+    let fx = f32(gx);
+    let fy = f32(gy);
     // The border has only one usable neighbour, and the last half cell can contain a single internal sample.
-    let xl = max(gid.x, 1u) - 1u;
-    let xr = min(gid.x + 1u, hw - 1u);
-    let yu = max(gid.y, 1u) - 1u;
-    let yd = min(gid.y + 1u, hh - 1u);
-    let dl = select(0.0, max(rexao_get(0u, xl, gid.y), 0.0), xl != gid.x);
-    let dr = select(0.0, max(rexao_get(0u, xr, gid.y), 0.0), xr != gid.x);
-    let du = select(0.0, max(rexao_get(0u, gid.x, yu), 0.0), yu != gid.y);
-    let dd = select(0.0, max(rexao_get(0u, gid.x, yd), 0.0), yd != gid.y);
+    let xl = max(gx, 1u) - 1u;
+    let xr = min(gx + 1u, hw - 1u);
+    let yu = max(gy, 1u) - 1u;
+    let yd = min(gy + 1u, hh - 1u);
+    let dl = select(0.0, max(rexao_get(0u, xl, gy), 0.0), xl != gx);
+    let dr = select(0.0, max(rexao_get(0u, xr, gy), 0.0), xr != gx);
+    let du = select(0.0, max(rexao_get(0u, gx, yu), 0.0), yu != gy);
+    let dd = select(0.0, max(rexao_get(0u, gx, yd), 0.0), yd != gy);
     let radius = rexao_f(17u);
     let inv_depth = 1.0 / d;
     let quantization = 2.0 * rexao_depth_step(d);
@@ -263,10 +250,10 @@ fn rexao_main(@builtin(global_invocation_id) gid: vec3<u32>) {
         let x2r = min(xr + 1u, hw - 1u);
         let y2u = max(yu, 1u) - 1u;
         let y2d = min(yd + 1u, hh - 1u);
-        let dl2 = select(0.0, max(rexao_get(0u, x2l, gid.y), 0.0), x2l != xl);
-        let dr2 = select(0.0, max(rexao_get(0u, x2r, gid.y), 0.0), x2r != xr);
-        let du2 = select(0.0, max(rexao_get(0u, gid.x, y2u), 0.0), y2u != yu);
-        let dd2 = select(0.0, max(rexao_get(0u, gid.x, y2d), 0.0), y2d != yd);
+        let dl2 = select(0.0, max(rexao_get(0u, x2l, gy), 0.0), x2l != xl);
+        let dr2 = select(0.0, max(rexao_get(0u, x2r, gy), 0.0), x2r != xr);
+        let du2 = select(0.0, max(rexao_get(0u, gx, y2u), 0.0), y2u != yu);
+        let dd2 = select(0.0, max(rexao_get(0u, gx, y2d), 0.0), y2d != yd);
         tx = rexao_side_best(p, pl, pr, dl2, dr2);
         ty = rexao_side_best(p, pu, pd, du2, dd2);
     } else {
@@ -276,12 +263,41 @@ fn rexao_main(@builtin(global_invocation_id) gid: vec3<u32>) {
     var n = cross(tx, ty);
     let nl = length(n);
     if (nl < 1e-12) {
-        rexao_put(1u, gid.x, gid.y, 1.0);
-        return;
+        return vec3<f32>(0.0);
     }
     n = n / nl;
     if (dot(n, p) > 0.0) {
         n = -n;  // facing the camera
+    }
+    return n;
+}
+
+@compute @workgroup_size(8, 8)
+fn rexao_main(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let hw = prm(9u);
+    let hh = prm(10u);
+    if (gid.x >= hw || gid.y >= hh) {
+        return;
+    }
+    if ((prm(31u) & 4u) != 0u) {
+        rexao_put(3u, gid.x, gid.y, 0.0);  // 08: no normal (alpha 0) until one is found below
+    }
+    let d = rexao_get(0u, gid.x, gid.y);
+    if (d <= 0.0) {
+        rexao_put(1u, gid.x, gid.y, 1.0);
+        return;
+    }
+    let fx = f32(gid.x);
+    let fy = f32(gid.y);
+    let p = rexao_pos(fx, fy, d);
+
+    let radius = rexao_f(17u);
+    let inv_depth = 1.0 / d;
+    let quantization = 2.0 * rexao_depth_step(d);
+    let n = rexao_cell_normal(gid.x, gid.y, hw, hh, d, p);
+    if (dot(n, n) == 0.0) {
+        rexao_put(1u, gid.x, gid.y, 1.0);
+        return;
     }
     if ((prm(31u) & 4u) != 0u) {
         // 08: the normal for the filter's normal weight. The top byte is fixed at 0x40 so the stored bits are always an ordinary
@@ -358,6 +374,130 @@ fn rexao_main(@builtin(global_invocation_id) gid: vec3<u32>) {
     // Compress dense occlusion smoothly while preserving weak contacts and the same response on all geometry.
     let compressed = select(1.0 - obscurance * (1.0 - 0.35 * obscurance), ao, (flags & 2u) != 0u);
     rexao_put(1u, gid.x, gid.y, compressed);
+}
+
+// Interleaved gradient noise (Jimenez 2014): a cheap, well spread per-cell value in [0, 1) that the filter turns into smooth grain.
+fn rexao_ign(x: u32, y: u32) -> f32 {
+    return fract(52.9829189 * fract(0.06711056 * f32(x) + 0.00583715 * f32(y)));
+}
+
+// GTAO (Jimenez et al. 2016): visibility from the horizon angles of a few screen slices, with the cosine-weighted integral done
+// analytically for the surface normal. It replaces rexao_main (flags bit 3), takes the same half depth plane, the same normal and
+// the same radius on screen, and writes plane 1 in the same form (1 = open, 0 = fully occluded), so blur, temporal and apply are
+// unchanged. Bit 4 adds a golden-ratio step per frame to the noise (the temporal filter then averages it out); without it the
+// grain is fixed in time and cannot flicker.
+@compute @workgroup_size(8, 8)
+fn rexao_gtao(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let hw = prm(9u);
+    let hh = prm(10u);
+    if (gid.x >= hw || gid.y >= hh) {
+        return;
+    }
+    if ((prm(31u) & 4u) != 0u) {
+        rexao_put(3u, gid.x, gid.y, 0.0);
+    }
+    let d = rexao_get(0u, gid.x, gid.y);
+    if (d <= 0.0) {
+        rexao_put(1u, gid.x, gid.y, 1.0);
+        return;
+    }
+    let fx = f32(gid.x);
+    let fy = f32(gid.y);
+    let p = rexao_pos(fx, fy, d);
+    let n = rexao_cell_normal(gid.x, gid.y, hw, hh, d, p);
+    if (dot(n, n) == 0.0) {
+        rexao_put(1u, gid.x, gid.y, 1.0);
+        return;
+    }
+    if ((prm(31u) & 4u) != 0u) {
+        rexao_put(3u, gid.x, gid.y, bitcast<f32>(pack4x8unorm(vec4<f32>(n * 0.5 + 0.5, 64.0 / 255.0))));
+    }
+    if (prm(12u) == 4u) {
+        rexao_put(1u, gid.x, gid.y, bitcast<f32>(pack4x8unorm(vec4<f32>(n * 0.5 + 0.5, 1.0))));
+        return;
+    }
+    let radius = rexao_f(17u);
+    // the radius on screen in half-resolution samples, as in rexao_main
+    let r_px = min(radius * rexao_f(20u) / d * f32(SCALE) * 0.5, rexao_f(23u));
+    if (r_px < 1.0) {
+        rexao_put(1u, gid.x, gid.y, 1.0);
+        return;
+    }
+    let inv_rows = rexao_focal_y() / rexao_f(20u) / f32(prm(15u));
+    let view = normalize(-p);
+    let count = max(prm(11u), 4u);
+    let slices = max(count / 4u, 1u);
+    let steps = max(count / 2u, 1u);
+    var turn = 0.0;
+    if ((prm(25u) & 16u) != 0u) {
+        turn = fract(f32(prm(14u)) * 0.618034);
+    }
+    let noise_angle = fract(rexao_ign(gid.x, gid.y) + turn);
+    let noise_step = fract(rexao_ign(gid.y + 37u, gid.x + 91u) + turn);
+    let first = 1.0;  // the march starts a cell away: the centre's own neighbours are what the near fade below removes
+    var visibility = 0.0;
+    var weight = 0.0;
+    for (var i = 0u; i < slices; i = i + 1u) {
+        let phi = (f32(i) + noise_angle) / f32(slices) * 3.14159265;
+        let dir = vec2<f32>(cos(phi), sin(phi));
+        // the screen direction is also the view-space one (x right, y down): the cell steps carry the focal lengths
+        let dir3 = vec3<f32>(dir, 0.0);
+        let axis = normalize(cross(dir3, view));
+        let ortho = dir3 - view * dot(dir3, view);
+        // the normal in the slice plane
+        let proj_n = n - axis * dot(n, axis);
+        let proj_len = length(proj_n);
+        if (proj_len < 1e-5) {
+            continue;
+        }
+        let n_ang = select(-1.0, 1.0, dot(ortho, proj_n) >= 0.0) * acos(clamp(dot(proj_n / proj_len, view), -1.0, 1.0));
+        var cos_h = vec2<f32>(-1.0);  // the highest horizon cosine on the negative (x) and positive (y) side
+        for (var side = 0u; side < 2u; side = side + 1u) {
+            let sgn = select(-1.0, 1.0, side == 1u);
+            for (var j = 0u; j < steps; j = j + 1u) {
+                let h = first + (f32(j) + noise_step) / f32(steps) * (r_px - first);
+                let ox = fx + sgn * dir.x * h;
+                let oy = fy + sgn * dir.y * h * inv_rows;
+                if (ox < -0.5 || oy < -0.5 || ox >= f32(hw) - 0.5 || oy >= f32(hh) - 0.5) {
+                    break;
+                }
+                let qx = u32(ox + 0.5);
+                let qy = u32(oy + 0.5);
+                let dq = rexao_get(0u, qx, qy);
+                if (dq <= 0.0) {
+                    continue;  // sky does not occlude
+                }
+                let delta = rexao_pos(f32(qx), f32(qy), dq) - p;
+                let len = length(delta);
+                if (len < 1e-6) {
+                    continue;
+                }
+                let fall = smoothstep(0.6 * radius, radius, len);  // samples near the radius fade out (no halos at silhouettes)
+                // very close samples fade out too, as rexao_main's near weight: there the cell's quantised depth and the facets
+                // make the horizon jump between neighbours, which is the shimmer when the camera moves
+                let near = 1.0 - smoothstep(0.12 * radius, 0.3 * radius, len);
+                let c = mix(dot(delta, view) / len, -1.0, max(fall, near));
+                if (side == 0u) {
+                    cos_h.x = max(cos_h.x, c);
+                } else {
+                    cos_h.y = max(cos_h.y, c);
+                }
+            }
+        }
+        // horizons clamped to the hemisphere of the normal, then the analytic cosine-weighted arc
+        let h1 = n_ang + max(-acos(clamp(cos_h.x, -1.0, 1.0)) - n_ang, -1.5707963);
+        let h2 = n_ang + min(acos(clamp(cos_h.y, -1.0, 1.0)) - n_ang, 1.5707963);
+        let sn = sin(n_ang);
+        let cn = cos(n_ang);
+        let arc = 0.25 * ((-cos(2.0 * h1 - n_ang) + cn + 2.0 * h1 * sn) + (-cos(2.0 * h2 - n_ang) + cn + 2.0 * h2 * sn));
+        visibility = visibility + proj_len * arc;
+        weight = weight + proj_len;
+    }
+    // plane 1 holds 1 - obscurance like rexao_main; the SAO compression is not used (the arc is already a smooth cosine-weighted
+    // visibility, REX_AO_CONTRAST still applies as the exponent). Intensity stays in rexao_apply.
+    // slot 19 (the SAO bias, unused here) carries the GTAO strength (REX_AO_GTAO_STRENGTH in gpu.cpp)
+    let open = 1.0 -(1.0 - select(1.0, clamp(visibility / weight, 0.0, 1.0), weight > 0.0)) * rexao_f(19u);
+    rexao_put(1u, gid.x, gid.y, pow(open, max(rexao_f(24u), 0.1)));
 }
 
 // 08: one cell's depth along the filter's axis (0 outside the picture or sky)

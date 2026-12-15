@@ -1,5 +1,7 @@
 #include "quickmenu.hpp"
 
+#include "f1_text.hpp"
+
 #include <algorithm>
 #include <cstdlib>
 #include <string_view>
@@ -136,6 +138,15 @@ Letter next_letter(std::string_view &line) {
         case 0xa1: return {upper ? 'A' : 'a', '\''};
         case 0xa2: return {upper ? 'A' : 'a', '^'};
         case 0xa3: return {upper ? 'A' : 'a', '~'};
+        case 0xa4: return {upper ? 'A' : 'a', '"'};  // the letters of the other menu languages
+        case 0xa8: return {upper ? 'E' : 'e', '\x60'};
+        case 0xae: return {upper ? 'I' : 'i', '^'};
+        case 0xaf: return {upper ? 'I' : 'i', '"'};
+        case 0xb1: return {upper ? 'N' : 'n', '~'};
+        case 0xb6: return {upper ? 'O' : 'o', '"'};
+        case 0xb9: return {upper ? 'U' : 'u', '\x60'};
+        case 0xbb: return {upper ? 'U' : 'u', '^'};
+        case 0xbc: return {upper ? 'U' : 'u', '"'};
         case 0xa7: return {upper ? 'C' : 'c', ','};
         case 0xa9: return {upper ? 'E' : 'e', '\''};
         case 0xaa: return {upper ? 'E' : 'e', '^'};
@@ -189,6 +200,7 @@ struct Canvas {
             case '\x60': fill(x + s, y - 2 * s, s, s, color); fill(x + 2 * s, y - s, s, s, color); break;
             case '^': fill(x + s, y - s, 3 * s, s, color); fill(x + 2 * s, y - 2 * s, s, s, color); break;
             case '~': fill(x + s, y - 2 * s, 2 * s, s, color); fill(x + 3 * s, y - s, s, s, color); break;
+            case '"': fill(x + s, y - 2 * s, s, s, color); fill(x + 3 * s, y - 2 * s, s, s, color); break;
             case ',': fill(x + 2 * s, y + 7 * s, s, 2 * s, color); fill(x + s, y + 9 * s, s, s, color); break;
             }
         }
@@ -328,7 +340,7 @@ void Menu::draw(int window_width, int window_height, View view, Picture &out, bo
     fill({px, py, pw, ph}, kEdge);
     fill({px + 1, py + 1, pw - 2, ph - 2}, kPanel);
     if (pw < 220 * s || ph < 116 * s) {
-        text(px + 8 * s, py + 8 * s, s, "F1  Fechar", kText, pw - 16 * s);
+        text(px + 8 * s, py + 8 * s, s, f1text::tr("F1  Fechar"), kText, pw - 16 * s);
         return;
     }
     const int x = px + margin, w = pw - 2 * margin;
@@ -343,7 +355,7 @@ void Menu::draw(int window_width, int window_height, View view, Picture &out, bo
         const auto &tab = tabs_[i] = {x + i * tab_w, tab_y, tab_w - 2 * s, 18 * s};
         fill(tab, active ? kSelected : kHeader);
         if (active) fill({tab.x, tab.y + tab.h - s, tab.w, s}, kAccent);
-        text(tab.x + 8 * s, tab.y + 5 * s, s, kTabs[i], active ? kAccent : kMuted, tab.w - 10 * s);
+        text(tab.x + 8 * s, tab.y + 5 * s, s, f1text::tr(kTabs[i]), active ? kAccent : kMuted, tab.w - 10 * s);
     }
 
     const int footer = py + ph - (view_.settings ? 49 : 28) * s;
@@ -379,10 +391,10 @@ void Menu::draw(int window_width, int window_height, View view, Picture &out, bo
             const auto &button = buttons_[i] = {x + i * bw, footer + 13 * s, bw - 2 * s, 17 * s};
             fill(button, i == 2 ? kAccent : kHeader);
             if (selected_ == n + i) fill({button.x, button.y + button.h - s, button.w, s}, i == 2 ? kDark : kAccent);
-            text(button.x + 7 * s, button.y + 5 * s, s, kButtons[i], i == 2 ? kDark : kText, button.w - 9 * s);
+            text(button.x + 7 * s, button.y + 5 * s, s, f1text::tr(kButtons[i]), i == 2 ? kDark : kText, button.w - 9 * s);
         }
     }
-    text(x, py + ph - 12 * s, s, "Tab / LB RB: abas     Ctrl+Enter / Y: aplicar     F1: fechar", kMuted, w);
+    text(x, py + ph - 12 * s, s, f1text::tr("Tab / LB RB: abas     Ctrl+Enter / Y: aplicar     F1: fechar"), kMuted, w);
 }
 
 void Menu::draw_note(int window_width, int window_height, const std::string &text, Picture &out, bool centered) {
@@ -412,7 +424,7 @@ void draw_weapon_wheel(int window_width, int window_height, int selected, int eq
     const std::array colors{rgba(207, 227, 244), rgba(255, 150, 70), rgba(226, 187, 128), rgba(127, 220, 250)};
     const std::array<std::string_view, 4> labels{"PARILLA", "FLAME", "HAMMER OF", "BLEAK FORGE"};
     const int font = diameter >= 380 ? 2 : 1;
-    const std::array<std::string_view, 4> captions{"Espada normal", "Espada de fogo", "Martelo normal", "Martelo de gelo"};
+    const std::array<std::string_view, 4> captions{f1text::tr("Espada normal"), f1text::tr("Espada de fogo"), f1text::tr("Martelo normal"), f1text::tr("Martelo de gelo")};
     const auto active = [&](int i) { return (available & (1u << i)) != 0; };
 
     out.width = out.height = diameter;
@@ -495,7 +507,7 @@ void draw_weapon_wheel(int window_width, int window_height, int selected, int eq
         if (i == equipped && active(i))
             canvas.fill(x - 3 * scale, label_y + ((i == 1 || i == 2) ? 20 : 11) * font, 6 * scale, 2 * scale, metal);
     }
-    centered(center, center - 16, font, active(selected) ? "EQUIPADA" : "BLOQUEADA",
+    centered(center, center - 16, font, active(selected) ? f1text::tr("EQUIPADA") : f1text::tr("BLOQUEADA"),
              active(selected) ? rgba(159, 180, 201) : rgba(217, 166, 122));
     centered(center, center + 3, 1, active(selected) ? captions[equipped] : captions[selected],
              rgba(238, 242, 246));

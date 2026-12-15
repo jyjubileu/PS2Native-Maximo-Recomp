@@ -12,6 +12,7 @@
 #include "ps2/rexao.hpp"
 #include "ps2/system.hpp"
 #include "ps2/video.hpp"
+#include "../../ipu/ipu.hpp"
 
 #include <webgpu/webgpu.h>
 #ifndef __EMSCRIPTEN__
@@ -58,11 +59,11 @@ namespace ps2::gs::gpu {
 
 namespace {
 
-// kAoDepth..kAoTemporal: ReX Lighting (rexao.wgsl). Built from a separate module on first use or during explicit startup warmup.
-enum Pipeline { kUpload, kCopyRead, kCopyWrite, kLoadClut, kDisplay, kRaster, kResolve, kSnapshot, kDecode, kAoDepth, kAoMain, kAoBlur, kAoApply, kAoTemporal, kPipelines };
+// kAoDepth..kAoGtao: ReX Lighting (rexao.wgsl). Built from a separate module on first use or during explicit startup warmup.
+enum Pipeline { kUpload, kCopyRead, kCopyWrite, kLoadClut, kDisplay, kRaster, kResolve, kSnapshot, kDecode, kAoDepth, kAoMain, kAoBlur, kAoApply, kAoTemporal, kAoGtao, kPipelines };
 const char *const kEntryPoints[kPipelines] = {"upload", "copy_read", "copy_write", "load_clut", "display", "raster", "resolve", "snapshot", "decode",
-                                              "rexao_depth", "rexao_main", "rexao_blur", "rexao_apply", "rexao_temporal"};
-constexpr bool is_ao(int p) { return p >= kAoDepth && p <= kAoTemporal; }
+                                              "rexao_depth", "rexao_main", "rexao_blur", "rexao_apply", "rexao_temporal", "rexao_gtao"};
+constexpr bool is_ao(int p) { return p >= kAoDepth && p <= kAoGtao; }
 
 constexpr std::uint32_t kParamStride = 256;
 constexpr std::uint32_t kClutSlots = 2048;
@@ -105,8 +106,13 @@ struct alignas(16) BlitParams {
     std::uint32_t align_source;
     std::uint32_t older, motion_history;
     std::uint32_t oldest, dual_history;
-    std::uint32_t padding[2]{};
+    float uv_y;  // vertical scale of the picture's UV around the middle: 1 normally, 0.75 for a 4:3 film zoomed into a 16:9 window
+    std::uint32_t padding{};
 };
+// How a film is shown in a 16:9 game (decided once per present; the same value serves present_again): 0 stretched, 1 4:3 with bars, 2 zoomed.
+std::atomic<unsigned> g_movie_mode{0};
+float present_aspect() { return ps2::widescreen() && g_movie_mode.load(std::memory_order_relaxed) != 1 ? 16.0f / 9.0f : 4.0f / 3.0f; }
+float present_uv_y() { return g_movie_mode.load(std::memory_order_relaxed) == 2 ? 0.75f : 1.0f; }
 // The overlay (overlay.hpp): the quick menu's panel, drawn over the game's picture in the present pass with alpha blending. Its pixels
 // sit in a storage buffer like everything else here (no texture: the same code on every backend and in the browser build).
 struct Overlay {
@@ -2881,6 +2887,103 @@ void bench_capture() {
     g_bench_info.clear();
 }
 
+// The picture behind a 4:3 menu in a 16:9 window (kVideoMenuArt): covers the window, cut in the middle, bilinear.
+constexpr const char *kArtShader = R"(
+struct Rect { w: u32, h: u32, sw: u32, sh: u32 };
+@group(0) @binding(0) var<storage, read> pixels: array<u32>;
+@group(0) @binding(1) var<uniform> rect: Rect;
+@vertex
+fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4<f32> {
+    let p = vec2<f32>(f32((i << 1u) & 2u), f32(i & 2u));
+    return vec4<f32>(p * 2.0 - 1.0, 0.0, 1.0);
+}
+@fragment
+fn fs(@builtin(position) at: vec4<f32>) -> @location(0) vec4<f32> {
+    let s = max(f32(rect.sw) / f32(rect.w), f32(rect.sh) / f32(rect.h));
+    let u = (at.x - f32(rect.sw) * 0.5) / s + f32(rect.w) * 0.5;
+    let v = (at.y - f32(rect.sh) * 0.5) / s + f32(rect.h) * 0.5;
+    let f = vec2<f32>(u, v) - 0.5;  // texel centres at +0.5; four taps, clamped to the edge
+    let b = floor(f);
+    let t = f - b;
+    let x0 = u32(clamp(b.x, 0.0, f32(rect.w - 1u)));
+    let y0 = u32(clamp(b.y, 0.0, f32(rect.h - 1u)));
+    let x1 = u32(clamp(b.x + 1.0, 0.0, f32(rect.w - 1u)));
+    let y1 = u32(clamp(b.y + 1.0, 0.0, f32(rect.h - 1u)));
+    let top = mix(unpack4x8unorm(pixels[y0 * rect.w + x0]), unpack4x8unorm(pixels[y0 * rect.w + x1]), t.x);
+    let bottom = mix(unpack4x8unorm(pixels[y1 * rect.w + x0]), unpack4x8unorm(pixels[y1 * rect.w + x1]), t.x);
+    return vec4<f32>(mix(top, bottom, t.y).rgb, 1.0);
+}
+)";
+struct MenuArt {
+    std::vector<std::uint32_t> words;  // decoded, waiting for the upload (or kept for it)
+    std::uint32_t width = 0, height = 0;
+    bool uploaded = false;
+    WGPURenderPipeline pipeline = nullptr;
+    WGPUBindGroup group = nullptr;
+    WGPUBuffer pixels = nullptr, rect = nullptr;
+} g_art;
+
+// True when the art can be drawn; makes the GPU objects on first use (on the presenting thread).
+bool menu_art_ready() {
+    if (g_art.words.empty()) return false;
+    if (g_art.uploaded) return g_art.group != nullptr;
+    g_art.uploaded = true;
+    WGPUShaderSourceWGSL source = WGPU_SHADER_SOURCE_WGSL_INIT;
+    source.code = view(kArtShader);
+    WGPUShaderModuleDescriptor md = WGPU_SHADER_MODULE_DESCRIPTOR_INIT;
+    md.nextInChain = &source.chain;
+    WGPUShaderModule module = wgpuDeviceCreateShaderModule(g_device, &md);
+    WGPUBindGroupLayoutEntry le[2] = {WGPU_BIND_GROUP_LAYOUT_ENTRY_INIT, WGPU_BIND_GROUP_LAYOUT_ENTRY_INIT};
+    le[0].binding = 0;
+    le[0].visibility = WGPUShaderStage_Fragment;
+    le[0].buffer.type = WGPUBufferBindingType_ReadOnlyStorage;
+    le[1].binding = 1;
+    le[1].visibility = WGPUShaderStage_Fragment;
+    le[1].buffer.type = WGPUBufferBindingType_Uniform;
+    WGPUBindGroupLayoutDescriptor ld = WGPU_BIND_GROUP_LAYOUT_DESCRIPTOR_INIT;
+    ld.entryCount = 2;
+    ld.entries = le;
+    WGPUBindGroupLayout layout = wgpuDeviceCreateBindGroupLayout(g_device, &ld);
+    WGPUPipelineLayoutDescriptor pld = WGPU_PIPELINE_LAYOUT_DESCRIPTOR_INIT;
+    pld.bindGroupLayoutCount = 1;
+    pld.bindGroupLayouts = &layout;
+    WGPUPipelineLayout pipeline_layout = wgpuDeviceCreatePipelineLayout(g_device, &pld);
+    WGPUColorTargetState color = WGPU_COLOR_TARGET_STATE_INIT;
+    color.format = g_surface_format;
+    WGPUFragmentState fragment = WGPU_FRAGMENT_STATE_INIT;
+    fragment.module = module;
+    fragment.entryPoint = view("fs");
+    fragment.targetCount = 1;
+    fragment.targets = &color;
+    WGPURenderPipelineDescriptor rd = WGPU_RENDER_PIPELINE_DESCRIPTOR_INIT;
+    rd.layout = pipeline_layout;
+    rd.vertex.module = module;
+    rd.vertex.entryPoint = view("vs");
+    rd.fragment = &fragment;
+    g_art.pipeline = wgpuDeviceCreateRenderPipeline(g_device, &rd);
+    wgpuShaderModuleRelease(module);
+    wgpuPipelineLayoutRelease(pipeline_layout);
+    const std::uint64_t bytes = static_cast<std::uint64_t>(g_art.words.size()) * 4;
+    g_art.pixels = make_buffer(bytes, WGPUBufferUsage_Storage | WGPUBufferUsage_CopyDst);
+    g_art.rect = make_buffer(16, WGPUBufferUsage_Uniform | WGPUBufferUsage_CopyDst);
+    wgpuQueueWriteBuffer(g_queue, g_art.pixels, 0, g_art.words.data(), bytes);
+    WGPUBindGroupEntry be[2] = {WGPU_BIND_GROUP_ENTRY_INIT, WGPU_BIND_GROUP_ENTRY_INIT};
+    be[0].binding = 0;
+    be[0].buffer = g_art.pixels;
+    be[0].size = WGPU_WHOLE_SIZE;
+    be[1].binding = 1;
+    be[1].buffer = g_art.rect;
+    be[1].size = 16;
+    WGPUBindGroupDescriptor bd = WGPU_BIND_GROUP_DESCRIPTOR_INIT;
+    bd.layout = layout;
+    bd.entryCount = 2;
+    bd.entries = be;
+    g_art.group = g_art.pipeline ? wgpuDeviceCreateBindGroup(g_device, &bd) : nullptr;
+    wgpuBindGroupLayoutRelease(layout);
+    if (!g_art.group) std::fprintf(stderr, "[menu-aspect] arte: nao foi possivel criar o desenho; faixas pretas\n");
+    return g_art.group != nullptr;
+}
+
 void draw_blit(WGPURenderPassEncoder pass, WGPURenderPipeline pipeline) {
     wgpuRenderPassEncoderSetPipeline(pass, pipeline);
     wgpuRenderPassEncoderSetBindGroup(pass, 0, g_blit_group, 0, nullptr);
@@ -3131,7 +3234,7 @@ void submit(WGPUTextureView present_view = nullptr) {
         rd.colorAttachmentCount = 1;
         rd.colorAttachments = &color;
         const float w = static_cast<float>(g_surface_width), h = static_cast<float>(g_surface_height);
-        const float aspect = ps2::widescreen() ? 16.0f / 9.0f : 4.0f / 3.0f;
+        const float aspect = present_aspect();
         const float vw = std::min(w, h * aspect), vh = vw / aspect;
         const auto video = ps2::video_options();
         const auto mode = video & kVideoSMAA ? aa::Mode::smaa : video & kVideoFXAA ? aa::Mode::fxaa : aa::Mode::off;
@@ -3155,6 +3258,14 @@ void submit(WGPUTextureView present_view = nullptr) {
         color.view = present_view;
         rd.label = view("Present");
         WGPURenderPassEncoder rp = wgpuCommandEncoderBeginRenderPass(enc, &rd);
+        if (!ps2::widescreen() && (video & kVideoMenuArt) && menu_art_ready()) {
+            const std::uint32_t rect[4] = {g_art.width, g_art.height, g_surface_width, g_surface_height};
+            wgpuQueueWriteBuffer(g_queue, g_art.rect, 0, rect, sizeof rect);
+            wgpuRenderPassEncoderSetViewport(rp, 0.0f, 0.0f, w, h, 0.0f, 1.0f);
+            wgpuRenderPassEncoderSetPipeline(rp, g_art.pipeline);
+            wgpuRenderPassEncoderSetBindGroup(rp, 0, g_art.group, 0, nullptr);
+            wgpuRenderPassEncoderDraw(rp, 3, 1, 0, 0);
+        }
         if (filtered) {
             // An integer viewport keeps the offscreen texels mapped 1:1 and leaves the bars untouched.
             wgpuRenderPassEncoderSetViewport(rp, std::floor((w - dw) * 0.5f), std::floor((h - dh) * 0.5f),
@@ -4495,7 +4606,7 @@ bool init(Mode m) {
         delete g_raster_mip_thread;
         g_raster_mip_thread = nullptr;
     }
-    for (int i = kAoDepth; i <= kAoTemporal; ++i) {
+    for (int i = kAoDepth; i <= kAoGtao; ++i) {
         if (g_pipelines[i]) wgpuComputePipelineRelease(g_pipelines[i]);
         g_pipelines[i] = nullptr;
     }
@@ -4505,7 +4616,7 @@ bool init(Mode m) {
     // REX-LIGHTING integration: warm up by itself when SSAO is already on at start (rex-settings.ini read by the host
     // before init_graphics, or REX_AO=1 without the window); with it off nothing changes. REX_AO_WARMUP=1|0 forces it.
     const std::string ao_warmup = os::env("REX_AO_WARMUP");
-    const bool warm_ao = ao_warmup.empty() ? ps2::rexao::get().mode == ps2::rexao::Mode::ssao : ao_warmup == "1";
+    const bool warm_ao = ao_warmup.empty() ? ps2::rexao::get().mode != ps2::rexao::Mode::off : ao_warmup == "1";
     if (warm_ao && !hw::enabled() && !g_bench.configured) {
         const auto start = std::chrono::steady_clock::now();
         const std::uint64_t pal_field_plane = 320ull * 128ull * g_scale * g_scale;
@@ -4885,24 +4996,40 @@ void run(const Scene &s) {
     const std::string view5 = os::env("REX_AO_V5_VIEW");
     if (view5 == "rawz") debug = 3u;
     else if (view5 == "normal") debug = 4u;
-    const std::uint32_t flags5 = static_cast<std::uint32_t>(std::clamp(env_float("REX_AO_V5_FLAGS", 0.0f), 0.0f, 3.0f));
+    std::uint32_t flags5 = static_cast<std::uint32_t>(std::clamp(env_float("REX_AO_V5_FLAGS", 0.0f), 0.0f, 3.0f));
+    // GTAO: bit 3 selects the estimator (rexao_gtao), bit 4 turns its per-frame rotation on (only when the temporal filter accumulates it)
+    const bool gtao = set.mode == ::ps2::rexao::Mode::gtao;
+    if (gtao) flags5 |= 8u;
+    if (gtao && want_temporal && (debug == 0u || debug == 2u)) flags5 |= 16u;
+    // GTAO strength (slot 19, which only the SAO estimator reads otherwise): scales the occlusion before the contrast; 0.9 (with
+    // the wider filter below) matches the SSAO's mean darkening in the SSAO-070 scene (|A| 0.362 x 0.364)
+    const float gtao_strength = std::clamp(env_float("REX_AO_GTAO_STRENGTH", 0.9f), 0.0f, 2.0f);
     const float focal_x = env_float("REX_AO_FOCAL_X", 0.0f) > 0.0f ? env_float("REX_AO_FOCAL_X", 0.0f) : proj ? g_cam.fx : focal;
     // displayed lines (0: the horizontal one, as up to the 04); the camera's fy counts rows of the picture it draws
     const float focal_y = env_float("REX_AO_FOCAL_Y", 0.0f) > 0.0f ? env_float("REX_AO_FOCAL_Y", 0.0f) : proj ? g_cam.fy * static_cast<float>(rows) : 0.0f;
     const float sin_bias = std::sin(std::clamp(env_float("REX_AO_ANGLE_BIAS", 10.0f), 0.0f, 60.0f) * 3.14159265f / 180.0f);
     // Side normals only from 4x up: at 1x/2x the fase 4 matrix showed no visible crease gain and 20-44% more change between fields.
     const float normals_default = g_scale >= 4 ? 2.0f : 0.0f;
-    const std::uint32_t normals5 = static_cast<std::uint32_t>(std::clamp(env_float("REX_AO_NORMALS", normals_default), 0.0f, 2.0f));
+    // SSAO-070 F3b: the GTAO takes the plain tangent normal (mode 0): the side normals of mode 2 keep creases sharp, and the GTAO's
+    // cosine weight follows them from one face to the other while the camera moves (10% of its shimmer in cp169b60)
+    const std::uint32_t normals5 = static_cast<std::uint32_t>(std::clamp(env_float("REX_AO_NORMALS", gtao ? 0.0f : normals_default), 0.0f, 2.0f));
     const std::uint32_t depth5 = static_cast<std::uint32_t>(std::clamp(env_float("REX_AO_DEPTH_MODE", 0.0f), 0.0f, 2.0f));
     // REX-LIGHTING-08 (Lighting 06, fase 2) experimental spatial switches, all off by default (slots 31-35 stay zero, the c13 shader
     // paths): REX_AO_BLUR_V=1 vertical taps in field rows, REX_AO_BLUR_PLANE=1 depth weight against the centre's plane,
     // REX_AO_BLUR_NORMAL=1 normal weight (REX_AO_NORMAL_POW, 8), REX_AO_BLUR_SIGMA, REX_AO_BLUR_EXTENT (1-8), REX_AO_BLUR_ROUNDS (1-4,
     // default by quality) and REX_AO_UPSAMPLE=1.
-    const Spatial &sp = spatial();
+    // SSAO-070 F3b: the GTAO's crease lines are thinner than the SAO's and alias between half cells while the camera moves; a wider
+    // filter (reach 8, sigma 5.5, one more round) brings its shimmer to the SSAO's with the temporal filter. REX_AO_BLUR_* still win.
+    Spatial sp = spatial();
+    if (gtao) {
+        if (sp.extent == 0u) sp.extent = 8u;
+        if (sp.sigma <= 0.0f) sp.sigma = 5.5f;
+        if (sp.rounds == 0) sp.rounds = set.quality == ::ps2::rexao::Quality::high ? 3 : 2;
+    }
     const auto record = [&](std::uint32_t dir) {
         return push_params({s.fbp, s.fbw, s.fpsm, s.zbp, s.zpsm, static_cast<std::uint32_t>(s.x0), static_cast<std::uint32_t>(s.y0), static_cast<std::uint32_t>(w),
                             static_cast<std::uint32_t>(h), hw, hh, taps, debug, dir, static_cast<std::uint32_t>(frame_count()), rows, fbits(k), fbits(radius),
-                            fbits(intensity), fbits(bias), fbits(focal_x), fbits(fade_start), fbits(fade_end), fbits(max_samples), fbits(contrast),
+                            fbits(intensity), fbits(gtao ? gtao_strength : bias), fbits(focal_x), fbits(fade_start), fbits(fade_end), fbits(max_samples), fbits(contrast),
                             flags5, fbits(focal_y), fbits(sin_bias), normals5, depth5, fbits(z_offset),
                             sp.flags, sp.sigma > 0.0f ? fbits(sp.sigma) : 0u, sp.extent, sp.upsample, sp.flags & 4u ? fbits(sp.normal_pow) : 0u});
     };
@@ -4911,7 +5038,7 @@ void run(const Scene &s) {
     const std::uint32_t fx = (static_cast<std::uint32_t>(w) * g_scale + 7) / 8, fy = (static_cast<std::uint32_t>(h) * g_scale + 7) / 8;
     if (debug != 1u && debug != 3u) {  // the depth and raw Z views need only the last pass
         g_commands.push_back({kAoDepth, gx, gy, across});
-        g_commands.push_back({kAoMain, gx, gy, across});
+        g_commands.push_back({gtao ? kAoGtao : kAoMain, gx, gy, across});
         int rounds = debug == 4u ? 0 : set.quality == ::ps2::rexao::Quality::high ? 2 : 1;  // the normal view is not filtered
         if (debug != 4u && sp.rounds > 0) rounds = sp.rounds;  // REX-LIGHTING-08 REX_AO_BLUR_ROUNDS
         for (int r = 0; r < rounds; ++r) {
@@ -5002,6 +5129,8 @@ void run(const Scene &s) {
         if (sp.any)
             std::fprintf(stderr, "[rexao] 08 spatial: filter flags %u (vertical %u, plane %u, normal %u pow %g), sigma %g, extent %u, rounds %d, upsample %u\n",
                          sp.flags, sp.flags & 1u, (sp.flags >> 1) & 1u, (sp.flags >> 2) & 1u, sp.normal_pow, sp.sigma, sp.extent, sp.rounds, sp.upsample);
+        if (gtao)
+            std::fprintf(stderr, "[rexao] gtao: %u slices x %u steps%s\n", taps / 4u, taps / 2u, (flags5 & 16u) ? ", rotating per frame (temporal)" : ", fixed noise");
         if (want_temporal)
             std::fprintf(stderr, "[rexao] 06b temporal: alpha %g clamp %g mode %u tol %g, pose %s, phase from frame parity\n", temporal().alpha,
                          temporal().margin, temporal().clamp_mode, temporal().tolerance, g_pose.ok ? "valid" : "not valid yet");
@@ -5309,9 +5438,11 @@ void draw(const State &st, const Vertex *v, int count) {
         }
         if (g_texrep_track) {
             const Range fr = region(setup[1], setup[2], setup[3], minx, miny, maxx, maxy);
+            texrep::set_marker({setup[1], setup[2], setup[3], 0, minx, miny, maxx, maxy});
             texrep::span_stale(fr.lo, fr.hi);
             if (zte && !(flags & 32u)) {
                 const Range zr = region(setup[5], setup[2], setup[6], minx, miny, maxx, maxy);
+                texrep::set_marker({setup[5], setup[2], setup[6], 1, minx, miny, maxx, maxy});
                 texrep::span_stale(zr.lo, zr.hi);
             }
         }
@@ -5880,7 +6011,7 @@ bool attach_surface(const SurfaceTarget &target) {
     le[0].visibility = WGPUShaderStage_Fragment;
     le[0].buffer.type = WGPUBufferBindingType_ReadOnlyStorage;
     le[1].binding = 1;
-    le[1].visibility = WGPUShaderStage_Fragment;
+    le[1].visibility = WGPUShaderStage_Vertex | WGPUShaderStage_Fragment;  // the vertex stage reads uv_y (a zoomed film)
     le[1].buffer.type = WGPUBufferBindingType_Uniform;
     WGPUBindGroupLayoutDescriptor ld = WGPU_BIND_GROUP_LAYOUT_DESCRIPTOR_INIT;
     ld.entryCount = 2;
@@ -6093,11 +6224,14 @@ bool present(const DisplaySource &src, const DisplayRegs &regs) {
     const std::uint32_t param = display_params(src, current);
     push_display(src, current, param);
     const float sw = static_cast<float>(g_surface_width), sh = static_cast<float>(g_surface_height);
-    const float aspect = ps2::widescreen() ? 16.0f / 9.0f : 4.0f / 3.0f;
+    // a film (IPU) in a 16:9 game: stretched, 4:3 with bars or zoomed, by the F1 choice
+    g_movie_mode.store(ps2::widescreen() && ps2::ipu::movie_active() ? (video & kVideoMovieZoom ? 2u : video & kVideoMoviePillarbox ? 1u : 0u) : 0u,
+                       std::memory_order_relaxed);
+    const float aspect = present_aspect();
     const float vw = std::min(sw, sh * aspect), vh = vw / aspect;
     const BlitParams blit{src.width * g_scale, src.height * g_scale, current, previous, history ? 1u : 0u,
                           static_cast<std::uint32_t>(vw), static_cast<std::uint32_t>(vh), video,
-                          phase, align_source ? 1u : 0u, older, motion_history ? 1u : 0u, oldest, dual_history ? 1u : 0u};
+                          phase, align_source ? 1u : 0u, older, motion_history ? 1u : 0u, oldest, dual_history ? 1u : 0u, present_uv_y()};
     post::drain();  // the last picture is presented before this one's acquire
     post::g_blit = blit;  // written by the next submit before the frame's other writes
     post::g_blit_pending = true;
@@ -6290,14 +6424,40 @@ void set_overlay(const std::uint32_t *rgba, std::uint32_t width, std::uint32_t h
     g_overlay.on = g_overlay.group != nullptr;
 }
 
+bool set_menu_art(const std::string &path) {
+    post::drain();  // the presenting thread is not using the old picture
+    if (g_art.group) wgpuBindGroupRelease(g_art.group);
+    if (g_art.pixels) wgpuBufferRelease(g_art.pixels);
+    if (g_art.rect) wgpuBufferRelease(g_art.rect);
+    if (g_art.pipeline) wgpuRenderPipelineRelease(g_art.pipeline);
+    g_art = MenuArt{};
+    std::vector<std::uint32_t> words;
+    std::uint32_t w = 0, h = 0;
+    if (!decode_png_rgba_ps2(path, w, h, words)) {
+        std::fprintf(stderr, "[menu-aspect] arte: sem imagem valida em %s; faixas pretas\n", path.c_str());
+        return false;
+    }
+    // 8192 px a side; the storage buffer binding limit (128 MiB by default) caps the bytes too
+    if (w > 8192 || h > 8192 || static_cast<std::uint64_t>(w) * h * 4 > (128u << 20)) {
+        std::fprintf(stderr, "[menu-aspect] arte: %ux%u e grande demais; faixas pretas\n", w, h);
+        return false;
+    }
+    g_art.words = std::move(words);
+    g_art.width = w;
+    g_art.height = h;
+    return true;
+}
+
 bool present_again() {
     if (!g_surface || !g_have_previous) return false;
     post::drain();
     // the same picture as the last present (its fields are still in the scratch buffer: the game draws nothing while it waits), with the
     // window's size and the picture look of now
     const float sw = static_cast<float>(g_surface_width), sh = static_cast<float>(g_surface_height);
-    const float aspect = ps2::widescreen() ? 16.0f / 9.0f : 4.0f / 3.0f;
+    const float aspect = present_aspect();  // the film state of the last present
     const float vw = std::min(sw, sh * aspect), vh = vw / aspect;
+    const float uv_y = present_uv_y();
+    wgpuQueueWriteBuffer(g_queue, g_blit_params, offsetof(BlitParams, uv_y), &uv_y, sizeof uv_y);
     const std::uint32_t tail[3] = {static_cast<std::uint32_t>(vw), static_cast<std::uint32_t>(vh), ps2::video_options()};
     wgpuQueueWriteBuffer(g_queue, g_blit_params, offsetof(BlitParams, out_width), tail, sizeof tail);
     WGPUSurfaceTexture st = WGPU_SURFACE_TEXTURE_INIT;

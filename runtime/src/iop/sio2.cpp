@@ -145,7 +145,9 @@ void controller(int port, std::size_t at, std::uint32_t out_size) {
     put(0, 0xFF);
     put(1, p.config ? kConfig : p.mode);
     put(2, 0x5A);
-    const std::uint16_t raw = static_cast<std::uint16_t>(~p.buttons);
+    const std::uint16_t extra = port == 0 && cmd == 0x42 && !p.config && g_options.port1_extra_buttons ?
+        g_options.port1_extra_buttons(p.buttons, p.axes[3]) : 0;
+    const std::uint16_t raw = static_cast<std::uint16_t>(~(p.buttons | extra));
     auto data = [&]() {
         put(3, static_cast<std::uint8_t>(raw));
         put(4, static_cast<std::uint8_t>(raw >> 8));
@@ -157,7 +159,7 @@ void controller(int port, std::size_t at, std::uint32_t out_size) {
         }
         if (p.mode == kPressure) {
             static const int kBits[12] = {5, 7, 4, 6, 12, 13, 14, 15, 10, 11, 8, 9};
-            for (int i = 0; i < 12; ++i) put(9 + static_cast<std::size_t>(i), (p.buttons >> kBits[i]) & 1u ? f.pressure[kBits[i]] : 0x00);
+            for (int i = 0; i < 12; ++i) put(9 + static_cast<std::size_t>(i), extra & (1u << kBits[i]) ? 0xff : (p.buttons >> kBits[i]) & 1u ? f.pressure[kBits[i]] : 0x00);
         }
     };
     switch (cmd) {

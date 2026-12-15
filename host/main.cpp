@@ -11,6 +11,8 @@
 #include "big_stack_thread.hpp"
 #ifdef PS2_WINDOW
 #include "window.hpp"
+#include "maximo_menu_aspect.hpp"
+#include "maximo_menu_mouse.hpp"
 #endif
 #ifdef PS2_PROFILE
 #include "profile.hpp"
@@ -24,6 +26,7 @@
 #include <cstring>
 #include <ctime>
 #include <filesystem>
+#include <functional>
 #include <string>
 #include <stdexcept>
 #include <string_view>
@@ -564,7 +567,12 @@ static void log_machine() {
 // same names (a picture that cannot be shown, such as one while the display is off, is skipped).
 static int run_threads_headless(const std::function<int()> &emulate) {
     ps2::init_graphics();
-    ps2::g_options.on_vblank = [] { ps2::post_present(); };
+    ps2::g_options.on_vblank = [] {
+#ifdef PS2_WINDOW
+        maximo::menu_aspect_vblank();
+#endif
+        ps2::post_present();
+    };
     const std::string pictures = ps2::g_options.frames_dir;
     ps2::g_options.frames_dir.clear();  // the emulation thread must not read the picture back itself
     ps2::g_options.sync_pictures = true;
@@ -598,6 +606,15 @@ static int run_threads_headless(const std::function<int()> &emulate) {
     emulation.join();
     std::fflush(nullptr);
     std::_Exit(result);
+}
+
+// upstream 3816081: work done after the window opened and before the game runs; with a window it runs while the window goes on
+// answering (window.cpp, while_window_answers), else here as it is.
+static void while_window_open([[maybe_unused]] bool window, const std::function<void()> &work) {
+#ifdef PS2_WINDOW
+    if (window) return while_window_answers(work);
+#endif
+    work();
 }
 
 int main(int argc, char **argv) {
@@ -854,7 +871,7 @@ int main(int argc, char **argv) {
             std::string cache = setting == "1" || setting == "on" ? std::string() : setting;
             if (cache.empty() && use_self_bundle) cache = ps2::disc::ensure_bundle_live_cache("vu1-live");  // libraries packed with the game
             if (cache.empty()) cache = ps2::os::utf8(data_dir / "vu1-live");
-            ps2::vu::live::start(cache);
+            while_window_open(window, [&] { ps2::vu::live::start(cache); });
         }
     }
     register_generated_code();
@@ -872,9 +889,11 @@ int main(int argc, char **argv) {
                 if (!packed.empty()) cache = packed;
             }
             // A packed game has no game folder: nothing to write entries.txt and overlays into
-            if (use_self_bundle) ps2::ee::live::start(disc_elf, cache, std::string());
-            else if (from_disc) ps2::ee::live::start(disc_elf, cache, ps2::os::utf8(game_dir));
-            else ps2::ee::live::start(program_location, cache, ps2::os::utf8(game_dir));
+            while_window_open(window, [&] {
+                if (use_self_bundle) ps2::ee::live::start(disc_elf, cache, std::string());
+                else if (from_disc) ps2::ee::live::start(disc_elf, cache, ps2::os::utf8(game_dir));
+                else ps2::ee::live::start(program_location, cache, ps2::os::utf8(game_dir));
+            });
         }
     }
     const auto emulate = [&]() -> int {
@@ -921,6 +940,15 @@ int main(int argc, char **argv) {
 #endif
     };
 #ifdef PS2_WINDOW
+    // PS2_MENU_MOUSE_SCRIPT drives the menu mouse in a headless run too (a window run installs it in run_window)
+    if (!window && !ps2::os::env("PS2_MENU_MOUSE_SCRIPT").empty()) maximo::MenuMouse::install();
+    if (!window) {  // the menu aspect switch (PS2_MENU_ASPECT) also runs headless
+        const auto previous = ps2::g_options.on_vblank;
+        ps2::g_options.on_vblank = [previous] {
+            maximo::menu_aspect_vblank();
+            if (previous) previous();
+        };
+    }
     if (window) {
         log_machine();
         return run_window(emulate);

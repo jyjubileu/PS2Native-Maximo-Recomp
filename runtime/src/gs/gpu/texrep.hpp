@@ -53,6 +53,15 @@ Result identify(const Query &q, std::uint32_t &id);
 
 // ---- the shadow's bookkeeping (see texrep.cpp for what is exact and what is conservative) ----
 void span_stale(std::uint64_t lo, std::uint64_t hi);  // the GPU wrote these bytes (a draw's frame or Z pages, a depth restore)
+// diag (PS2_TEX_NAMES_LOG=1): the draw the next span_stale comes from, so a "stale" answer can say which write made the texture stale
+struct Marker {
+    std::uint32_t bp, bw, psm, z;
+    int x0, y0, x1, y1;
+};
+void set_marker(const Marker &m);
+// The span that stale answers since the last call asked for (the game drew into texture or palette memory: Maximo does, TEXTURAS-01).
+// gs.cpp reads it back from the GPU at the frame's end and calls exact(); false = nothing asked. Clears the request.
+bool refresh_wanted(std::uint32_t &first, std::uint32_t &bytes);
 void rect_written(std::uint32_t bp, std::uint32_t bw, std::uint32_t psm, std::uint32_t x, std::uint32_t y, std::uint32_t w, std::uint32_t h, bool complete);  // host->local
 void rect_copied(std::uint32_t sbp, std::uint32_t sbw, std::uint32_t spsm, std::uint32_t sx, std::uint32_t sy, std::uint32_t dbp, std::uint32_t dbw, std::uint32_t dpsm,
                  std::uint32_t dx, std::uint32_t dy, std::uint32_t w, std::uint32_t h);  // local->local

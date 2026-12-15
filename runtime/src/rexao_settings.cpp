@@ -22,7 +22,7 @@ Settings from_env() {
         const long n = std::strtol(v.c_str(), &end, 10);
         return !v.empty() && end && *end == '\0' ? static_cast<int>(n) : fallback;
     };
-    if (const std::string v = env("REX_AO"); !v.empty()) s.mode = v != "0" ? Mode::ssao : Mode::off;
+    if (const std::string v = env("REX_AO"); !v.empty()) s.mode = v == "gtao" ? Mode::gtao : v != "0" ? Mode::ssao : Mode::off;
     if (const std::string v = env("REX_AO_DEBUG"); !v.empty()) s.debug = v == "depth" ? Debug::depth : v == "ao" ? Debug::ao : Debug::none;
     if (const std::string v = env("REX_AO_QUALITY"); !v.empty()) s.quality = v == "low" ? Quality::low : v == "high" ? Quality::high : Quality::medium;
     s.temporal = env("REX_AO_TEMPORAL") == "1";
@@ -35,7 +35,7 @@ Settings g_settings = from_env();
 }  // namespace
 
 Settings clamp(Settings s) {
-    if (s.mode != Mode::off && s.mode != Mode::ssao) s.mode = Mode::off;
+    if (s.mode != Mode::off && s.mode != Mode::ssao && s.mode != Mode::gtao) s.mode = Mode::off;
     if (static_cast<int>(s.quality) > static_cast<int>(Quality::high)) s.quality = Quality::medium;
     if (static_cast<int>(s.debug) > static_cast<int>(Debug::ao)) s.debug = Debug::none;
     s.intensity = std::clamp(s.intensity, kIntensityMin, kIntensityMax);

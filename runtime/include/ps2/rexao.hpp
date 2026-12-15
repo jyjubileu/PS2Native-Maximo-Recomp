@@ -1,12 +1,12 @@
 #pragma once
-// ReX Lighting (REX-LIGHTING-01): experimental screen-space ambient occlusion computed from the game's own depth buffer.
+// ReX Lighting (REX-LIGHTING-01): experimental screen-space ambient occlusion (SSAO or GTAO) computed from the game's own depth buffer.
 // Display-only, like video.hpp: it never changes emulated state the game can observe, save states or timing. Off by default.
 // The host (F1 menu, rex-settings.ini) sets it; the WebGPU renderer (runtime/src/gs/gpu/rexao.cpp) reads it once per frame.
 #include <cstdint>
 
 namespace ps2::rexao {
 
-enum class Mode : std::uint8_t { off = 0, ssao = 1 };
+enum class Mode : std::uint8_t { off = 0, ssao = 1, gtao = 2 };
 enum class Quality : std::uint8_t { low = 0, medium = 1, high = 2 };
 enum class Debug : std::uint8_t { none = 0, depth = 1, ao = 2 };
 

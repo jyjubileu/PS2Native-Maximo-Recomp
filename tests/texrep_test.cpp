@@ -188,11 +188,40 @@ static void test_identify() {
     tr::span_stale(0x800 * 256, 0x800 * 256 + 8192);
     tr::rect_written(0x800, 2, 0x13, 0, 0, 128, 64, true);
     CHECK(tr::identify(q, id) == tr::Result::hit);
-    // a palette that was loaded from stale memory is stale until it is loaded again (here: the palette source is page 0)
+    // a palette loaded from stale memory (here: the palette source is page 0): if its bytes still name the pack entry, the texture's own blocks
+    // being exact, the entry is used (TEXTURAS-01); other bytes stay stale, never a miss that could be a guess
     tr::span_stale(0, 8192);
     tr::clut_loaded(q.tex0, 0);
-    CHECK(tr::identify(q, id) == tr::Result::stale);
+    CHECK(tr::identify(q, id) == tr::Result::hit && id != tr::kNone);
+    clut[3] ^= 0x00FFFFFFu;
+    tr::clut_loaded(q.tex0, 0);
+    CHECK(tr::identify(q, id) == tr::Result::stale && id == tr::kNone);
+    clut[3] ^= 0x00FFFFFFu;
+    tr::clut_loaded(q.tex0, 0);
     tr::memory_loaded();  // a state load or reset: everything is exact
+    CHECK(tr::identify(q, id) == tr::Result::hit);
+    // TEXTURAS-01: a stale answer asks for its pages (or the palette's source) to be read back; the request is handed out once
+    std::uint32_t first = 0, bytes = 0;
+    // (refresh_wanted is called once a frame); pages drawn in the last 2 frames are a surface the game keeps redrawing and are not asked for
+    while (tr::refresh_wanted(first, bytes)) {}
+    tr::span_stale(0x800 * 256, 0x800 * 256 + 8192);
+    CHECK(tr::identify(q, id) == tr::Result::stale);
+    CHECK(!tr::refresh_wanted(first, bytes));  // drawn this frame: not asked
+    CHECK(tr::identify(q, id) == tr::Result::stale);
+    CHECK(!tr::refresh_wanted(first, bytes));  // drawn the frame before: not asked
+    CHECK(tr::identify(q, id) == tr::Result::stale);
+    CHECK(tr::refresh_wanted(first, bytes) && first <= 0x800 * 256 && first + bytes >= 0x800 * 256 + 8192 && bytes <= 4u * 8192);
+    CHECK(!tr::refresh_wanted(first, bytes));
+    tr::exact(first, bytes);  // what gs.cpp does with it
+    CHECK(tr::identify(q, id) == tr::Result::hit);
+    tr::span_stale(0, 8192);
+    tr::clut_loaded(q.tex0, 0);
+    CHECK(!tr::refresh_wanted(first, bytes));
+    CHECK(!tr::refresh_wanted(first, bytes));
+    tr::clut_loaded(q.tex0, 0);  // the game loads the palette again two frames later
+    CHECK(tr::refresh_wanted(first, bytes) && first == 0 && bytes > 0 && bytes <= 8192);
+    tr::exact(first, bytes);
+    tr::clut_loaded(q.tex0, 0);  // the next load reads exact memory
     CHECK(tr::identify(q, id) == tr::Result::hit);
     // formats that are not matched
     q.tex0 = tex0_of(0x800, 2, 0x02, 7, 6);
