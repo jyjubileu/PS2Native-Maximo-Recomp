@@ -13,7 +13,12 @@ from . import execucao, idioma, preferencias
 # chave: (tipo, valores aceitos pelo runtime, editável pelo launcher)
 ESQUEMA = {
     "aspect":          ("opcao", ["16:9", "4:3"], True),
+    "fmv_aspect":      ("opcao", ["stretch", "pillarbox", "zoom"], True),
+    "ui_language":     ("opcao", ["pt-BR", "en", "es", "fr", "de", "it"], True),  # idioma do F1 = o do launcher (F1IDIOMA-01)
+    "menu_aspect":     ("opcao", ["stretch", "pillarbox", "art"], True),
+    "camera_mode":     ("opcao", ["classic", "modern"], True),
     "fullscreen":      ("flag", ["on", "off"], True),
+    "texture_pack":    ("flag", ["on", "off"], True),
     "sync":            ("opcao", ["auto", "fifo", "immediate"], True),
     "language":        ("opcao", ["english", "french", "spanish", "german", "italian"], True),
     "renderer":        ("opcao", ["auto", "dx12", "vulkan", "cpu"], True),

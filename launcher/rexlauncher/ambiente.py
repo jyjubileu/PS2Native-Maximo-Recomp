@@ -11,7 +11,7 @@ from pathlib import Path
 LAUNCHER_DIR = Path(__file__).resolve().parent.parent  # .../launcher
 UI_DIR = LAUNCHER_DIR / "ui"
 
-LAUNCHER_VERSAO = "0.6.0"
+LAUNCHER_VERSAO = "0.7.0"
 LAUNCHER_CANAL = "experimental"
 EXECUTAVEL = "MaximoReX-Launcher.exe"  # janela que chama o backend; o --ipc troca para o MaximoReX-Native.exe
 
