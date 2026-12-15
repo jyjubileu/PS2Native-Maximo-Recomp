@@ -153,6 +153,8 @@ class Trabalho:
                   "inicio": time.strftime("%Y-%m-%d %H:%M:%S"), "pid_launcher": os.getpid(), "erro": None}
         estado.setdefault("etapas_ok", [])
         reinstalando = False
+        # build de outra versão (ex.: a 0.7.0 extraída sobre a 0.6.0): reparar e retomar compilam de novo, do início
+        desatualizada = desatualizada_em(anterior)
         try:
             # 1. verificar
             self._passo("verificar")
@@ -162,7 +164,7 @@ class Trabalho:
                 raise RuntimeError(idioma.t("inst.iso_nao_conferida"))
             caminho_iso = pref["iso"]
             livre = shutil.disk_usage(_ancestral_existente(d)).free
-            precisa = ESPACO_NECESSARIO if not (d / "build").is_dir() or self.modo == "reinstalar" else 0
+            precisa = ESPACO_NECESSARIO if not (d / "build").is_dir() or self.modo == "reinstalar" or desatualizada else 0
             faltam = baixar.pendentes()
             precisa += sum(f["tam"] + f["tam_extraido"] for f in faltam)  # o zip e a pasta extraída (REX-NATIVE-14)
             self._escrever(f"espaço livre {livre / 2**20:.0f} MB; necessário {precisa / 2**20:.0f} MB")
@@ -180,7 +182,6 @@ class Trabalho:
             self._passo("dependencias")
             rec = _conferir_dependencias(self)
             man = ambiente.manifesto()
-            estado.update(launcher=ambiente.LAUNCHER_VERSAO, base=man.get("base"), commit=man.get("commit"))
 
             # plano conforme o modo e o que já existe
             build = d / "build"
@@ -190,12 +191,18 @@ class Trabalho:
             if movida:  # o CMake grava caminhos absolutos: compilar de novo nesta pasta exige recomeçar a build
                 self._escrever(f"a instalação foi movida ou copiada (a build era de {movida}): "
                                "se for preciso compilar, a build recomeça nesta pasta")
-            if self.modo == "reparar" and verificar_instalacao(d)["ok"]:
+            if desatualizada:
+                self._escrever(f"a build é de outra versão ({anterior.get('base')} {str(anterior.get('commit'))[:7]}): "
+                               f"compila de novo com {man.get('base')} {str(man.get('commit'))[:7]}; saves e capturas ficam")
+                pronto_bm = False
+            if self.modo == "reparar" and not desatualizada and verificar_instalacao(d)["ok"]:
                 self._escrever("instalação íntegra: nada a reparar")
                 completo = True
             else:
                 completo = False
             if not completo:
+                # a versão só é gravada quando esta distribuição compila (antes, um reparo sem nada a fazer a gravava)
+                estado.update(launcher=ambiente.LAUNCHER_VERSAO, base=man.get("base"), commit=man.get("commit"))
                 if self.modo == "reinstalar" and build.exists():
                     _descartar(d / "build.antigo")
                     build.rename(d / "build.antigo")
@@ -209,7 +216,7 @@ class Trabalho:
                 elif self.modo in ("retomar", "reparar") and pronto_bm and not movida and (build / "native" / "build.ninja").is_file():
                     self._escrever("build_maximo.py já concluído: retomando nos ganchos (o Ninja recompila só o que falta)")
                 elif build.exists():
-                    self._escrever("build anterior " + ("de outra pasta" if movida else "incompleta")
+                    self._escrever("build anterior " + ("de outra versão" if desatualizada else "de outra pasta" if movida else "incompleta")
                                    + ": movida para descartadas\\ para recomeçar do início")
                     _descartar(build)
                     pronto_bm = False
@@ -356,6 +363,12 @@ def _descartar(p: Path) -> None:
     alvo = p.parent / "descartadas" / f"{p.name}-{time.strftime('%Y%m%d-%H%M%S')}"
     alvo.parent.mkdir(exist_ok=True)
     p.rename(alvo)
+
+
+def desatualizada_em(est: dict) -> bool:
+    """A build registrada em instalacao.json veio de outro commit do runtime que não o desta distribuição."""
+    atual = ambiente.manifesto().get("commit")
+    return bool(est.get("commit") and atual and est["commit"] != atual)
 
 
 def ler_estado(d: Path) -> dict:
@@ -607,4 +620,5 @@ def estado() -> dict:
     return {**base, "situacao": situacao, "etapa": est.get("etapa"), "rotulo": _rotulo(est.get("etapa") or ""),
             "erro": est.get("erro"), "aviso": est.get("aviso"), "log": log, "fim": est.get("fim"),
             "duracao_s": est.get("duracao_s"), "base": est.get("base"), "commit": est.get("commit"),
-            "launcher": est.get("launcher"), "pode_retomar": situacao in ("interrompida", "falhou")}
+            "launcher": est.get("launcher"), "pode_retomar": situacao in ("interrompida", "falhou"),
+            "desatualizada": situacao == "instalada" and desatualizada_em(est)}

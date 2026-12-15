@@ -154,6 +154,7 @@
  "inst.aguarde": "Warte, bis die Installation abgeschlossen ist.",
  "inst.pend_instale": "Installiere das Spiel (Seite „Spielen“).",
  "inst.pend_conclua": "Schließe die Installation ab: Auf der Seite „Spielen“ fortsetzen oder reparieren.",
+ "inst.pend_atualize": "Das installierte Spiel stammt aus einer anderen Version ({base}): Nutze „Reparieren“ auf der Seite „Spielen“, um diese zu kompilieren. Spielstände bleiben erhalten.",
  "etapa.verificar": "ISO, Ordner und freien Speicher prüfen",
  "etapa.baixar": "Werkzeuge werden heruntergeladen (Compiler und CMake)",
  "etapa.dependencias": "Werkzeuge und Quellen prüfen",

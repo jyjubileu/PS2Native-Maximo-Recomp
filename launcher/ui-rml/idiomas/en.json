@@ -154,6 +154,7 @@
  "inst.aguarde": "Wait for the installation to finish.",
  "inst.pend_instale": "Install the game (Play page).",
  "inst.pend_conclua": "Finish the installation: resume or repair on the Play page.",
+ "inst.pend_atualize": "The installed game is from another version ({base}): use Repair on the Play page to build this one. Your saves stay.",
  "etapa.verificar": "Checking ISO, folder and free space",
  "etapa.baixar": "Downloading tools (compiler and CMake)",
  "etapa.dependencias": "Checking tools and sources",

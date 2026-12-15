@@ -154,6 +154,7 @@
  "inst.aguarde": "Attendi la fine dell'installazione.",
  "inst.pend_instale": "Installa il gioco (pagina Gioca).",
  "inst.pend_conclua": "Completa l'installazione: riprendi o ripara nella pagina Gioca.",
+ "inst.pend_atualize": "Il gioco installato è di un'altra versione ({base}): usa Ripara nella pagina Gioca per compilare questa. I salvataggi restano.",
  "etapa.verificar": "Verifica di ISO, cartella e spazio libero",
  "etapa.baixar": "Download degli strumenti (compilatore e CMake)",
  "etapa.dependencias": "Verifica di strumenti e sorgenti",
