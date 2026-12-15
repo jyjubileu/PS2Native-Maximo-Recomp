@@ -227,6 +227,8 @@ def main():
         shutil.copyfile(seeds / "entries.txt", entries)
     else:
         entries.touch()
+    # The runner keeps here the code windows it had to translate while playing (ee_live.cpp remember), so a next build can seed them.
+    (game / "overlays").mkdir(exist_ok=True)
     translate_options = ["--entries", entries]
     if seeds and (seeds / "overlays").is_dir():
         translate_options.extend(("--overlays", seeds / "overlays"))
