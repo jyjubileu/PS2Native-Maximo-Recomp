@@ -309,9 +309,11 @@ int settings_test(const std::string &path) {
         check(back.ao_mode == ps2::rexao::Mode::ssao && back.ao_quality == ps2::rexao::Quality::high && back.ao_intensity == 70 &&
                   back.ao_radius == 150 && back.ao_debug == ps2::rexao::Debug::ao && back.ao_temporal,
               "ao_mode, ao_quality, ao_intensity, ao_radius, ao_debug and ao_temporal survive saving and loading");
+        ao.ao_mode = ps2::rexao::Mode::gtao;
+        check(rexsettings::save(ao_path, ao, why) && rexsettings::load(ao_path).ao_mode == ps2::rexao::Mode::gtao, "ao_mode = gtao survives saving and loading");
         ao.ao_temporal = false;
         check(rexsettings::save(ao_path, ao, why) && !rexsettings::load(ao_path).ao_temporal, "ao_temporal = off survives saving and loading");
-        std::ofstream(ps2::os::path(ao_path)) << "ao_mode = gtao\nao_intensity = 900\n";
+        std::ofstream(ps2::os::path(ao_path)) << "ao_mode = hbao\nao_intensity = 900\n";
         const auto bad = rexsettings::load(ao_path);
         check(bad.ao_mode == ps2::rexao::Mode::off && bad.ao_intensity == ps2::rexao::Settings{}.intensity, "invalid ReX Lighting values fall back to the defaults");
     }

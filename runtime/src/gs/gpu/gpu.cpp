@@ -59,11 +59,11 @@ namespace ps2::gs::gpu {
 
 namespace {
 
-// kAoDepth..kAoTemporal: ReX Lighting (rexao.wgsl). Built from a separate module on first use or during explicit startup warmup.
-enum Pipeline { kUpload, kCopyRead, kCopyWrite, kLoadClut, kDisplay, kRaster, kResolve, kSnapshot, kDecode, kAoDepth, kAoMain, kAoBlur, kAoApply, kAoTemporal, kPipelines };
+// kAoDepth..kAoGtao: ReX Lighting (rexao.wgsl). Built from a separate module on first use or during explicit startup warmup.
+enum Pipeline { kUpload, kCopyRead, kCopyWrite, kLoadClut, kDisplay, kRaster, kResolve, kSnapshot, kDecode, kAoDepth, kAoMain, kAoBlur, kAoApply, kAoTemporal, kAoGtao, kPipelines };
 const char *const kEntryPoints[kPipelines] = {"upload", "copy_read", "copy_write", "load_clut", "display", "raster", "resolve", "snapshot", "decode",
-                                              "rexao_depth", "rexao_main", "rexao_blur", "rexao_apply", "rexao_temporal"};
-constexpr bool is_ao(int p) { return p >= kAoDepth && p <= kAoTemporal; }
+                                              "rexao_depth", "rexao_main", "rexao_blur", "rexao_apply", "rexao_temporal", "rexao_gtao"};
+constexpr bool is_ao(int p) { return p >= kAoDepth && p <= kAoGtao; }
 
 constexpr std::uint32_t kParamStride = 256;
 constexpr std::uint32_t kClutSlots = 2048;
@@ -4501,7 +4501,7 @@ bool init(Mode m) {
         delete g_raster_mip_thread;
         g_raster_mip_thread = nullptr;
     }
-    for (int i = kAoDepth; i <= kAoTemporal; ++i) {
+    for (int i = kAoDepth; i <= kAoGtao; ++i) {
         if (g_pipelines[i]) wgpuComputePipelineRelease(g_pipelines[i]);
         g_pipelines[i] = nullptr;
     }
@@ -4511,7 +4511,7 @@ bool init(Mode m) {
     // REX-LIGHTING integration: warm up by itself when SSAO is already on at start (rex-settings.ini read by the host
     // before init_graphics, or REX_AO=1 without the window); with it off nothing changes. REX_AO_WARMUP=1|0 forces it.
     const std::string ao_warmup = os::env("REX_AO_WARMUP");
-    const bool warm_ao = ao_warmup.empty() ? ps2::rexao::get().mode == ps2::rexao::Mode::ssao : ao_warmup == "1";
+    const bool warm_ao = ao_warmup.empty() ? ps2::rexao::get().mode != ps2::rexao::Mode::off : ao_warmup == "1";
     if (warm_ao && !hw::enabled() && !g_bench.configured) {
         const auto start = std::chrono::steady_clock::now();
         const std::uint64_t pal_field_plane = 320ull * 128ull * g_scale * g_scale;
@@ -4891,24 +4891,40 @@ void run(const Scene &s) {
     const std::string view5 = os::env("REX_AO_V5_VIEW");
     if (view5 == "rawz") debug = 3u;
     else if (view5 == "normal") debug = 4u;
-    const std::uint32_t flags5 = static_cast<std::uint32_t>(std::clamp(env_float("REX_AO_V5_FLAGS", 0.0f), 0.0f, 3.0f));
+    std::uint32_t flags5 = static_cast<std::uint32_t>(std::clamp(env_float("REX_AO_V5_FLAGS", 0.0f), 0.0f, 3.0f));
+    // GTAO: bit 3 selects the estimator (rexao_gtao), bit 4 turns its per-frame rotation on (only when the temporal filter accumulates it)
+    const bool gtao = set.mode == ::ps2::rexao::Mode::gtao;
+    if (gtao) flags5 |= 8u;
+    if (gtao && want_temporal && (debug == 0u || debug == 2u)) flags5 |= 16u;
+    // GTAO strength (slot 19, which only the SAO estimator reads otherwise): scales the occlusion before the contrast; 0.9 (with
+    // the wider filter below) matches the SSAO's mean darkening in the SSAO-070 scene (|A| 0.362 x 0.364)
+    const float gtao_strength = std::clamp(env_float("REX_AO_GTAO_STRENGTH", 0.9f), 0.0f, 2.0f);
     const float focal_x = env_float("REX_AO_FOCAL_X", 0.0f) > 0.0f ? env_float("REX_AO_FOCAL_X", 0.0f) : proj ? g_cam.fx : focal;
     // displayed lines (0: the horizontal one, as up to the 04); the camera's fy counts rows of the picture it draws
     const float focal_y = env_float("REX_AO_FOCAL_Y", 0.0f) > 0.0f ? env_float("REX_AO_FOCAL_Y", 0.0f) : proj ? g_cam.fy * static_cast<float>(rows) : 0.0f;
     const float sin_bias = std::sin(std::clamp(env_float("REX_AO_ANGLE_BIAS", 10.0f), 0.0f, 60.0f) * 3.14159265f / 180.0f);
     // Side normals only from 4x up: at 1x/2x the fase 4 matrix showed no visible crease gain and 20-44% more change between fields.
     const float normals_default = g_scale >= 4 ? 2.0f : 0.0f;
-    const std::uint32_t normals5 = static_cast<std::uint32_t>(std::clamp(env_float("REX_AO_NORMALS", normals_default), 0.0f, 2.0f));
+    // SSAO-070 F3b: the GTAO takes the plain tangent normal (mode 0): the side normals of mode 2 keep creases sharp, and the GTAO's
+    // cosine weight follows them from one face to the other while the camera moves (10% of its shimmer in cp169b60)
+    const std::uint32_t normals5 = static_cast<std::uint32_t>(std::clamp(env_float("REX_AO_NORMALS", gtao ? 0.0f : normals_default), 0.0f, 2.0f));
     const std::uint32_t depth5 = static_cast<std::uint32_t>(std::clamp(env_float("REX_AO_DEPTH_MODE", 0.0f), 0.0f, 2.0f));
     // REX-LIGHTING-08 (Lighting 06, fase 2) experimental spatial switches, all off by default (slots 31-35 stay zero, the c13 shader
     // paths): REX_AO_BLUR_V=1 vertical taps in field rows, REX_AO_BLUR_PLANE=1 depth weight against the centre's plane,
     // REX_AO_BLUR_NORMAL=1 normal weight (REX_AO_NORMAL_POW, 8), REX_AO_BLUR_SIGMA, REX_AO_BLUR_EXTENT (1-8), REX_AO_BLUR_ROUNDS (1-4,
     // default by quality) and REX_AO_UPSAMPLE=1.
-    const Spatial &sp = spatial();
+    // SSAO-070 F3b: the GTAO's crease lines are thinner than the SAO's and alias between half cells while the camera moves; a wider
+    // filter (reach 8, sigma 5.5, one more round) brings its shimmer to the SSAO's with the temporal filter. REX_AO_BLUR_* still win.
+    Spatial sp = spatial();
+    if (gtao) {
+        if (sp.extent == 0u) sp.extent = 8u;
+        if (sp.sigma <= 0.0f) sp.sigma = 5.5f;
+        if (sp.rounds == 0) sp.rounds = set.quality == ::ps2::rexao::Quality::high ? 3 : 2;
+    }
     const auto record = [&](std::uint32_t dir) {
         return push_params({s.fbp, s.fbw, s.fpsm, s.zbp, s.zpsm, static_cast<std::uint32_t>(s.x0), static_cast<std::uint32_t>(s.y0), static_cast<std::uint32_t>(w),
                             static_cast<std::uint32_t>(h), hw, hh, taps, debug, dir, static_cast<std::uint32_t>(frame_count()), rows, fbits(k), fbits(radius),
-                            fbits(intensity), fbits(bias), fbits(focal_x), fbits(fade_start), fbits(fade_end), fbits(max_samples), fbits(contrast),
+                            fbits(intensity), fbits(gtao ? gtao_strength : bias), fbits(focal_x), fbits(fade_start), fbits(fade_end), fbits(max_samples), fbits(contrast),
                             flags5, fbits(focal_y), fbits(sin_bias), normals5, depth5, fbits(z_offset),
                             sp.flags, sp.sigma > 0.0f ? fbits(sp.sigma) : 0u, sp.extent, sp.upsample, sp.flags & 4u ? fbits(sp.normal_pow) : 0u});
     };
@@ -4917,7 +4933,7 @@ void run(const Scene &s) {
     const std::uint32_t fx = (static_cast<std::uint32_t>(w) * g_scale + 7) / 8, fy = (static_cast<std::uint32_t>(h) * g_scale + 7) / 8;
     if (debug != 1u && debug != 3u) {  // the depth and raw Z views need only the last pass
         g_commands.push_back({kAoDepth, gx, gy, across});
-        g_commands.push_back({kAoMain, gx, gy, across});
+        g_commands.push_back({gtao ? kAoGtao : kAoMain, gx, gy, across});
         int rounds = debug == 4u ? 0 : set.quality == ::ps2::rexao::Quality::high ? 2 : 1;  // the normal view is not filtered
         if (debug != 4u && sp.rounds > 0) rounds = sp.rounds;  // REX-LIGHTING-08 REX_AO_BLUR_ROUNDS
         for (int r = 0; r < rounds; ++r) {
@@ -5008,6 +5024,8 @@ void run(const Scene &s) {
         if (sp.any)
             std::fprintf(stderr, "[rexao] 08 spatial: filter flags %u (vertical %u, plane %u, normal %u pow %g), sigma %g, extent %u, rounds %d, upsample %u\n",
                          sp.flags, sp.flags & 1u, (sp.flags >> 1) & 1u, (sp.flags >> 2) & 1u, sp.normal_pow, sp.sigma, sp.extent, sp.rounds, sp.upsample);
+        if (gtao)
+            std::fprintf(stderr, "[rexao] gtao: %u slices x %u steps%s\n", taps / 4u, taps / 2u, (flags5 & 16u) ? ", rotating per frame (temporal)" : ", fixed noise");
         if (want_temporal)
             std::fprintf(stderr, "[rexao] 06b temporal: alpha %g clamp %g mode %u tol %g, pose %s, phase from frame parity\n", temporal().alpha,
                          temporal().margin, temporal().clamp_mode, temporal().tolerance, g_pose.ok ? "valid" : "not valid yet");

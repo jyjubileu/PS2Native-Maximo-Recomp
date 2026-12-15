@@ -154,14 +154,14 @@ void apply_video_options() {
     ps2::set_camera_modern(camera.empty() ? g_settings.camera_mode == rexsettings::CameraMode::modern : camera == "modern");
 }
 
-// ReX Lighting (experimental SSAO). REX_AO=0|1 and REX_AO_DEBUG=0|depth|ao win over ao_mode / ao_debug in rex-settings.ini
+// ReX Lighting (experimental SSAO). REX_AO=0|1|gtao and REX_AO_DEBUG=0|depth|ao win over ao_mode / ao_debug in rex-settings.ini
 // and lock their F1 rows.
 bool ao_mode_locked() { return !ps2::os::env("REX_AO").empty(); }
 bool ao_debug_locked() { return !ps2::os::env("REX_AO_DEBUG").empty(); }
 ps2::rexao::Mode ao_mode_now(const rexsettings::Preferences &p) {
     const std::string env = ps2::os::env("REX_AO");
     if (env.empty()) return p.ao_mode;
-    return env != "0" ? ps2::rexao::Mode::ssao : ps2::rexao::Mode::off;
+    return env == "gtao" ? ps2::rexao::Mode::gtao : env != "0" ? ps2::rexao::Mode::ssao : ps2::rexao::Mode::off;
 }
 ps2::rexao::Debug ao_debug_now(const rexsettings::Preferences &p) {
     const std::string env = ps2::os::env("REX_AO_DEBUG");
@@ -1333,12 +1333,13 @@ quickmenu::View menu_view(int w, int h) {
         };
         {
             constexpr const char *kAoQualityLabels[] = {"Baixa", "Média", "Alta"};
+            constexpr const char *kAoModeLabels[] = {"Desligada", "SSAO", "GTAO"};
             constexpr const char *kAoDebugLabels[] = {"Desligada", "Profundidade", "Oclusão"};
             const char *help = "Experimental. Calculada a partir da profundidade real do jogo; desligada por padrão.";
-            const bool ao_on = ao_mode_now(g_draft) == ps2::rexao::Mode::ssao;
+            const bool ao_on = ao_mode_now(g_draft) != ps2::rexao::Mode::off;
             const bool ao_free = g_gpu_present && !ao_mode_locked();
             v.rows.push_back({Command::none, "ReX Lighting", "", "Iluminação experimental calculada pelo ReX.", false, false});
-            v.rows.push_back({Command::ao_mode, "Oclusão ambiente", ao_on ? "SSAO" : "Desligada",
+            v.rows.push_back({Command::ao_mode, "Oclusão ambiente", kAoModeLabels[static_cast<int>(ao_mode_now(g_draft))],
                               ao_mode_locked() ? "Controlada por REX_AO." : !g_gpu_present ? "Disponível com apresentação WebGPU." : help,
                               true, ao_free});
             v.rows.push_back({Command::ao_quality, "Qualidade da oclusão", kAoQualityLabels[static_cast<int>(g_draft.ao_quality)],
@@ -1695,7 +1696,7 @@ void menu_command(quickmenu::Selection choice) {
         break;
     case Command::cas_strength: g_draft.cas_strength = std::clamp(g_draft.cas_strength + 5 * step, 0, 100); break;
     case Command::ao_mode:
-        g_draft.ao_mode = g_draft.ao_mode == ps2::rexao::Mode::off ? ps2::rexao::Mode::ssao : ps2::rexao::Mode::off;
+        g_draft.ao_mode = static_cast<ps2::rexao::Mode>((static_cast<int>(g_draft.ao_mode) + step + 3) % 3);
         break;
     case Command::ao_quality:
         g_draft.ao_quality = static_cast<ps2::rexao::Quality>((static_cast<int>(g_draft.ao_quality) + step + 3) % 3);
