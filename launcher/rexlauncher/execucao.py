@@ -63,6 +63,7 @@ def iniciar(simular: bool = False) -> dict:
     (destino / "saves").mkdir(parents=True, exist_ok=True)
     (destino / "logs").mkdir(parents=True, exist_ok=True)
     (destino / "texturas").mkdir(parents=True, exist_ok=True)
+    idioma.sincronizar()  # o F1 abre no idioma do launcher
     _log = destino / "logs" / time.strftime("jogo-%Y%m%d-%H%M%S.log")
     with _log.open("w", encoding="utf-8") as f:
         f.write("# comando: " + subprocess.list2cmdline(cmd) + "\n")
