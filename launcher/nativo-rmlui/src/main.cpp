@@ -503,6 +503,12 @@ void procurar_iso() {  // seletor nativo do Windows, aberto pelo backend como na
         verificar();
     });
 }
+void escolher_menu_arte() {  // caixa de arquivo do backend; a conversão para saves\menu-arte.png também é dele
+    g_back.pedir("/api/menu_arte/escolher", "{}", [](bool ok, const json::Valor& d, const std::string& erro) {
+        if (!ok) return aviso(erro);
+        if (!d["ok"].verdade() && !d["cancelado"].verdade()) aviso(d["erro"].str());
+    });
+}
 void iniciar_instalacao(const std::string& modo) {
     auto vai = [modo] {
         g_back.pedir("/api/instalacao/iniciar", "{\"modo\":" + json::aspas(modo) + ",\"destino\":" + json::aspas(valor_input("j-destino")) + "}",
@@ -545,7 +551,7 @@ void pedir_fechar() {
 }
 // ---------- abas Gráficos, Controles e Mods (REX-NATIVE-03, B3; renderConfig do app.js da v0.3.2) ----------
 // Rótulos e opções vêm do catálogo: rot.<chave>, opt.<chave>.<valor> (ver rotulo_opcao), pad.<id> (direcionais e ajustes).
-const char* const GRAFICOS[] = {"aspect", "fmv_aspect", "camera_mode", "fullscreen", "texture_pack", "sync", "renderer", "anti_aliasing", "cas", "sharp_reduction", "fps"};
+const char* const GRAFICOS[] = {"aspect", "fmv_aspect", "menu_aspect", "camera_mode", "fullscreen", "texture_pack", "sync", "renderer", "anti_aliasing", "cas", "sharp_reduction", "fps"};
 const char* const SO_F1[] = {"scale", "cas_strength", "look", "sharp_2d", "area_reduction"};  // ordem do ESQUEMA
 const std::pair<const char*, const char*> PAD[] = {  // texto vazio = rótulo do catálogo (pad.<id>)
     {"cross", "✕ Cross"}, {"circle", "○ Circle"}, {"square", "□ Square"}, {"triangle", "△ Triangle"}, {"l1", "L1"}, {"r1", "R1"},
@@ -630,7 +636,9 @@ void render_config() {
             r += "<select data-chave=\"" + std::string(k) + "\">";
             for (const auto& o : esq[k]["valores"].l)
                 r += "<option value=\"" + esc(o.str()) + "\">" + esc(rotulo_opcao(k, o.str())) + "</option>";
-            r += "</select></div>";
+            r += "</select>";
+            if (std::string(k) == "menu_aspect") r += "<div class=\"btn\" id=\"btn-menu-arte\">" + esc(t("cfg.menu_arte.escolher")) + "</div>";
+            r += "</div>";
             if (std::string(k) == "camera_mode") r += "<div class=\"nota\">" + esc(t("ajuda.camera_mode")) + "</div>";
         }
         if (auto* e = el("g-editaveis")) e->SetInnerRML(r), g_config_montada = true;
@@ -651,6 +659,7 @@ void render_config() {
             if (!ilegivel && desc >= 0) s->Remove(desc);
             std::string x = ilegivel ? std::string(DESCONHECIDO) : val;
             if (!ilegivel && k == "fmv_aspect" && x != "stretch" && x != "zoom") x = "pillarbox";  // ausente ou desconhecido = padrão
+            if (!ilegivel && k == "menu_aspect" && x != "pillarbox" && x != "art") x = "stretch";  // ausente ou desconhecido = padrão
             if (!ilegivel && k == "camera_mode" && x != "modern") x = "classic";  // ausente ou desconhecido = clássica
             if (x.empty()) x = k == "language" ? "english" : s->GetOption(0) ? s->GetOption(0)->GetAttribute<Rml::String>("value", "") : "";
             if (ilegivel && s->IsSelectBoxVisible()) s->CancelSelectBox();
@@ -663,6 +672,7 @@ void render_config() {
             e->SetClass("desabilitada", travado);
         }
     }
+    if (auto* b = el("btn-menu-arte")) b->SetProperty("display", v["menu_aspect"].str() == "art" ? "inline-flex" : "none");  // só com "4:3 com arte"
     g_render = false;
     // REX-NATIVE-05: um rex-settings.ini ilegível (ACL) não derruba o estado; o caminho vem com o aviso do backend
     texto("g-ini", (c["arquivo"].str().empty() ? "rex-settings.ini" : c["arquivo"].str()) + (c["aviso"].str().empty() ? "" : " — " + c["aviso"].str()));
@@ -1053,6 +1063,7 @@ public:
             if (id == "btn-jogar" || id == "btn-jogar-2") return jogar();
             if (id == "btn-abrir-saves-2") return pedir_simples("/api/saves/abrir");
             if (id == "btn-procurar") return procurar_iso();
+            if (id == "btn-menu-arte") return escolher_menu_arte();
             if (id == "btn-verificar") return verificar();
             if (id == "btn-cancelar") return cancelar_instalacao();
             if (e->HasAttribute("data-modo")) return iniciar_instalacao(e->GetAttribute<Rml::String>("data-modo", ""));

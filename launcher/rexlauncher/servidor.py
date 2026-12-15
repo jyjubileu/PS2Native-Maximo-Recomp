@@ -17,7 +17,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlparse
 
-from . import ambiente, configuracoes, execucao, futuros, idioma, instalacao, instalador, iso, preferencias, saves
+from . import ambiente, configuracoes, execucao, futuros, idioma, instalacao, instalador, iso, menu_arte, preferencias, saves
 
 log = logging.getLogger("rexlauncher")
 TOKEN = secrets.token_urlsafe(24)
@@ -81,6 +81,7 @@ ROTAS_POST = {
     "/api/iso/verificar": lambda c: iso.iniciar_verificacao(str(c.get("caminho", "")).strip().strip('"')),
     "/api/idioma": lambda c: {"idioma": idioma.definir(str(c.get("idioma", "")))},
     "/api/config": lambda c: configuracoes.gravar(str(c.get("chave")), str(c.get("valor"))),
+    "/api/menu_arte/escolher": lambda _: menu_arte.escolher(),
     "/api/pasta/escolher": lambda _: {"caminho": escolher_pasta()},
     "/api/instalacao/iniciar": lambda c: instalador.iniciar(str(c.get("modo", "")), str(c.get("destino", ""))),
     "/api/instalacao/cancelar": lambda _: instalador.cancelar(),

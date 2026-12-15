@@ -7,6 +7,7 @@ Pasta de instalação:
     build\\            saída do build_maximo.py (native\\ps2run.exe, game\\, runner.json)
     descartadas\\      builds incompletas ou substituídas (o instalador move, nunca apaga)
     build.antigo\\     instalação anterior durante uma reinstalação (volta se a nova falhar)
+    capturas\\         código que o jogo traduziu ao vivo (entries.txt e overlays\\ de build\\game, LAG-01): semente das próximas builds
     saves\\            Memory Card e rex-settings.ini: nunca é apagada nem alterada pelo instalador
     logs\\             logs completos de cada instalação e do jogo
 """
@@ -183,6 +184,7 @@ class Trabalho:
 
             # plano conforme o modo e o que já existe
             build = d / "build"
+            _guardar_capturas(build / "game", d / "capturas", self._escrever)  # antes de a build sair do caminho
             pronto_bm = estado.get("build_maximo_ok") and (build / "runner.json").is_file()
             movida = _build_movida(build)
             if movida:  # o CMake grava caminhos absolutos: compilar de novo nesta pasta exige recomeçar a build
@@ -225,6 +227,8 @@ class Trabalho:
                            "--pnach", rec["pnach"], "--section", "Widescreen 16:9"]
                     for s in rec["seeds"]:
                         cmd += ["--seeds", s]
+                    if (d / "capturas" / "entries.txt").is_file():  # depois das sementes da distribuição: em nome repetido, elas valem
+                        cmd += ["--seeds", d / "capturas"]
                     self._executar(cmd, env, rec["fonte"], self._fase_build_maximo)
                     estado["build_maximo_ok"] = True
                     estado["etapas_ok"] = ["verificar", "baixar", "dependencias", "extrair", "recompilador", "traduzir", "compilar"]
@@ -307,6 +311,41 @@ def _ancestral_existente(p: Path) -> Path:
     while not p.exists() and p.parent != p:
         p = p.parent
     return p
+
+
+_ENTRADA = re.compile(r"(?:[0-9A-Fa-f]{8}_[0-9A-Fa-f]{8}:)?[0-9A-Fa-f]{1,8}")
+_IMAGEM = re.compile(r"[0-9A-Fa-f]{8}_[0-9A-Fa-f]{8}\.bin")
+
+
+def _guardar_capturas(jogo: Path, destino: Path, escrever) -> None:
+    """LAG-01: o runner anota em build\\game o código que precisou traduzir durante o jogo (o jogo para ~1 s a cada vez):
+    pontos de entrada no entries.txt e imagens das janelas em overlays\\. Junta tudo em capturas\\ (união, nunca apaga), que
+    entra como semente nas próximas builds: a reinstalação ou a atualização não volta a parar o jogo no mesmo lugar.
+    São dados desta máquina (vindos da ISO do jogador); não saem daqui. Linhas fora do formato do runner ficam de fora."""
+    try:
+        linhas = [x.strip() for x in (jogo / "entries.txt").read_text(encoding="utf-8").splitlines()]
+    except (OSError, UnicodeDecodeError):
+        linhas = []
+    imagens = [p for p in (jogo / "overlays").glob("*.bin") if _IMAGEM.fullmatch(p.name)] if (jogo / "overlays").is_dir() else []
+    if not linhas and not imagens:
+        return
+    try:
+        destino.mkdir(exist_ok=True)
+        arq = destino / "entries.txt"
+        tem = arq.read_text(encoding="utf-8").splitlines() if arq.is_file() else []
+        ja = set(tem)
+        novas = [x for x in dict.fromkeys(linhas) if _ENTRADA.fullmatch(x) and x not in ja]
+        arq.write_text("".join(x + "\n" for x in tem + novas), encoding="utf-8", newline="\n")
+        copiadas = 0
+        if imagens:
+            (destino / "overlays").mkdir(exist_ok=True)
+            for p in imagens:
+                if not (destino / "overlays" / p.name).exists():
+                    shutil.copy2(p, destino / "overlays" / p.name)
+                    copiadas += 1
+        escrever(f"capturas do jogo guardadas em {destino}: {len(novas)} entradas e {copiadas} imagens novas")
+    except OSError as e:  # sem as capturas a build sai igual à de antes: não é motivo para parar a instalação
+        escrever(f"capturas do jogo não guardadas ({e})")
 
 
 def _descartar(p: Path) -> None:

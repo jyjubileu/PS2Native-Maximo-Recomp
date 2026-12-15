@@ -89,6 +89,18 @@ except Exception:  # noqa: BLE001
     ok(configuracoes.ler()["valores"].get("camera_mode") == "modern", "camera_mode: valor desconhecido recusado, arquivo intacto")
 ok(configuracoes.ler()["esquema"]["camera_mode"]["valores"] == ["classic", "modern"], "camera_mode: esquema classic|modern")
 
+# (3c) menu_aspect (stretch|pillarbox|art): grava preservando as outras linhas, lê de volta e recusa valor desconhecido
+configuracoes.gravar("menu_aspect", "art")
+ok(ini.read_bytes() == b"# Maximo Rex Settings\naspect = 4:3\ncamera_mode = modern\nmenu_aspect = art\n", "menu_aspect: gravar() acrescenta a chave")
+configuracoes.gravar("aspect", "16:9")
+ok(configuracoes.ler()["valores"].get("menu_aspect") == "art", "menu_aspect: sobrevive a outra gravação e ler() devolve art")
+try:
+    configuracoes.gravar("menu_aspect", "zoom")
+    ok(False, "menu_aspect: valor desconhecido deveria ser recusado")
+except Exception:  # noqa: BLE001
+    ok(configuracoes.ler()["valores"].get("menu_aspect") == "art", "menu_aspect: valor desconhecido recusado")
+ok(configuracoes.ler()["esquema"]["menu_aspect"]["valores"] == ["stretch", "pillarbox", "art"], "menu_aspect: esquema stretch|pillarbox|art")
+
 # (4) ACL que nega a leitura (como no REX-NATIVE-04: icacls /deny R)
 pasta = BASE / "acl" / "saves"
 pasta.mkdir(parents=True)
