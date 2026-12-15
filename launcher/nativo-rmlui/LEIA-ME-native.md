@@ -1,4 +1,4 @@
-# Maximo ReX Launcher: ReX Native (v0.6.0, experimental)
+# Maximo ReX Launcher: ReX Native (v0.7.0, experimental)
 
 Launcher do Maximo ReX com o visual aprovado (kit V1 da Duda). Instala o jogo a partir da **sua** ISO PAL
 (SLES_517.59): a fonte da Base 4 (tag `maximo-rex-base-4`, commit `ffea90b`) é compilada nesta máquina. A distribuição não contém a ISO, arquivos extraídos do disco
@@ -84,7 +84,7 @@ Esses itens aparecem na interface como **EM DESENVOLVIMENTO** e não fazem nada:
 ## Arquivos
 
 ```
-MaximoReX-NATIVE-0.6.0\   distribuição (gerada por launcher\empacotar.py --host nativo na bancada)
+MaximoReX-NATIVE-0.7.0\   distribuição (gerada por launcher\empacotar.py --host nativo na bancada)
   MaximoReX-Native.exe     janela própria (C++17, SDL3, RmlUi, FreeType; OpenGL 3.3)
   SDL3.dll                 SDL 3.4 (licenças em licencas\)
   licencas\                SDL3, RmlUi e FreeType
