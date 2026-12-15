@@ -40,5 +40,7 @@ def estado() -> dict:
         pendencias.append(idioma.t("inst.aguarde"))
     elif inst["situacao"] != "instalada":
         pendencias.append(idioma.t("inst.pend_instale" if inst["situacao"] == "nao_instalado" else "inst.pend_conclua"))
+    elif inst.get("desatualizada"):
+        pendencias.append(idioma.t("inst.pend_atualize", base=inst.get("base") or "?"))
     return {"iso": {"caminho": caminho_iso, **st_iso}, "instalacao": inst, "pronto": not pendencias,
             "pendencias": pendencias}

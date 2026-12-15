@@ -7,6 +7,7 @@ Pasta de instalação:
     build\\            saída do build_maximo.py (native\\ps2run.exe, game\\, runner.json)
     descartadas\\      builds incompletas ou substituídas (o instalador move, nunca apaga)
     build.antigo\\     instalação anterior durante uma reinstalação (volta se a nova falhar)
+    capturas\\         código que o jogo traduziu ao vivo (entries.txt e overlays\\ de build\\game, LAG-01): semente das próximas builds
     saves\\            Memory Card e rex-settings.ini: nunca é apagada nem alterada pelo instalador
     logs\\             logs completos de cada instalação e do jogo
 """
@@ -152,6 +153,8 @@ class Trabalho:
                   "inicio": time.strftime("%Y-%m-%d %H:%M:%S"), "pid_launcher": os.getpid(), "erro": None}
         estado.setdefault("etapas_ok", [])
         reinstalando = False
+        # build de outra versão (ex.: a 0.7.0 extraída sobre a 0.6.0): reparar e retomar compilam de novo, do início
+        desatualizada = desatualizada_em(anterior)
         try:
             # 1. verificar
             self._passo("verificar")
@@ -161,7 +164,7 @@ class Trabalho:
                 raise RuntimeError(idioma.t("inst.iso_nao_conferida"))
             caminho_iso = pref["iso"]
             livre = shutil.disk_usage(_ancestral_existente(d)).free
-            precisa = ESPACO_NECESSARIO if not (d / "build").is_dir() or self.modo == "reinstalar" else 0
+            precisa = ESPACO_NECESSARIO if not (d / "build").is_dir() or self.modo == "reinstalar" or desatualizada else 0
             faltam = baixar.pendentes()
             precisa += sum(f["tam"] + f["tam_extraido"] for f in faltam)  # o zip e a pasta extraída (REX-NATIVE-14)
             self._escrever(f"espaço livre {livre / 2**20:.0f} MB; necessário {precisa / 2**20:.0f} MB")
@@ -179,21 +182,27 @@ class Trabalho:
             self._passo("dependencias")
             rec = _conferir_dependencias(self)
             man = ambiente.manifesto()
-            estado.update(launcher=ambiente.LAUNCHER_VERSAO, base=man.get("base"), commit=man.get("commit"))
 
             # plano conforme o modo e o que já existe
             build = d / "build"
+            _guardar_capturas(build / "game", d / "capturas", self._escrever)  # antes de a build sair do caminho
             pronto_bm = estado.get("build_maximo_ok") and (build / "runner.json").is_file()
             movida = _build_movida(build)
             if movida:  # o CMake grava caminhos absolutos: compilar de novo nesta pasta exige recomeçar a build
                 self._escrever(f"a instalação foi movida ou copiada (a build era de {movida}): "
                                "se for preciso compilar, a build recomeça nesta pasta")
-            if self.modo == "reparar" and verificar_instalacao(d)["ok"]:
+            if desatualizada:
+                self._escrever(f"a build é de outra versão ({anterior.get('base')} {str(anterior.get('commit'))[:7]}): "
+                               f"compila de novo com {man.get('base')} {str(man.get('commit'))[:7]}; saves e capturas ficam")
+                pronto_bm = False
+            if self.modo == "reparar" and not desatualizada and verificar_instalacao(d)["ok"]:
                 self._escrever("instalação íntegra: nada a reparar")
                 completo = True
             else:
                 completo = False
             if not completo:
+                # a versão só é gravada quando esta distribuição compila (antes, um reparo sem nada a fazer a gravava)
+                estado.update(launcher=ambiente.LAUNCHER_VERSAO, base=man.get("base"), commit=man.get("commit"))
                 if self.modo == "reinstalar" and build.exists():
                     _descartar(d / "build.antigo")
                     build.rename(d / "build.antigo")
@@ -207,7 +216,7 @@ class Trabalho:
                 elif self.modo in ("retomar", "reparar") and pronto_bm and not movida and (build / "native" / "build.ninja").is_file():
                     self._escrever("build_maximo.py já concluído: retomando nos ganchos (o Ninja recompila só o que falta)")
                 elif build.exists():
-                    self._escrever("build anterior " + ("de outra pasta" if movida else "incompleta")
+                    self._escrever("build anterior " + ("de outra versão" if desatualizada else "de outra pasta" if movida else "incompleta")
                                    + ": movida para descartadas\\ para recomeçar do início")
                     _descartar(build)
                     pronto_bm = False
@@ -225,6 +234,8 @@ class Trabalho:
                            "--pnach", rec["pnach"], "--section", "Widescreen 16:9"]
                     for s in rec["seeds"]:
                         cmd += ["--seeds", s]
+                    if (d / "capturas" / "entries.txt").is_file():  # depois das sementes da distribuição: em nome repetido, elas valem
+                        cmd += ["--seeds", d / "capturas"]
                     self._executar(cmd, env, rec["fonte"], self._fase_build_maximo)
                     estado["build_maximo_ok"] = True
                     estado["etapas_ok"] = ["verificar", "baixar", "dependencias", "extrair", "recompilador", "traduzir", "compilar"]
@@ -309,6 +320,41 @@ def _ancestral_existente(p: Path) -> Path:
     return p
 
 
+_ENTRADA = re.compile(r"(?:[0-9A-Fa-f]{8}_[0-9A-Fa-f]{8}:)?[0-9A-Fa-f]{1,8}")
+_IMAGEM = re.compile(r"[0-9A-Fa-f]{8}_[0-9A-Fa-f]{8}\.bin")
+
+
+def _guardar_capturas(jogo: Path, destino: Path, escrever) -> None:
+    """LAG-01: o runner anota em build\\game o código que precisou traduzir durante o jogo (o jogo para ~1 s a cada vez):
+    pontos de entrada no entries.txt e imagens das janelas em overlays\\. Junta tudo em capturas\\ (união, nunca apaga), que
+    entra como semente nas próximas builds: a reinstalação ou a atualização não volta a parar o jogo no mesmo lugar.
+    São dados desta máquina (vindos da ISO do jogador); não saem daqui. Linhas fora do formato do runner ficam de fora."""
+    try:
+        linhas = [x.strip() for x in (jogo / "entries.txt").read_text(encoding="utf-8").splitlines()]
+    except (OSError, UnicodeDecodeError):
+        linhas = []
+    imagens = [p for p in (jogo / "overlays").glob("*.bin") if _IMAGEM.fullmatch(p.name)] if (jogo / "overlays").is_dir() else []
+    if not linhas and not imagens:
+        return
+    try:
+        destino.mkdir(exist_ok=True)
+        arq = destino / "entries.txt"
+        tem = arq.read_text(encoding="utf-8").splitlines() if arq.is_file() else []
+        ja = set(tem)
+        novas = [x for x in dict.fromkeys(linhas) if _ENTRADA.fullmatch(x) and x not in ja]
+        arq.write_text("".join(x + "\n" for x in tem + novas), encoding="utf-8", newline="\n")
+        copiadas = 0
+        if imagens:
+            (destino / "overlays").mkdir(exist_ok=True)
+            for p in imagens:
+                if not (destino / "overlays" / p.name).exists():
+                    shutil.copy2(p, destino / "overlays" / p.name)
+                    copiadas += 1
+        escrever(f"capturas do jogo guardadas em {destino}: {len(novas)} entradas e {copiadas} imagens novas")
+    except OSError as e:  # sem as capturas a build sai igual à de antes: não é motivo para parar a instalação
+        escrever(f"capturas do jogo não guardadas ({e})")
+
+
 def _descartar(p: Path) -> None:
     """O instalador nunca apaga: o que sai do caminho vai para <instalação>\\descartadas\\<nome>-<data>.
     O usuário decide se apaga essa pasta."""
@@ -317,6 +363,12 @@ def _descartar(p: Path) -> None:
     alvo = p.parent / "descartadas" / f"{p.name}-{time.strftime('%Y%m%d-%H%M%S')}"
     alvo.parent.mkdir(exist_ok=True)
     p.rename(alvo)
+
+
+def desatualizada_em(est: dict) -> bool:
+    """A build registrada em instalacao.json veio de outro commit do runtime que não o desta distribuição."""
+    atual = ambiente.manifesto().get("commit")
+    return bool(est.get("commit") and atual and est["commit"] != atual)
 
 
 def ler_estado(d: Path) -> dict:
@@ -568,4 +620,5 @@ def estado() -> dict:
     return {**base, "situacao": situacao, "etapa": est.get("etapa"), "rotulo": _rotulo(est.get("etapa") or ""),
             "erro": est.get("erro"), "aviso": est.get("aviso"), "log": log, "fim": est.get("fim"),
             "duracao_s": est.get("duracao_s"), "base": est.get("base"), "commit": est.get("commit"),
-            "launcher": est.get("launcher"), "pode_retomar": situacao in ("interrompida", "falhou")}
+            "launcher": est.get("launcher"), "pode_retomar": situacao in ("interrompida", "falhou"),
+            "desatualizada": situacao == "instalada" and desatualizada_em(est)}

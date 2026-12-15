@@ -54,8 +54,13 @@ ROTEIRO = [
     ("a", {"lista": "select:aspect@0"}),
     ("baixo", {"lista": "select:aspect@1"}),
     ("a", {"lista": "-", "valor": "4:3"}),
-    ("dir", {"foco": "div:fullscreen"}),
+    # 0.7.0: a grade de Gráficos tem 2 colunas (aspect|fmv_aspect, menu_aspect|camera_mode, fullscreen|texture_pack, sync|renderer...)
+    ("dir", {"foco": "select:fmv_aspect"}),
+    ("baixo", {"foco": "select:camera_mode"}),
+    ("baixo", {"foco": "div:texture_pack"}),
+    ("esq", {"foco": "div:fullscreen"}),
     ("a", {"foco": "div:fullscreen"}),
+    ("dir", {"foco": "div:texture_pack"}),
     ("baixo", {"foco": "select:renderer"}),
     ("a", {"lista": "select:renderer@0"}),
     ("b", {"lista": "-", "valor": "auto"}),  # B fecha a lista sem mudar o valor
