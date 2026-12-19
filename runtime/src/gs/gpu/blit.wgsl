@@ -205,15 +205,17 @@ fn scene_texel(x: i32, y: i32) -> vec3<f32> {
     if (!uses_history()) { return texel(blit.current, x, y).rgb; }
     if (fields_aligned()) {
         let current = phase_texel(blit.current, x, y, blit.phase);
-        let previous = phase_texel(blit.previous, x, y, -blit.phase);
         if (motion_fields()) {
             var motion = motion_difference(current, phase_texel(blit.older, x, y, blit.phase));
+            // from 24 codes up motion_blend gives the history no weight: the result is `current`, so the other two fields are not read
+            if (motion >= 24.0 / 255.0) { return current; }
+            let previous = phase_texel(blit.previous, x, y, -blit.phase);
             if (dual_motion_fields()) {
                 motion = max(motion, motion_difference(previous, phase_texel(blit.oldest, x, y, -blit.phase)));
             }
             return motion_blend(current, previous, motion);
         }
-        return (current + previous) * 0.5;
+        return (current + phase_texel(blit.previous, x, y, -blit.phase)) * 0.5;
     }
     return (texel(blit.current, x, y).rgb + texel(blit.previous, x, y).rgb) * 0.5;
 }
@@ -253,30 +255,32 @@ fn edge_aa(uv: vec2<f32>, center: vec3<f32>) -> vec3<f32> {
     return center + (select(b, a, lb < low || lb > high) - plain);
 }
 
-// A plain smooth blend of the four source pixels around p (in source pixels, from the corner of the first).
-fn smooth_at(p: vec2<f32>) -> vec3<f32> {
-    let origin = floor(p);
-    let f = p - origin;
-    let x = i32(origin.x);
-    let y = i32(origin.y);
-    let top = mix(scene_texel(x, y), scene_texel(x + 1, y), f.x);
-    let bottom = mix(scene_texel(x, y + 1), scene_texel(x + 1, y + 1), f.x);
-    return mix(top, bottom, f.y);
-}
-
 // A picture bigger than the window (an upscaled one in a smaller window): the looks above enlarge, and reading a few source pixels
 // per screen pixel skips the rest, which put jagged steps along thin edges such as text. Here every screen pixel is the average of
 // the source area it covers (2 to 6 smooth reads each way), the clean reduction that upscaling is for; it needs no edge smoothing.
+// The n x n smooth reads overlap, and a smooth read gives each source pixel the tent weight max(0, 1 - distance) on each axis, so
+// each source pixel is read once here with its weights summed per axis (same sum; 9-16 reads at 4x instead of 36).
+fn tent_sum(first: f32, step: f32, n: i32, pixel: f32) -> f32 {
+    var w = 0.0;
+    for (var i = 0; i < n; i = i + 1) { w = w + max(0.0, 1.0 - abs(first + f32(i) * step - pixel)); }
+    return w;
+}
+
 fn reduced_scene(uv: vec2<f32>) -> vec3<f32> {
     let size = vec2<f32>(f32(blit.width), f32(blit.height));
     let footprint = size / vec2<f32>(f32(blit.out_width), f32(blit.out_height));
     let n = vec2<i32>(clamp(ceil(footprint) + 1.0, vec2<f32>(2.0), vec2<f32>(6.0)));
-    let centre = uv * size - 0.5;
+    let step = footprint / vec2<f32>(n);
+    let first = uv * size - 0.5 + (0.5 / vec2<f32>(n) - 0.5) * footprint;
+    let lo = vec2<i32>(floor(first));
+    let hi = vec2<i32>(floor(first + step * vec2<f32>(n - 1))) + 1;
     var sum = vec3<f32>(0.0);
-    for (var j = 0; j < n.y; j = j + 1) {
-        for (var i = 0; i < n.x; i = i + 1) {
-            let offset = ((vec2<f32>(f32(i), f32(j)) + 0.5) / vec2<f32>(n) - 0.5) * footprint;
-            sum = sum + smooth_at(centre + offset);
+    for (var y = lo.y; y <= hi.y; y = y + 1) {
+        let wy = tent_sum(first.y, step.y, n.y, f32(y));
+        if (wy == 0.0) { continue; }
+        for (var x = lo.x; x <= hi.x; x = x + 1) {
+            let wx = tent_sum(first.x, step.x, n.x, f32(x));
+            if (wx != 0.0) { sum = sum + scene_texel(x, y) * (wx * wy); }
         }
     }
     return sum / f32(n.x * n.y);
