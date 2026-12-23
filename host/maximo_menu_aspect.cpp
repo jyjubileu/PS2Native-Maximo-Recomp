@@ -41,9 +41,8 @@ bool menu_wants_43() {
     if ((mode == 0 || mode == 1) && step == 0x50000 && ps2::ld32(kLevel) != 0) return true;  // a loading screen can show 0x50000 too, without a level
     if (mode == 3 && step >= 1 && step <= 4) return true;
     if (ps2::ld32(kLevel) == 0) return mode == 0xC || mode == 0xE || mode == 0x12 || mode == 0x17;
-    // 0x32d1ec turns 2 when Select is pressed: the inventory slides in for ~20 frames in mode 0 before mode 1
-    // (5: an item's hint box; 3: the hint box of some items, such as the Iron Key and Spark Aura)
-    return (mode == 0 || mode == 1 || mode == 3 || mode == 5) && ps2::ld32(kPauseOrInventory) == 2;
+    // 0x32d1ec turns 2 when Select is pressed. Not the mode: it is how many texts are on the screen, and each item's hint has its own
+    return ps2::ld32(kPauseOrInventory) == 2;
 }
 
 void menu_aspect_set(rexsettings::MenuAspect a) {

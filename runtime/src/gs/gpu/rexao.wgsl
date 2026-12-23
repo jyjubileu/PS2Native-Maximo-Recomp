@@ -39,6 +39,13 @@
 // 60 clamp margin, 61 depth tolerance (f), 62 fy now in field rows (f; 26 is fy * rows), 63 clamp mode (0 keep the age, 1 restart it, 2 none).
 
 @group(1) @binding(0) var<storage, read_write> rexao_buf: array<f32>;
+// LUZ-01 task 4 (debug 8, the light receiver; rexao.cpp cuts the //LUZ-A and //LUZ-B regions and the //LUZ-C line out when the device has no 9th storage buffer). The shadow map is luz.wgsl's: 16777216 - q per texel (q = depth along the light, 24 bits), 0 = empty.
+// luz_p (rexao.hpp write_luz_params): v[0..2] the light box axes right/up/fwd (xyz) with umin/vmin/wmin in w; v[3] = (texel, wmax, map size, shadow
+// on); v[4] = (ambient, sun, point scale, point count); v[5] = (shadow distance); v[6 + 2 i] = point i (xyz, radius), v[7 + 2 i] = its colour. The pose is in the record (prm 40-53, 62).
+//LUZ-A-BEGIN
+@group(1) @binding(1) var<storage, read_write> luz_map: array<u32>;
+@group(1) @binding(2) var<uniform> luz_p: array<vec4<f32>, 96>;
+//LUZ-A-END
 
 const REXAO_SKY: f32 = -1.0;
 
@@ -755,6 +762,748 @@ fn rexao_half_coord(pixel: u32, size: u32) -> f32 {
     return clamp(h, 0.0, last);
 }
 
+//LUZ-B-BEGIN
+// view -> world, pose by columns at prm 40..48 (world = eye + R^T view; see debug 6)
+fn luz_to_world(v: vec3<f32>) -> vec3<f32> {
+    return vec3<f32>(
+        rexao_f(40u) * v.x + rexao_f(41u) * v.y + rexao_f(42u) * v.z,
+        rexao_f(43u) * v.x + rexao_f(44u) * v.y + rexao_f(45u) * v.z,
+        rexao_f(46u) * v.x + rexao_f(47u) * v.y + rexao_f(48u) * v.z);
+}
+
+// 1 = lit, 0 = in shadow: a 3 x 3 texel box filtered bilinearly (4 x 4 taps, the outer ones weighted by the receiver's position inside its texel, so
+// the result changes smoothly instead of in steps one texel wide), each tap comparing the receiver's depth along the light, less a bias that grows
+// with the surface's slope to the light, with the nearest caster of that texel.
+fn luz_shadow(w: vec3<f32>, ndl: f32) -> f32 {
+    let texel = luz_p[3].x;
+    let m = u32(luz_p[3].z);
+    let u = (dot(luz_p[0].xyz, w) - luz_p[0].w) / texel - 0.5;
+    let v = (dot(luz_p[1].xyz, w) - luz_p[1].w) / texel - 0.5;
+    let z = dot(luz_p[2].xyz, w);
+    let slope = sqrt(max(1.0 - ndl * ndl, 0.0)) / max(ndl, 0.2);
+    let bias = texel * (1.0 + 1.5 * min(slope, 4.0));
+    let range = luz_p[3].y - luz_p[2].w;
+    let c = vec2<i32>(i32(floor(u)), i32(floor(v)));
+    let fr = vec2<f32>(fract(u), fract(v));
+    var lit = 0.0;
+    for (var j = -1; j <= 2; j = j + 1) {
+        for (var i = -1; i <= 2; i = i + 1) {
+            let weight = select(select(1.0, fr.x, i == 2), 1.0 - fr.x, i == -1) * select(select(1.0, fr.y, j == 2), 1.0 - fr.y, j == -1);
+            let tx = c.x + i;
+            let ty = c.y + j;
+            var tap = 1.0;
+            if (tx >= 0 && ty >= 0 && tx < i32(m) && ty < i32(m)) {
+                let stored = luz_map[u32(ty) * m + u32(tx)];
+                if (stored != 0u && luz_p[2].w + f32(16777216u - min(stored, 16777216u)) / 16777215.0 * range < z - bias) {
+                    tap = 0.0;
+                }
+            }
+            lit = lit + weight * tap;
+        }
+    }
+    return lit / 9.0;
+}
+// LUZ-RT (luz_p[5].y = 1): one ray from o against the sun (towards -fwd) over the triangles of o's cell. luz_map holds the grid of
+// luz.hpp build_rt_grid. luz_p[5].z: how far in front of o a triangle must be. 1 = lit, 0 = in shadow.
+fn luz_word(i: u32) -> f32 {
+    return bitcast<f32>(luz_map[i]);
+}
+fn luz_rt_shadow(o: vec3<f32>) -> f32 {
+    let n = luz_map[0];
+    let u = dot(luz_p[0].xyz, o);
+    let v = dot(luz_p[1].xyz, o);
+    let z = dot(luz_p[2].xyz, o) - luz_p[5].z;
+    let cu = (u - luz_word(3u)) * luz_word(5u);
+    let cv = (v - luz_word(4u)) * luz_word(6u);
+    if (!(cu >= 0.0 && cv >= 0.0 && cu <= f32(n) && cv <= f32(n))) {
+        return 1.0;
+    }
+    let cx = min(u32(cu), n - 1u);
+    let cy = min(u32(cv), n - 1u);
+    let cell = 8u + 2u * (cy * n + cx);
+    let table = luz_map[cell];
+    let k = luz_map[cell + 1u];  // the cell's k x k sub-grid
+    let sx = min(u32(max(cu - f32(cx), 0.0) * f32(k)), k - 1u);
+    let sy = min(u32(max(cv - f32(cy), 0.0) * f32(k)), k - 1u);
+    let first = luz_map[table + sy * k + sx];
+    let last = min(luz_map[table + sy * k + sx + 1u], first + 1024u);  // luz.hpp kRtCellCap
+    let tris = luz_map[2];
+    for (var i = first; i < last; i = i + 1u) {
+        let t = tris + luz_map[i] * 12u;
+        if (luz_word(t + 3u) >= z) {
+            continue;  // the whole triangle is behind the pixel
+        }
+        let du = u - luz_word(t);
+        let dv = v - luz_word(t + 1u);
+        let inv = luz_word(t + 7u);
+        let a = (du * luz_word(t + 9u) - dv * luz_word(t + 8u)) * inv;
+        let b = (luz_word(t + 4u) * dv - luz_word(t + 5u) * du) * inv;
+        if (a >= -1e-4 && b >= -1e-4 && a + b <= 1.0001 && luz_word(t + 2u) + a * luz_word(t + 6u) + b * luz_word(t + 10u) < z) {
+            return 0.0;
+        }
+    }
+    return 1.0;
+}
+// LUZ-RT2 (luz_p[5].w = 1): the DL06 lighting (RT01 occlusion, GI04 indirect light, direct light with falloff) with shadows by rays against a
+// BVH of the frame's triangles (luz.hpp build_bvh, in luz_map). Half resolution: luz_rt2_trace writes planes 8 (direct, packed), 10 (indirect,
+// packed), 12 (occlusion), 14 (node visits of the worst ray, -1 over the cap); luz_rt2_blur filters 8/10/12 through 9/11/13; luz_rt2_apply.
+// luz_p[20] = (RT01 strength, intensity, radius, lamp size), [21] = (sun cone tan, ray offset, lamp clearance, shadowed lamps), [22] = (GI on,
+// rays per light, the least lamp light worth rays, step 1|2), [23] = sun colour. GI helpers as in the DL06 (gi_source, gi_read, gi_store).
+fn gi_source(pixel: vec2<u32>) -> vec3<f32> {
+    let s = pixel * 2u;
+    let k = (s.y % SCALE) * SCALE + s.x % SCALE;
+    let c = read_sample(prm(2u), prm(0u), prm(1u), prm(5u) + s.x / SCALE, prm(6u) + s.y / SCALE, k);
+    let rgb = unpack4x8unorm(c).rgb;
+    let peak = max(rgb.r, max(rgb.g, rgb.b));
+    return rgb * rgb * (1.18 / (1.0 + 4.0 * peak * peak));
+}
+fn gi_read(plane: u32, x: u32, y: u32) -> vec3<f32> {
+    return gi_unpack(bitcast<u32>(rexao_get(plane, x, y)));
+}
+fn gi_unpack(packed: u32) -> vec3<f32> {
+    return vec3<f32>(vec3<u32>(packed, packed >> 10u, packed >> 20u) & vec3<u32>(1023u, 1023u, 511u)) / vec3<f32>(1023.0, 1023.0, 511.0);
+}
+fn gi_store(plane: u32, x: u32, y: u32, light: vec3<f32>) {
+    let v = vec3<u32>(clamp(light, vec3<f32>(0.0), vec3<f32>(1.0)) * vec3<f32>(1023.0, 1023.0, 511.0) + 0.5);
+    rexao_put(plane, x, y, bitcast<f32>(0x40000000u | v.x | (v.y << 10u) | (v.z << 20u)));
+}
+
+const LUZ_BVH_CAP: u32 = 1536u;  // node visits per pixel (all its rays); past it the pixel's remaining rays count as lit
+var<private> luz_visits: u32;
+const LUZ_LAMP_GAIN: f32 = 5.0;  // a full lamp's light, in times the picture's own
+const LUZ_BOUNCE_GAIN: f32 = 5.0;
+const LUZ_SUN_SHADE: f32 = 0.55;  // how much of the picture's light a full sun shadow takes
+const LUZ_UNKNOWN: u32 = 0x60000000u;  // a direct-light cell not traced (bit 29, above gi_store's 29 bits of colour); still an ordinary float
+
+// any hit along o + t dir, 0 < t < tmax (dir not normalised)
+// base: where the tree starts in luz_map, 0 = characters and objects, luz_map[4] = the scenery near the lamps
+fn luz_bvh_hit(base: u32, o: vec3<f32>, dir: vec3<f32>, tmax: f32) -> bool {
+    if (luz_map[base] == 0u) {
+        return false;
+    }
+    let nodes = base + luz_map[base + 1u];
+    let tris = base + luz_map[base + 2u];
+    let safe = select(dir, vec3<f32>(1e-20), abs(dir) < vec3<f32>(1e-20));
+    let inv = 1.0 / safe;
+    var stack: array<u32, 64>;  // luz.hpp kBvhStack
+    var sp = 0u;
+    var node = 0u;
+    loop {
+        luz_visits = luz_visits + 1u;
+        if (luz_visits > LUZ_BVH_CAP) {
+            return false;
+        }
+        let b = nodes + node * 8u;
+        let lo = vec3<f32>(luz_word(b), luz_word(b + 1u), luz_word(b + 2u));
+        let hi = vec3<f32>(luz_word(b + 4u), luz_word(b + 5u), luz_word(b + 6u));
+        let t0 = (lo - o) * inv;
+        let t1 = (hi - o) * inv;
+        let tn = min(t0, t1);
+        let tf = max(t0, t1);
+        let enter = max(max(tn.x, tn.y), max(tn.z, 0.0));
+        let leave = min(min(tf.x, tf.y), min(tf.z, tmax));
+        var descend = false;
+        if (enter <= leave) {
+            let a = luz_map[b + 3u];
+            let c = luz_map[b + 7u];
+            if ((a & 0x80000000u) != 0u) {
+                let first = a & 0x7FFFFFFFu;
+                for (var i = 0u; i < c; i = i + 1u) {
+                    let t = tris + (first + i) * 9u;
+                    let v0 = vec3<f32>(luz_word(t), luz_word(t + 1u), luz_word(t + 2u));
+                    let e1 = vec3<f32>(luz_word(t + 3u), luz_word(t + 4u), luz_word(t + 5u));
+                    let e2 = vec3<f32>(luz_word(t + 6u), luz_word(t + 7u), luz_word(t + 8u));
+                    let pv = cross(dir, e2);
+                    let det = dot(e1, pv);
+                    if (abs(det) < 1e-12) {
+                        continue;
+                    }
+                    let id = 1.0 / det;
+                    let tv = o - v0;
+                    let u = dot(tv, pv) * id;
+                    if (u < 0.0 || u > 1.0) {
+                        continue;
+                    }
+                    let qv = cross(tv, e1);
+                    let v = dot(dir, qv) * id;
+                    if (v < 0.0 || u + v > 1.0) {
+                        continue;
+                    }
+                    let th = dot(e2, qv) * id;
+                    if (th > 0.0 && th < tmax) {
+                        return true;
+                    }
+                }
+            } else if (sp < 63u) {
+                stack[sp] = c;
+                sp = sp + 1u;
+                node = a;
+                descend = true;
+            }
+        }
+        if (!descend) {
+            if (sp == 0u) {
+                return false;
+            }
+            sp = sp - 1u;
+            node = stack[sp];
+        }
+    }
+    return false;  // (not reached; naga wants a return after the loop)
+}
+
+// a point of the unit disk across `axis` (jittered stratified ring j of `rays`)
+fn luz_disk(axis: vec3<f32>, j: u32, rays: u32, e1: f32, e2: f32) -> vec3<f32> {
+    let up = select(vec3<f32>(0.0, 1.0, 0.0), vec3<f32>(1.0, 0.0, 0.0), abs(axis.y) > 0.9);
+    let t1 = normalize(cross(up, axis));
+    let t2 = cross(axis, t1);
+    let r = sqrt((f32(j) + e1) / f32(rays));
+    let a = 6.2831853 * (e2 + 0.618034 * f32(j));
+    return (t1 * cos(a) + t2 * sin(a)) * r;
+}
+
+// world position of a half-resolution cell (as luz_apply has it for a full-resolution sample)
+fn luz_wpos(hx: u32, hy: u32, d: f32) -> vec3<f32> {
+    let s = f32(SCALE);
+    let px = f32(prm(5u)) + f32(2u * hx + 1u) / s - 0.5 + rexao_f(52u);
+    let py = f32(prm(6u)) + f32(2u * hy + 1u) / s - 0.5 + rexao_f(53u);
+    let view = vec3<f32>((px - 2048.0) / rexao_f(20u) * d, (py - 2048.0) / rexao_f(62u) * d, d);
+    return vec3<f32>(rexao_f(49u), rexao_f(50u), rexao_f(51u)) + luz_to_world(view);
+}
+
+// the direct light of one half-resolution cell: the sun and the lamps (DL06 power), shadows by rays through the BVH -> planes 8 and 14
+fn luz_rt2_direct(x: u32, y: u32) {
+    let hw = prm(9u);
+    let hh = prm(10u);
+    gi_store(8u, x, y, vec3<f32>(0.0));
+    rexao_put(14u, x, y, 0.0);
+    rexao_put(15u, x, y, 0.0);
+    let d = rexao_get(0u, x, y);
+    if (d <= 0.0) {
+        return;
+    }
+    let nv = rexao_cell_normal(x, y, hw, hh, d, rexao_pos(f32(x), f32(y), d));
+    if (dot(nv, nv) == 0.0) {
+        return;
+    }
+    let shift = select(0u, SCALE / 4u, prm(15u) == 2u && (prm(14u) & 1u) != 0u);
+    let row = y - min(y, shift);
+    let noise_angle = rexao_ign(x, row);
+    let noise_step = rexao_ign(row + 37u, x + 91u);
+    let cell = d / (rexao_f(20u) * f32(SCALE) * 0.5);
+    let n = luz_to_world(nv);
+    let w = luz_wpos(x, y, d);
+    let o = w + n * max(luz_p[21].y, 2.0 * cell);
+    let rays = u32(luz_p[22].y);
+    luz_visits = 0u;
+    var lighting = vec3<f32>(0.0);
+    let count = min(u32(luz_p[4].w), 32u);
+    var val: array<f32, 32>;
+    var lamp_top = 0.0;  // the strongest lamp's light that reaches here (falloff power x diffuse x its brightest channel)
+    for (var i = 0u; i < count; i = i + 1u) {
+        val[i] = 0.0;
+        let lv = luz_p[32u + 2u * i].xyz - w;
+        let r = length(lv) / luz_p[32u + 2u * i].w;
+        if (r < 1.0) {
+            let power = 0.82 * (1.0 - smoothstep(0.0, 1.0, r)) / (1.0 + 2.0 * r * r);
+            val[i] = power * max(dot(n, lv) / max(length(lv), 0.001), 0.0);
+        }
+    }
+    let lamps = u32(luz_p[21].w);
+    for (var i = 0u; i < count; i = i + 1u) {
+        if (val[i] <= 0.0) {
+            continue;
+        }
+        var rank = 0u;  // the strongest `lamps` lamps at this pixel get rays; the others light it unshadowed
+        for (var k = 0u; k < count; k = k + 1u) {
+            rank = rank + select(0u, 1u, val[k] > val[i] || (val[k] == val[i] && k < i));
+        }
+        var lit = 1.0;
+        let rgb = clamp(luz_p[33u + 2u * i].xyz, vec3<f32>(0.0), vec3<f32>(1.0));
+        if (rank < lamps && val[i] * max(rgb.x, max(rgb.y, rgb.z)) > luz_p[22].z) {  // (a faint lamp at this pixel is not worth its rays)
+            let lp = luz_p[32u + 2u * i].xyz;
+            let axis = normalize(lp - o);
+            lit = 0.0;
+            for (var j = 0u; j < rays; j = j + 1u) {
+                let dir = lp + luz_disk(axis, j, rays, noise_step, noise_angle) * luz_p[20].w - o;
+                let tmax = 1.0 - luz_p[21].z / max(length(dir), 1e-3);  // stop short of the lamp's own glass and frame
+                lit = lit + select(1.0, 0.0, tmax > 0.0 && (luz_bvh_hit(0u, o, dir, tmax) || luz_bvh_hit(luz_map[4], o, dir, tmax)));
+            }
+            lit = lit / f32(rays);
+        }
+        lighting = lighting + rgb * (val[i] * lit);
+        lamp_top = max(lamp_top, val[i] * lit * max(rgb.x, max(rgb.y, rgb.z)));
+    }
+    if (luz_p[3].w > 0.5) {
+        let to_sun = -normalize(luz_p[2].xyz);
+        let diffuse = max(dot(n, to_sun), 0.0);
+        if (diffuse > 0.0) {
+            let sun_rgb = clamp(luz_p[23].xyz, vec3<f32>(0.0), vec3<f32>(1.0));
+            // round 2: where a lamp outshines the sun, only the lamp's shadow shows; the lamp's light falls smoothly to 0 at its radius, so
+            // the sun's shadow comes back smoothly too (no edge to flicker). Round 3: a lamp that is itself blocked here lifts nothing, and the lamp
+            // must outshine the sun (not just match it) first, so no place loses both shadows
+            let sun_top = 0.48 * diffuse * max(sun_rgb.x, max(sun_rgb.y, sun_rgb.z));
+            let dom = luz_p[23].w * smoothstep(0.5, 0.8, lamp_top / max(lamp_top + sun_top, 1e-4));
+            var lit = 1.0;
+            if (dom < 0.999) {
+                lit = 0.0;
+                // 40 units: the scenery stops no ray, so a longer one would shade the floor below too (casters are under 20 away, measured)
+                for (var j = 0u; j < rays; j = j + 1u) {
+                    let dir = normalize(to_sun + luz_disk(to_sun, j, rays, noise_step, noise_angle) * luz_p[21].x);
+                    lit = lit + select(1.0, 0.0, luz_bvh_hit(0u, o, dir, 40.0));
+                }
+                lit = mix(lit / f32(rays), 1.0, dom);
+            }
+            // the game already lit its scene and painted the scenery's shadows, so the sun adds nothing: a character or object in its way
+            // darkens the picture (as the game's own round shadow did)
+            rexao_put(15u, x, y, (1.0 - lit) * LUZ_SUN_SHADE * smoothstep(0.0, 0.3, diffuse));
+        }
+    }
+    gi_store(8u, x, y, lighting);
+    rexao_put(14u, x, y, select(f32(luz_visits), -1.0, luz_visits > LUZ_BVH_CAP));
+}
+
+// prm 13 = 2: the direct light alone on the even cells (one thread per 2 x 2 cells: luz_p[22].w = 2, a quarter of the rays, and the threads of a
+// group all trace); otherwise the whole cell, with the direct light marked unknown on every cell in that mode (the filter fills them in)
+@compute @workgroup_size(8, 8)
+fn luz_rt2_trace(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let hw = prm(9u);
+    let hh = prm(10u);
+    if (prm(13u) == 2u) {
+        if (gid.x * 2u < hw && gid.y * 2u < hh) {
+            luz_rt2_direct(gid.x * 2u, gid.y * 2u);
+        }
+        return;
+    }
+    if (luz_p[24].w > 1.5) {  // half the cells, as on a chessboard (its rows anchored like the noise); the blur fills the others from their neighbours
+        let shift = select(0u, SCALE / 4u, prm(15u) == 2u && (prm(14u) & 1u) != 0u);
+        let x = gid.x * 2u + ((gid.y - min(gid.y, shift)) & 1u);
+        luz_rt2_cell(x ^ 1u, gid.y, false);
+        luz_rt2_cell(x, gid.y, true);
+    } else {
+        luz_rt2_cell(gid.x, gid.y, true);
+    }
+}
+fn luz_rt2_cell(x: u32, y: u32, traced: bool) {
+    let hw = prm(9u);
+    let hh = prm(10u);
+    if (x >= hw || y >= hh) {
+        return;
+    }
+    let gid = vec2<u32>(x, y);
+    if (luz_p[22].w > 1.5) {
+        rexao_put(8u, x, y, bitcast<f32>(LUZ_UNKNOWN));
+        rexao_put(14u, x, y, 0.0);
+    } else {
+        luz_rt2_direct(x, y);
+    }
+    let d = rexao_get(0u, gid.x, gid.y);
+    // the DL06 noise: fixed in the picture, anchored across alternating field rows
+    let shift = select(0u, SCALE / 4u, prm(15u) == 2u && (prm(14u) & 1u) != 0u);
+    let row = gid.y - min(gid.y, shift);
+    if (d > 0.0 && !traced) {
+        rexao_put(10u, gid.x, gid.y, bitcast<f32>(LUZ_UNKNOWN));
+        rexao_put(12u, gid.x, gid.y, -1.0);
+        return;
+    }
+    gi_store(10u, gid.x, gid.y, vec3<f32>(0.0));
+    rexao_put(12u, gid.x, gid.y, 1.0);
+    if (d <= 0.0) {
+        return;
+    }
+    let fx = f32(gid.x);
+    let fy = f32(gid.y);
+    let p = rexao_pos(fx, fy, d);
+    let nv = rexao_cell_normal(gid.x, gid.y, hw, hh, d, p);
+    if (dot(nv, nv) == 0.0) {
+        return;
+    }
+    let noise_angle = rexao_ign(gid.x, row);
+    let noise_step = rexao_ign(row + 37u, gid.x + 91u);
+    let focal = rexao_f(20u) * f32(SCALE) * 0.5;
+    let cell = d / focal;
+
+    // RT01 occlusion and GI04 indirect light: cosine-weighted hemisphere rays against the visible depth layer (DL06 port, no player cast)
+    let radius = luz_p[20].z;
+    let r_px = min(radius * rexao_f(20u) / d * f32(SCALE) * 0.5, rexao_f(23u));
+    if (r_px < 1.0) {
+        return;
+    }
+    let gi = luz_p[22].x > 0.5;
+    let inv_rows = rexao_focal_y() / rexao_f(20u) / f32(prm(15u));
+    let up = select(vec3<f32>(0.0, 0.0, 1.0), vec3<f32>(0.0, 1.0, 0.0), abs(nv.z) > 0.95);
+    let tangent = normalize(cross(up, nv));
+    let bitangent = cross(nv, tangent);
+    let reach = r_px * cell;
+    let hemi = 8u;
+    var blocked = 0.0;
+    var incoming = vec3<f32>(0.0);
+    for (var j = 0u; j < hemi; j = j + 1u) {
+        let u = (f32(j) + 0.5) / f32(hemi);
+        let angle = 6.2831853 * (noise_angle + 0.618034 * f32(j));
+        if (gi) {
+            let offset = vec2<f32>(cos(angle), sin(angle) * inv_rows) * (3.0 * r_px * u);
+            let screen = vec2<i32>(floor(vec2<f32>(fx, fy) + offset + 0.5));
+            if (all(screen >= vec2<i32>(0)) && all(screen < vec2<i32>(i32(hw), i32(hh)))) {
+                let xy = vec2<u32>(screen);
+                let z = rexao_get(0u, xy.x, xy.y);
+                let delta = rexao_pos(f32(xy.x), f32(xy.y), z) - p;
+                let dist = max(length(delta), cell);
+                let cosine = dot(nv, delta) / dist;
+                if (z > 0.0 && cosine > 0.04 && dist < 4.0 * radius) {
+                    let mid = (gid + xy) / 2u;
+                    let zm = rexao_get(0u, mid.x, mid.y);
+                    let separation = zm - 2.0 * d * z / (d + z);
+                    let visible = select(smoothstep(-4.0 * cell, 0.0, separation), 1.0, zm <= 0.0);
+                    incoming = incoming + gi_source(xy) * cosine * visible * (1.0 - dist / (4.0 * radius));
+                }
+            }
+        }
+        let ray = sqrt(u) * (cos(angle) * tangent + sin(angle) * bitangent) + sqrt(1.0 - u) * nv;
+        for (var k = 1u; k <= 8u; k = k + 1u) {
+            let t = (f32(k) - 0.75 * noise_step) / 8.0;
+            let q = p + nv * cell + ray * (t * t * reach);
+            if (q.z <= 0.0) {
+                break;
+            }
+            let uv = vec2<f32>(fx, fy) + (q.xy / q.z - p.xy / d) * vec2<f32>(focal, focal * inv_rows);
+            let pixel = vec2<i32>(floor(uv + 0.5));
+            if (any(pixel < vec2<i32>(0)) || any(pixel >= vec2<i32>(i32(hw), i32(hh)))) {
+                break;
+            }
+            let z = rexao_get(0u, u32(pixel.x), u32(pixel.y));
+            let gap = q.z - z;
+            if (z > 0.0 && gap > 0.5 * cell && gap < max(2.0 * cell, 0.25 * reach)) {
+                blocked = blocked + 1.0 - t * t;
+                if (gi) {
+                    let delta = rexao_pos(f32(pixel.x), f32(pixel.y), z) - p;
+                    let facing = smoothstep(0.0, 0.25, dot(delta, nv) / max(length(delta), cell));
+                    incoming = incoming + gi_source(vec2<u32>(pixel)) * facing * (1.0 - t * t);
+                }
+                break;
+            }
+        }
+    }
+    let ao = clamp(1.0 - luz_p[20].x * blocked / f32(hemi), 0.0, 1.0);
+    if (gi) {
+        gi_store(10u, gid.x, gid.y, sqrt(incoming / f32(hemi)));
+    }
+    rexao_put(12u, gid.x, gid.y, pow(ao, max(rexao_f(24u), 0.1)));
+}
+
+// Slope of 1/depth per cell along an axis (linear in the picture on a plane), from the side that bends less: a cell weighed against the depth its
+// own plane would have there. The plain depth difference rejects every row above and below on distant grazing ground.
+fn luz_islope(x: u32, y: u32, down: bool, dc: f32) -> f32 {
+    let ax = select(1u, 0u, down);
+    let ay = 1u - ax;
+    let inv = 1.0 / dc;
+    var a = 1e9;
+    var b = 1e9;
+    if (x >= ax && y >= ay) {
+        let d = rexao_get(0u, x - ax, y - ay);
+        if (d > 0.0) { a = inv - 1.0 / d; }
+    }
+    if (x + ax < prm(9u) && y + ay < prm(10u)) {
+        let d = rexao_get(0u, x + ax, y + ay);
+        if (d > 0.0) { b = 1.0 / d - inv; }
+    }
+    let s = select(b, a, abs(a) < abs(b));
+    return select(s, 0.0, abs(s) > 1e8);
+}
+
+// bilateral filter of the three planes along one axis (prm 13: 0 across 8/10/12 -> 9/11/13, 1 down back); the indirect light reaches wider (DL06)
+@compute @workgroup_size(8, 8)
+fn luz_rt2_blur(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let hw = prm(9u);
+    let hh = prm(10u);
+    if (gid.x >= hw || gid.y >= hh) {
+        return;
+    }
+    let down = (prm(13u) & 1u) != 0u;
+    let gap = select(1, 3, (prm(13u) & 2u) != 0u);  // the second round reads every third cell of what the first one smoothed: the reach of 13 taps with 7
+    let src = select(8u, 9u, down);
+    let dst = select(9u, 8u, down);
+    let dc = rexao_get(0u, gid.x, gid.y);
+    if (dc <= 0.0) {
+        gi_store(dst, gid.x, gid.y, vec3<f32>(0.0));
+        gi_store(dst + 2u, gid.x, gid.y, vec3<f32>(0.0));
+        rexao_put(dst + 4u, gid.x, gid.y, 1.0);
+        rexao_put(dst + 7u, gid.x, gid.y, 0.0);
+        return;
+    }
+    let limit = max(min(0.025 * dc, 0.75 * luz_p[20].z) + 2.0 * rexao_depth_step(dc), 1e-6);
+    let cx = i32(gid.x);
+    let cy = i32(gid.y);
+    let ax = select(1, 0, down);
+    let ay = select(0, 1, down);
+    let slope = luz_islope(gid.x, gid.y, down, dc);
+    var direct = vec3<f32>(0.0);
+    var shade = 0.0;
+    var light = vec3<f32>(0.0);
+    var occ = 0.0;
+    var weight = 0.0;
+    var direct_weight = 0.0;
+    var light_weight = 0.0;
+    for (var k = -3; k <= 3; k = k + 1) {
+        let g = exp(-f32(k * k) / 4.0);
+        let t = k * gap;
+        let x = cx + t * ax;
+        let y = cy + t * ay;
+        if (x >= 0 && y >= 0 && x < i32(hw) && y < i32(hh)) {
+            let di = rexao_get(0u, u32(x), u32(y));
+            if (di > 0.0) {
+                let wgt = g * max(0.0, 1.0 - abs(di - dc) / limit);
+                let lit = bitcast<u32>(rexao_get(src, u32(x), u32(y)));
+                let known = select(1.0, 0.0, (lit & 0x20000000u) != 0u);
+                let want = 1.0 / max(1.0 / dc + f32(t) * slope, 1e-5);  // the centre's plane at that cell
+                let wd = g * known * max(0.0, 1.0 - abs(di - want) / (limit * max(di / dc, 1.0)));
+                direct = direct + gi_unpack(lit) * wd;
+                shade = shade + rexao_get(src + 7u, u32(x), u32(y)) * wd;
+                direct_weight = direct_weight + wd;
+                let shut = rexao_get(src + 4u, u32(x), u32(y));  // < 0: not traced
+                let wo = select(0.0, wgt, shut >= 0.0);
+                occ = occ + shut * wo;
+                weight = weight + wo;
+            }
+        }
+        let r = t + t / 2;
+        let lx = u32(clamp(cx + r * ax, 0, i32(hw) - 1));
+        let ly = u32(clamp(cy + r * ay, 0, i32(hh) - 1));
+        let ld = rexao_get(0u, lx, ly);
+        let bounced = bitcast<u32>(rexao_get(src + 2u, lx, ly));
+        let lw = select(0.0, sqrt(g) * (1.0 - smoothstep(0.3, 3.0, abs(ld - dc) / limit)), ld > 0.0 && (bounced & 0x20000000u) == 0u);
+        light = light + gi_unpack(bounced) * lw;
+        light_weight = light_weight + lw;
+    }
+    if (direct_weight > 1e-6) {
+        gi_store(dst, gid.x, gid.y, direct / direct_weight);
+        rexao_put(dst + 7u, gid.x, gid.y, shade / direct_weight);
+    } else {
+        rexao_put(dst, gid.x, gid.y, bitcast<f32>(LUZ_UNKNOWN));
+    }
+    if (light_weight > 1e-6) {
+        gi_store(dst + 2u, gid.x, gid.y, light / light_weight);
+    } else {
+        rexao_put(dst + 2u, gid.x, gid.y, bitcast<f32>(LUZ_UNKNOWN));
+    }
+    rexao_put(dst + 4u, gid.x, gid.y, select(-1.0, occ / max(weight, 1e-6), weight > 1e-6));
+}
+
+// the DL06 composition at full resolution: occlusion (rexao_apply's shade), indirect light, then the direct light added towards white
+// Round 6, the picture's finish (luz_p[24] = bloom strength, least brightness that blooms, colour grading strength): applied with the light, so
+// before the game draws its HUD. The bloom is an eighth of the picture each way: prm 13 = 0 collects the bright parts of the picture as the game
+// drew it into plane 9, 1 filters it across into 11, 2 down back into 9 (both free once luz_rt2_blur is done).
+@compute @workgroup_size(8, 8)
+fn luz_rt2_bloom(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let size = vec2<u32>((prm(9u) + 3u) / 4u, (prm(10u) + 3u) / 4u);
+    if (gid.x >= size.x || gid.y >= size.y) {
+        return;
+    }
+    var sum = vec3<f32>(0.0);
+    if (prm(13u) == 0u) {
+        for (var j = 0u; j < 16u; j = j + 1u) {
+            let h = min(gid.xy * 4u + vec2<u32>(j & 3u, j >> 2u), vec2<u32>(prm(9u), prm(10u)) - 1u) * 2u;
+            let c = read_sample(prm(2u), prm(0u), prm(1u), prm(5u) + h.x / SCALE, prm(6u) + h.y / SCALE, (h.y % SCALE) * SCALE + h.x % SCALE);
+            let rgb = unpack4x8unorm(c).rgb;
+            sum = sum + rgb * smoothstep(luz_p[24].y, 1.0, max(rgb.r, max(rgb.g, rgb.b)));
+        }
+        gi_store(9u, gid.x, gid.y, sum / 16.0);
+        return;
+    }
+    let down = prm(13u) == 2u;
+    let sigma = select(6.0, 6.0 / f32(prm(15u)), down);  // a field picture has half the rows
+    var weight = 0.0;
+    for (var o = -14; o <= 14; o = o + 1) {
+        let q = clamp(vec2<i32>(gid.xy) + select(vec2<i32>(o, 0), vec2<i32>(0, o), down), vec2<i32>(0), vec2<i32>(size) - 1);
+        let w = exp(-0.5 * f32(o * o) / (sigma * sigma));
+        sum = sum + gi_read(select(9u, 11u, down), u32(q.x), u32(q.y)) * w;
+        weight = weight + w;
+    }
+    gi_store(select(11u, 9u, down), gid.x, gid.y, sum / weight);
+}
+fn luz_finish(gid: vec3<u32>, colour: vec3<f32>) -> vec3<f32> {  // 0..255 in and out
+    var c = clamp(colour / 255.0, vec3<f32>(0.0), vec3<f32>(1.0));
+    if (luz_p[24].x > 0.0) {
+        let last = vec2<f32>(f32((prm(9u) + 3u) / 4u - 1u), f32((prm(10u) + 3u) / 4u - 1u));
+        let p = clamp((vec2<f32>(gid.xy) + 0.5) / 8.0 - 0.5, vec2<f32>(0.0), last);
+        let a = vec2<u32>(p);
+        let b = min(a + 1u, vec2<u32>(last));
+        let f = fract(p);
+        let glow = mix(mix(gi_read(9u, a.x, a.y), gi_read(9u, b.x, a.y), f.x), mix(gi_read(9u, a.x, b.y), gi_read(9u, b.x, b.y), f.x), f.y);
+        // most of it where the picture is dark: a flame that is bright already keeps its shape
+        let amount = glow * luz_p[24].x / (1.0 + glow * luz_p[24].x);
+        c = c + (1.0 - c) * amount * (1.0 - max(c.r, max(c.g, c.b)));
+    }
+    if (luz_p[24].z > 0.0) {
+        // contrast around a dark grey (0.25, the game's own middle) that keeps black and white where they are, a little more colour, cool shadows and warm lights
+        let l = clamp(dot(c, vec3<f32>(0.2126, 0.7152, 0.0722)), 0.0, 1.0);
+        let up = pow(l, 1.15);
+        let l2 = up / max(up + 0.848 * pow(1.0 - l, 1.15), 1e-5);
+        var g = mix(vec3<f32>(l2), c * (l2 / max(l, 1e-3)), 1.08);
+        g = g * mix(vec3<f32>(0.96, 1.0, 1.05), vec3<f32>(1.04, 1.0, 0.95), smoothstep(0.05, 0.6, l));
+        c = clamp(mix(c, g, luz_p[24].z), vec3<f32>(0.0), vec3<f32>(1.0));
+    }
+    return c * 255.0;
+}
+
+fn luz_rt2_apply(gid: vec3<u32>, x: u32, y: u32, k: u32, psm: u32, d: f32) {
+    let finish = luz_p[24].x > 0.0 || luz_p[24].z > 0.0;
+    if (finish && (read_sample(psm, prm(0u), prm(1u), x, y, k) & 0xFFFFFFu) == 0u) {  // a black row is a cut scene's bar: it takes no bloom
+        var row = 0u;
+        for (var j = 1u; j < 8u; j = j + 1u) {
+            row = row | read_sample(psm, prm(0u), prm(1u), prm(5u) + prm(7u) * j / 8u, y, k);
+        }
+        if ((row & 0xFFFFFFu) == 0u) {
+            return;
+        }
+    }
+    if (d <= 0.0) {  // the sky: no light, only the finish
+        if (finish) {
+            let c = read_sample(psm, prm(0u), prm(1u), x, y, k);
+            let rgb = vec3<u32>(luz_finish(gid, vec3<f32>(f32(c & 0xFFu), f32((c >> 8u) & 0xFFu), f32((c >> 16u) & 0xFFu))) + 0.5);
+            write_sample(psm, prm(0u), prm(1u), x, y, k, (c & 0xFF000000u) | rgb.x | (rgb.y << 8u) | (rgb.z << 16u));
+        }
+        return;
+    }
+    let sw = prm(7u) * SCALE;
+    let sh = prm(8u) * SCALE;
+    let hx = rexao_half_coord(gid.x, sw);
+    let hy = rexao_half_coord(gid.y, sh);
+    let x0 = u32(hx);
+    let y0 = u32(hy);
+    let x1 = min(x0 + 1u, prm(9u) - 1u);
+    let y1 = min(y0 + 1u, prm(10u) - 1u);
+    let ax = clamp(hx - f32(x0), 0.0, 1.0);
+    let ay = clamp(hy - f32(y0), 0.0, 1.0);
+    var total = 0.0;
+    var weight = 0.0;
+    var direct = vec3<f32>(0.0);
+    var shade = 0.0;
+    var bounce = vec3<f32>(0.0);
+    let limit = max(min(0.02 * d, 0.5 * luz_p[20].z) + 2.0 * rexao_depth_step(d), 1e-6);
+    var direct_weight = 0.0;
+    let nx = select(x0, x1, ax > 0.5);
+    let ny = select(y0, y1, ay > 0.5);
+    let dn = rexao_get(0u, nx, ny);
+    var slope = vec2<f32>(0.0);
+    if (dn > 0.0) {
+        slope = vec2<f32>(luz_islope(nx, ny, false, dn), luz_islope(nx, ny, true, dn));
+    }
+    for (var j = 0u; j < 4u; j = j + 1u) {
+        let qx = select(x0, x1, (j & 1u) != 0u);
+        let qy = select(y0, y1, (j & 2u) != 0u);
+        let bw = select(1.0 - ax, ax, (j & 1u) != 0u) * select(1.0 - ay, ay, (j & 2u) != 0u);
+        let dq = rexao_get(0u, qx, qy);
+        if (dq <= 0.0) {
+            continue;
+        }
+        let shut = rexao_get(12u, qx, qy);
+        let w = select(0.0, bw * max(0.0, 1.0 - abs(dq - d) / limit), shut >= 0.0);
+        total = total + (1.0 - shut) * w;
+        let known = select(1.0, 0.0, (bitcast<u32>(rexao_get(8u, qx, qy)) & 0x20000000u) != 0u);
+        let want = 1.0 / max(1.0 / d + (f32(qx) - hx) * slope.x + (f32(qy) - hy) * slope.y, 1e-5);
+        let wd = bw * known * max(0.0, 1.0 - abs(dq - want) / limit);
+        direct = direct + gi_read(8u, qx, qy) * wd;
+        shade = shade + rexao_get(15u, qx, qy) * wd;
+        direct_weight = direct_weight + wd;
+        bounce = bounce + gi_read(10u, qx, qy) * w;
+        weight = weight + w;
+    }
+    let intensity = luz_p[20].y;
+    let fade = 1.0 - smoothstep(rexao_f(21u), rexao_f(22u), d);
+    let ao = 1.0 - (total / max(weight, 0.5)) * intensity * fade;
+    direct = direct * (fade / max(direct_weight, 0.05));
+    shade = shade * (fade / max(direct_weight, 0.05));
+    bounce = bounce * (fade / max(weight, 0.5));
+    let c = read_sample(psm, prm(0u), prm(1u), x, y, k);
+    let rgb = vec3<f32>(f32(c & 0xFFu), f32((c >> 8u) & 0xFFu), f32((c >> 16u) & 0xFFu));
+    let luma = dot(rgb, vec3<f32>(0.2126, 0.7152, 0.0722));
+    let dark = smoothstep(4.0, 20.0, luma) * (1.0 - smoothstep(35.0, 90.0, luma));
+    let occ = 1.0 - ao;
+    let contact = 1.0 - smoothstep(0.05, 0.30, occ);
+    var shaded = rgb * (1.0 - occ * (1.0 + 0.45 * dark * contact));
+    shaded = shaded * (1.0 - shade);
+    // round 8: a surface gives back light in proportion to its own colour, so what is dark in the picture stays dark. (Until then the light pulled every
+    // pixel towards white, the dark ones most: a veil over the picture.)
+    var gain = LUZ_LAMP_GAIN * direct;
+    if (luz_p[22].x > 0.5) {
+        gain = gain + LUZ_BOUNCE_GAIN * intensity * bounce / (vec3<f32>(1.0) + 4.0 * bounce);
+    }
+    let added = rgb * gain;
+    shaded = shaded + (vec3<f32>(255.0) - shaded) * (added / (added + vec3<f32>(255.0)));  // (never past white)
+    if (finish) {
+        shaded = luz_finish(gid, shaded);
+    }
+    let out_rgb = vec3<u32>(clamp(shaded, vec3<f32>(0.0), vec3<f32>(255.0)) + 0.5);
+    let o = (c & 0xFF000000u) | out_rgb.x | (out_rgb.y << 8u) | (out_rgb.z << 16u);
+    if (o != c) {
+        write_sample(psm, prm(0u), prm(1u), x, y, k, o);
+    }
+}
+
+// The factor on the scene colour: the sun's shadow as the ratio of (ambient + sun * lit * n.l) to (ambient + sun * n.l), which is 1 wherever nothing
+// shadows the pixel (the game already lit its scene), plus the point lights added on top. Alpha stays.
+fn luz_apply(gid: vec3<u32>, x: u32, y: u32, k: u32, psm: u32, d: f32) {
+    if (luz_p[5].w > 0.5) {
+        luz_rt2_apply(gid, x, y, k, psm, d);
+        return;
+    }
+    if (d <= 0.0) {
+        return;
+    }
+    let s = f32(SCALE);
+    let px = f32(prm(5u)) + (f32(gid.x) + 0.5) / s - 0.5 + rexao_f(52u);
+    let py = f32(prm(6u)) + (f32(gid.y) + 0.5) / s - 0.5 + rexao_f(53u);
+    let view = vec3<f32>((px - 2048.0) / rexao_f(20u) * d, (py - 2048.0) / rexao_f(62u) * d, d);
+    let w = vec3<f32>(rexao_f(49u), rexao_f(50u), rexao_f(51u)) + luz_to_world(view);
+    // the surface normal from the half-resolution depth plane, as rexao_main has it (view space, facing the camera), turned to the world
+    let hx = min(gid.x / 2u, prm(9u) - 1u);
+    let hy = min(gid.y / 2u, prm(10u) - 1u);
+    let dc = rexao_get(0u, hx, hy);
+    var n = vec3<f32>(0.0);
+    if (dc > 0.0) {
+        let nv = rexao_cell_normal(hx, hy, prm(9u), prm(10u), dc, rexao_pos(f32(hx), f32(hy), dc));
+        if (dot(nv, nv) > 0.0) {
+            n = luz_to_world(nv);
+        }
+    }
+    let has_n = dot(n, n) > 0.0;
+    var shade = 1.0;
+    if (luz_p[3].w > 0.5) {
+        let ndl = select(1.0, max(dot(n, -luz_p[2].xyz), 0.0), has_n);
+        // the map ends at luz_p[5].x view units (luz.hpp kShadowFar): fade the shadow out before it
+        var lit = 1.0;
+        if (luz_p[5].y > 0.5) {
+            if (ndl > 0.0) {  // facing away from the sun the factor is 1 whatever the ray finds
+                lit = luz_rt_shadow(w + n * luz_p[5].z);
+            }
+        } else {
+            lit = mix(luz_shadow(w, ndl), 1.0, smoothstep(0.8 * luz_p[5].x, luz_p[5].x, d));
+        }
+        let base = luz_p[4].x + luz_p[4].y * ndl;
+        shade = (luz_p[4].x + luz_p[4].y * lit * ndl) / base;
+    }
+    var add = vec3<f32>(0.0);
+    for (var i = 0u; i < u32(luz_p[4].w); i = i + 1u) {
+        let lv = luz_p[6u + 2u * i].xyz - w;
+        let dist = length(lv);
+        let radius = luz_p[6u + 2u * i].w;
+        if (dist < radius && dist > 1e-3) {
+            let t = 1.0 - dist / radius;
+            let ndl = select(0.5, max(dot(n, lv / dist), 0.0), has_n);
+            add = add + luz_p[7u + 2u * i].xyz * (t * t * ndl * luz_p[4].z);
+        }
+    }
+    let c = read_sample(psm, prm(0u), prm(1u), x, y, k);
+    let rgb = vec3<f32>(f32(c & 0xFFu), f32((c >> 8u) & 0xFFu), f32((c >> 16u) & 0xFFu));
+    let out_rgb = vec3<u32>(clamp(rgb * (vec3<f32>(shade) + add) + 0.5, vec3<f32>(0.0), vec3<f32>(255.0)));
+    let o = (c & 0xFF000000u) | out_rgb.x | (out_rgb.y << 8u) | (out_rgb.z << 16u);
+    if (o != c) {
+        write_sample(psm, prm(0u), prm(1u), x, y, k, o);
+    }
+}
+//LUZ-B-END
+
 @compute @workgroup_size(8, 8)
 fn rexao_apply(@builtin(global_invocation_id) gid: vec3<u32>) {
     let sw = prm(7u) * SCALE;
@@ -809,6 +1558,47 @@ fn rexao_apply(@builtin(global_invocation_id) gid: vec3<u32>) {
         }
         let c = read_sample(psm, prm(0u), prm(1u), x, y, k);
         write_sample(psm, prm(0u), prm(1u), x, y, k, (c & 0xFF000000u) | packed);
+        return;
+    }
+
+    if (debug == 7u) {
+        // LUZ-01 shadow map view: the 256 x 256 reduced map (luz.wgsl luz_view, written into the planes buffer) in the bottom left corner (the HUD covers the top left), a third
+        // of the picture high; near the light white, far dark, no caster dark blue. The rest of the picture is untouched.
+        let side = sh / 3u;
+        if (gid.x < side && gid.y + side >= sh) {
+            let v = rexao_buf[((gid.y + side - sh) * 256u / side) * 256u + gid.x * 256u / side];
+            let rgb = select(vec3<f32>(0.05, 0.05, 0.35), vec3<f32>(v), v >= 0.0);
+            let o = vec3<u32>(clamp(rgb * 255.0 + 0.5, vec3<f32>(0.0), vec3<f32>(255.0)));
+            let c = read_sample(psm, prm(0u), prm(1u), x, y, k);
+            write_sample(psm, prm(0u), prm(1u), x, y, k, (c & 0xFF000000u) | o.x | (o.y << 8u) | (o.z << 16u));
+        }
+        return;
+    }
+    if (debug == 6u) {
+        // LUZ-01 world view: each sample with a depth is painted by its world position (R x, G y, B z, each fract(p / period)); no depth: black.
+        // view = ((px - 2048) / fx, (py - 2048) / fy, 1) d with px, py the primitive coordinates of the sample (framebuffer position + XYOFFSET,
+        // pixel centres on the integers), world = eye + R^T view (R by columns at prm 40..48, eye at 49..51; luz.hpp).
+        var packed = 0u;
+        if (d > 0.0) {
+            let s = f32(SCALE);
+            let px = f32(prm(5u)) + (f32(gid.x) + 0.5) / s - 0.5 + rexao_f(52u);
+            let py = f32(prm(6u)) + (f32(gid.y) + 0.5) / s - 0.5 + rexao_f(53u);
+            let v = vec3<f32>((px - 2048.0) / rexao_f(20u) * d, (py - 2048.0) / rexao_f(62u) * d, d);
+            let w = vec3<f32>(
+                rexao_f(49u) + rexao_f(40u) * v.x + rexao_f(41u) * v.y + rexao_f(42u) * v.z,
+                rexao_f(50u) + rexao_f(43u) * v.x + rexao_f(44u) * v.y + rexao_f(45u) * v.z,
+                rexao_f(51u) + rexao_f(46u) * v.x + rexao_f(47u) * v.y + rexao_f(48u) * v.z);
+            let q = w / rexao_f(54u);
+            let o = vec3<u32>(clamp(fract(q) * 255.0 + 0.5, vec3<f32>(0.0), vec3<f32>(255.0)));
+            packed = o.x | (o.y << 8u) | (o.z << 16u);
+        }
+        let c = read_sample(psm, prm(0u), prm(1u), x, y, k);
+        write_sample(psm, prm(0u), prm(1u), x, y, k, (c & 0xFF000000u) | packed);
+        return;
+    }
+
+    if (debug == 8u) {
+        luz_apply(gid, x, y, k, psm, d);  //LUZ-C
         return;
     }
 

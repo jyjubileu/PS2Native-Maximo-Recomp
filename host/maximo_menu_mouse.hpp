@@ -22,6 +22,7 @@ public:
     static bool to_frame(int x, int y, int window_w, int window_h, int pixels_w, int pixels_h, bool widescreen, double &fx, double &fy);
 
     bool active() const { return active_.load(); }
+    std::uint16_t back() const { return back_.load(); }  // the pad button that leaves the menu that is up
     void post(Act act, double fx, double fy);
     void cancel();
     void observe();  // vblank: keeps active() fresh when the game does not poll the pad
@@ -52,6 +53,7 @@ private:
 
     std::mutex lock_;
     std::atomic<bool> active_{false};
+    std::atomic<std::uint16_t> back_{0};
     std::vector<Event> events_;
     std::vector<Scripted> script_;
     bool script_read_ = false;

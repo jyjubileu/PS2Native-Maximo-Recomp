@@ -654,6 +654,8 @@ bool stalled(int unit) {
     return u.stalled && u.pending.size() > kFifoWords[unit];
 }
 
+bool between_commands(int unit) { return state(unit).pending.empty() && !state(unit).stalled; }
+
 std::uint32_t read(int unit, std::uint32_t reg) {
     const Unit &u = state(unit);
     switch (reg) {

@@ -9,7 +9,11 @@
 #define SDL_MAIN_HANDLED
 #include "iop/sio2.hpp"
 #include "ps2/system.hpp"
+#include "f1_game_art.hpp"
+#include "f1_sounds.hpp"
 #include "f1_text.hpp"
+#include "maximo_options.hpp"
+#include "ps2/memory.hpp"
 #include "window.hpp"
 #include "settings.hpp"
 #include "ps2/os.hpp"
@@ -206,22 +210,25 @@ int settings_test(const std::string &path) {
         return 1;
     }
     const auto ini = path + "/rex-settings.ini", legacy = path + "/keys.ini";
-    const std::string legacy_text = "# Custom base layout\ncross = P\nmenu = F10\n";
+    const std::string legacy_text = "# Custom base layout\ncross = P\nroll = Left Ctrl\nrage = V\nmenu = F10\n";
     std::ofstream(ps2::os::path(legacy)) << legacy_text;
     std::ofstream(ps2::os::path(ini)) << "renderer = nonexistent\nscale = 91\nfps = maybe\npad.deadzone = 90\npad.weapon_switch = invalid\n";
     const auto fallback = rexsettings::load(ini);
     check(fallback.renderer == rexsettings::Renderer::automatic && !fallback.scale && !fallback.fps && !fallback.pad.deadzone &&
           fallback.pad.weapon_switch == rexsettings::WeaponSwitch::original, "invalid values recover safe defaults");
     const auto composition_ini = path + "/composition.ini";
-    check(rexsettings::load(composition_ini).dual_motion_fields, "a new profile defaults to dual-motion fields");
-    std::ofstream(ps2::os::path(composition_ini)) << "fps = on\n";
-    check(rexsettings::load(composition_ini).dual_motion_fields, "profiles without a composition choice use the default");
-    std::ofstream(ps2::os::path(composition_ini)) << "align_fields = on\nmotion_fields = on\n";
-    const auto legacy_composition = rexsettings::load(composition_ini);
-    check(legacy_composition.align_fields && legacy_composition.motion_fields && !legacy_composition.dual_motion_fields,
-          "the saved single-pair mode survives the new default");
-    std::ofstream(ps2::os::path(composition_ini)) << "dual_motion_fields = off\n";
-    check(!rexsettings::load(composition_ini).dual_motion_fields, "an explicit opt-out overrides the default");
+    std::ofstream(ps2::os::path(composition_ini)) << "sharp_2d = 0\nlook = 1\ncurrent_field = on\nalign_fields = on\nmotion_fields = on\n"
+        "dual_motion_fields = off\narea_reduction = on\nsharp_reduction = off\nkey.roll = 224\nkey.rage = 25\ncas = on\n";
+    auto dropped = rexsettings::load(composition_ini);
+    std::string dropped_why;
+    check(dropped.cas && rexsettings::save(composition_ini, dropped, dropped_why), "a profile with the old picture choices still loads and saves");
+    {
+        std::ifstream saved(ps2::os::path(composition_ini));
+        const std::string text(std::istreambuf_iterator<char>(saved), {});
+        check(text.find("\nlook") == text.npos && text.find("_fields") == text.npos && text.find("_reduction") == text.npos &&
+              text.find("sharp_2d") == text.npos && text.find("cas = on") != text.npos, "saving drops the old picture choices and keeps CAS");
+        check(text.find("key.roll") == text.npos && text.find("key.rage") == text.npos, "saving drops the roll and rage keys");
+    }
     const auto switch_path = path + "/weapon-switch-roundtrip.ini";
     check(rexsettings::load(switch_path).pad.weapon_switch == rexsettings::WeaponSwitch::original, "missing weapon switch preference defaults to PS2");
     std::ofstream(ps2::os::path(switch_path)) << "pad.l2_mode = radial\n";
@@ -247,23 +254,89 @@ int settings_test(const std::string &path) {
         check(rexsettings::load(aspect_path).aspect == -1, "an invalid aspect value is ignored");
     }
     {
-        const auto sharp_path = path + "/sharp-reduction-roundtrip.ini";
-        check(rexsettings::load(sharp_path).sharp_reduction, "a profile without a choice sharpens after a reduction (stage 11B default)");
-        auto off = rexsettings::Preferences{};
-        off.sharp_reduction = false;
-        check(rexsettings::save(sharp_path, off, why) && !rexsettings::load(sharp_path).sharp_reduction, "sharp_reduction = off survives saving and loading");
-        off.sharp_reduction = true;
-        check(rexsettings::save(sharp_path, off, why) && rexsettings::load(sharp_path).sharp_reduction, "sharp_reduction = on survives saving and loading");
-    }
-    {
         const auto tex_path = path + "/texture-pack-roundtrip.ini";
         check(!rexsettings::load(tex_path).texture_pack, "texture_pack is off by default");
         std::ofstream(ps2::os::path(tex_path)) << "texture_pack = on\n";
         check(rexsettings::load(tex_path).texture_pack, "texture_pack = on is read");
         auto tex = rexsettings::load(tex_path);
         check(rexsettings::save(tex_path, tex, why) && rexsettings::load(tex_path).texture_pack, "texture_pack survives saving and loading");
+        std::ofstream(ps2::os::path(tex_path)) << "anisotropic = 8\n";
+        tex = rexsettings::load(tex_path);
+        check(tex.anisotropic == 8 && rexsettings::save(tex_path, tex, why) && rexsettings::load(tex_path).anisotropic == 8, "anisotropic = 8 survives saving and loading");
+        std::ofstream(ps2::os::path(tex_path)) << "anisotropic = 3\n";
+        check(rexsettings::load(tex_path).anisotropic == 1, "an anisotropic that is no power of two falls back to off");
         std::ofstream(ps2::os::path(tex_path)) << "texture_pack = banana\n";
         check(!rexsettings::load(tex_path).texture_pack, "an unknown texture_pack falls back to off");
+    }
+    {
+        // The F1 menu's pictures come from the player's disc: a file that is not the known one leaves the other theme.
+        std::vector<std::uint8_t> screen(42452), letters(108320);
+        const auto head = [](std::vector<std::uint8_t> &file, std::size_t at, int w, int h, int format) {
+            file[at] = std::uint8_t(w), file[at + 1] = std::uint8_t(h), file[at + 2] = std::uint8_t(format);
+        };
+        head(screen, 60, 7, 7, 0x14), head(screen, 8584, 8, 7, 0x13), head(letters, 0xA5D4, 9, 8, 0x14);
+        const std::uint8_t color[4] = {200, 100, 50, 0x80};
+        std::copy(color, color + 4, letters.begin() + 0xA5D4 + 60 + 4);  // palette entry 1
+        letters[0xA5D4 + 60 + 256 + 16] = 1;                             // the first pixel uses it
+        const auto disc = [&](const std::string &name, std::vector<std::uint8_t> &out) {
+            out = name.find("FONT") != name.npos ? letters : screen;
+            return !out.empty();
+        };
+        f1art::Art art;
+        check(f1art::load(art, disc) && art.gears.w == 128 && art.frame.w == 256 && art.font.h == 256, "the F1 pictures load from known files");
+        check(art.font.rgba[0] == 0xFF3264C8u && art.font.rgba[1] == 0, "a pixel of the F1 letters takes its color from the palette");
+        letters.pop_back();
+        check(!f1art::load(art, disc), "a cut font file is refused");
+        letters.push_back(0), screen[8586] = 0;
+        check(!f1art::load(art, disc) && art.font.w == 512, "a file of another format is refused and the pictures stay");
+        letters.clear();
+        check(!f1art::load(art, disc), "a missing file is refused");
+    }
+    {
+        // The sounds of the game's OPTIONS: a bank with the four of them, one block of ADPCM each.
+        std::vector<std::uint8_t> bank(32 + 4 * 24 + 16 + 4 * 16);
+        const auto put = [&](std::size_t at, std::uint32_t v) { std::memcpy(bank.data() + at, &v, 4); };
+        put(4, 4);
+        for (std::uint32_t i = 0; i < 4; ++i) {
+            constexpr std::uint32_t kIds[] = {0x40, 0x41, 0x1C5, 0x1C7};
+            put(32 + i * 24, kIds[i]), put(36 + i * 24, i * 16), put(40 + i * 24, 4096 << 16 | 4096), put(48 + i * 24, 75);
+            const std::size_t block = 32 + 4 * 24 + 16 + i * 16;
+            bank[block + 1] = i == 3 ? 7 : 1, bank[block + 2] = 1;  // its first sample is 4096, the others 0
+        }
+        const auto disc = [&](const std::string &, std::vector<std::uint8_t> &out) { return !(out = bank).empty(); };
+        std::int16_t out[128] = {};
+        check(f1sound::load(disc), "the F1 sounds load from a known bank");
+        f1sound::mix(out, 64);
+        check(!out[0] && !out[56], "the F1 menu is silent until something happens in it");
+        f1sound::play(f1sound::Sound::move), f1sound::mix(out, 64);
+        check(out[0] > 0 && out[1] == out[0] && !out[2] && !out[56], "a sound of F1 plays once, on both sides");
+        std::fill(std::begin(out), std::end(out), std::int16_t{0});
+        f1sound::preview(true), f1sound::mix(out, 64), f1sound::preview(false);
+        check(out[0] > 0 && out[56] == out[0], "the effects volume's own sound goes on");
+        std::fill(std::begin(out), std::end(out), std::int16_t{0});
+        f1sound::volume(0), f1sound::play(f1sound::Sound::move), f1sound::mix(out, 64), f1sound::volume(100);
+        check(!out[0], "the effects volume counts for F1 too");
+        put(36, 0xFFFFFF0);
+        check(!f1sound::load(disc), "a bank that points outside itself is refused");
+        bank.resize(20);
+        check(!f1sound::load(disc), "a cut bank is refused");
+    }
+    {
+        // The game's own options as F1 reads them from its memory (MemorySetting, 10 bytes; the default ones are in the program).
+        using namespace maximo::options;
+        constexpr std::uint8_t kGame[] = {7, 0, 0, 1, 40, 70, 0xFE, 0xFF, 4, 0};
+        const auto put = [&](std::uint32_t at, int music) {
+            for (std::uint32_t i = 0; i < 10; ++i) ps2::st8(at + i, i == 4 ? static_cast<std::uint8_t>(music) : kGame[i]);
+        };
+        Settings got;
+        check(!current(got) && !defaults(got), "no game in memory: F1 has no game options");
+        put(0x00253CA8, 50), put(0x003463D8, 40);
+        check(current(got) && got == Settings{false, true, 40, 70, -2, 4}, "the game's options are read from its memory");
+        check(defaults(got) && got.music == 50, "the game's default options are read");
+        put(0x003463D8, 101);
+        check(!current(got) && got.music == 50, "a volume out of range is refused");
+        change({true, false, 10, 20, 0, 0});
+        check(current(got) && got.music == 10, "a change shows before the game takes it");
     }
     {
         const auto fmv_path = path + "/fmv-aspect-roundtrip.ini";
@@ -300,6 +373,10 @@ int settings_test(const std::string &path) {
             cam.camera_mode = mode;
             check(rexsettings::save(cam_path, cam, why) && rexsettings::load(cam_path).camera_mode == mode, "camera_mode survives saving and loading");
         }
+        for (const std::array<bool, 2> invert : {std::array{true, false}, std::array{false, true}, std::array{false, false}}) {
+            cam.mouse_invert = invert;
+            check(rexsettings::save(cam_path, cam, why) && rexsettings::load(cam_path).mouse_invert == invert, "the mouse inversion survives saving and loading");
+        }
         std::ofstream(ps2::os::path(cam_path)) << "camera_mode = modern\n";
         check(rexsettings::load(cam_path).camera_mode == CameraMode::modern, "camera_mode = modern is read");
         std::ofstream(ps2::os::path(cam_path)) << "camera_mode = banana\n";
@@ -324,6 +401,14 @@ int settings_test(const std::string &path) {
               "ao_mode, ao_quality, ao_intensity, ao_radius, ao_debug and ao_temporal survive saving and loading");
         ao.ao_mode = ps2::rexao::Mode::gtao;
         check(rexsettings::save(ao_path, ao, why) && rexsettings::load(ao_path).ao_mode == ps2::rexao::Mode::gtao, "ao_mode = gtao survives saving and loading");
+        check(!none.dyn_light, "a profile without a choice leaves the dynamic light off");
+        ao.dyn_light = true;
+        check(rexsettings::save(ao_path, ao, why) && rexsettings::load(ao_path).dyn_light, "dyn_light = on survives saving and loading");
+        check(!none.dyn_light && none.bloom && none.color_grade, "a profile without a choice leaves the light off, its bloom and colour grading ready");
+        ao.bloom = false;
+        check(rexsettings::save(ao_path, ao, why) && !rexsettings::load(ao_path).bloom && rexsettings::load(ao_path).color_grade, "bloom = off survives saving and loading, alone");
+        ao.color_grade = false;
+        check(rexsettings::save(ao_path, ao, why) && !rexsettings::load(ao_path).color_grade, "color_grade = off survives saving and loading");
         ao.ao_temporal = false;
         check(rexsettings::save(ao_path, ao, why) && !rexsettings::load(ao_path).ao_temporal, "ao_temporal = off survives saving and loading");
         std::ofstream(ps2::os::path(ao_path)) << "ao_mode = hbao\nao_intensity = 900\n";
@@ -367,6 +452,27 @@ int settings_test(const std::string &path) {
         std::ofstream(ps2::os::path(language_path)) << "language = klingon\n";
         check(rexsettings::load(language_path).language.empty(), "an unknown language is ignored");
     }
+    {
+        keymap::Config old = keymap::defaults(), own = old;
+        std::vector<std::string> problems;
+        keymap::parse("cross = Space, Enter, Keypad Enter\ncircle = E, Middle Mouse\nselect = Tab, Backspace\nl1 = Left Shift, Mouse X2\nr2 = R\nroll = Left Ctrl\nrage = V\n", old, problems);
+        keymap::yield_taken_keys(old);
+        check(problems.empty() && [&] { const auto now = keymap::defaults(); return std::equal(std::begin(old.inputs), std::end(old.inputs), std::begin(now.inputs)); }() && old.inputs[keymap::R2] == keymap::defaults().inputs[keymap::R2] && old.inputs[keymap::L1] == keymap::defaults().inputs[keymap::L1],
+              "a keys.ini with the older defaults follows the new ones");
+        keymap::parse("l1 = Left Shift\nr2 = R\ncross = 1\n", own, problems);
+        keymap::yield_taken_keys(own);
+        check(own.inputs[keymap::R2] == std::vector<int>{SDL_SCANCODE_R} && own.inputs[keymap::Weapon1].empty() && own.inputs[keymap::Weapon2].size() == 1,
+              "a layout of the player's own stays, and a weapon key gives way to it");
+        std::vector<int> changed;
+        std::string message;
+        keymap::Config shared = keymap::defaults();
+        check(keymap::assign_input(shared, keymap::Confirm, SDL_SCANCODE_SPACE, changed, message) && shared.inputs[keymap::Cross] == std::vector<int>{SDL_SCANCODE_SPACE} &&
+              keymap::assign_input(shared, keymap::Interact, SDL_SCANCODE_SPACE, changed, message) && shared.inputs[keymap::Cross] == std::vector<int>{SDL_SCANCODE_E},
+              "a key serves two actions of different moments, and swaps within one");
+        shared.inputs[keymap::Triangle] = {SDL_SCANCODE_LEFTBRACKET};
+        check(keymap::short_name(shared, keymap::Back) == "Esc" && keymap::short_name(shared, keymap::Square) == "Mouse 1" &&
+              keymap::short_name(shared, keymap::Triangle).empty(), "the names of keys in the game's texts, but for the signs its font lacks");
+    }
     SDL_setenv("SDL_VIDEODRIVER", "dummy", 1);
     SDL_setenv("SDL_AUDIODRIVER", "dummy", 1);
     SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");
@@ -379,6 +485,12 @@ int settings_test(const std::string &path) {
     pump();
     set_up_pad(0);
 
+    putenv(const_cast<char *>("REX_TESTE=0"));
+    send_key(SDL_SCANCODE_F1);
+    button(0, SDL_CONTROLLER_BUTTON_A, true);
+    check(buttons(poll_state(0)) == 1u << 14, "F1 opens nothing in a released version: the game still has the pad");
+    button(0, SDL_CONTROLLER_BUTTON_A, false);
+    putenv(const_cast<char *>("REX_TESTE=1"));
     send_key(SDL_SCANCODE_F1);
     axis(0, SDL_CONTROLLER_AXIS_LEFTX, 23600);
     button(0, SDL_CONTROLLER_BUTTON_A, true);
@@ -393,29 +505,34 @@ int settings_test(const std::string &path) {
 
     send_key(SDL_SCANCODE_F1);
     send_key(SDL_SCANCODE_TAB);
-    send_key(SDL_SCANCODE_DOWN);
-    send_key(SDL_SCANCODE_DOWN);
+    send_key(SDL_SCANCODE_RETURN);  // controller page
     send_key(SDL_SCANCODE_RIGHT);  // dead zone
     send_key(SDL_SCANCODE_F1);
     check(!rexsettings::load(ini).pad.deadzone, "F1 cancels an unapplied edit");
     send_key(SDL_SCANCODE_F1);
     send_key(SDL_SCANCODE_TAB);
-    send_key(SDL_SCANCODE_RETURN);  // keyboard page
-    send_key(SDL_SCANCODE_RETURN);  // D-pad up
-    send_key(SDL_SCANCODE_F2);      // reserved, capture continues
+    send_key(SDL_SCANCODE_DOWN);
+    send_key(SDL_SCANCODE_RETURN);  // keyboard and mouse page
+    send_key(SDL_SCANCODE_RIGHT);   // mouse sensitivity
+    send_key(SDL_SCANCODE_DOWN);
+    send_key(SDL_SCANCODE_DOWN);
+    send_key(SDL_SCANCODE_RIGHT);   // invert the mouse's Y
+    send_key(SDL_SCANCODE_DOWN);
+    send_key(SDL_SCANCODE_RETURN);  // walk forward
     send_key(SDL_SCANCODE_P);       // partner action Cross in the custom layout
     send_key(SDL_SCANCODE_RETURN, KMOD_CTRL);
     const auto after_keys = rexsettings::load(ini);
     const auto base = keymap::defaults();
     const auto keys = rexsettings::keyboard(after_keys, base);
-    check(keys.inputs[keymap::DpadUp] == std::vector<int>{SDL_SCANCODE_P} &&
-          keys.inputs[keymap::Cross] == std::vector<int>{SDL_SCANCODE_UP}, "keyboard tab captures and swaps conflicting keys");
+    check(keys.inputs[keymap::LeftUp] == std::vector<int>{SDL_SCANCODE_P} &&
+          keys.inputs[keymap::Cross] == std::vector<int>{SDL_SCANCODE_W}, "keyboard tab captures and swaps conflicting keys");
+    check(after_keys.mouse_sensitivity == 110, "the keyboard and mouse page changes the mouse sensitivity");
+    check(!after_keys.mouse_invert[0] && after_keys.mouse_invert[1], "the keyboard and mouse page inverts the mouse camera");
 
     send_key(SDL_SCANCODE_F1);
     tap(SDL_CONTROLLER_BUTTON_RIGHTSHOULDER);  // Controls
-    tap(SDL_CONTROLLER_BUTTON_DPAD_DOWN);      // Gamepad
-    tap(SDL_CONTROLLER_BUTTON_A);
-    for (int i = 0; i < 14; ++i) tap(SDL_CONTROLLER_BUTTON_DPAD_DOWN);
+    tap(SDL_CONTROLLER_BUTTON_A);              // Controller
+    for (int i = 0; i < 21; ++i) tap(SDL_CONTROLLER_BUTTON_DPAD_DOWN);
     tap(SDL_CONTROLLER_BUTTON_A);  // capture Cross
     tap(SDL_CONTROLLER_BUTTON_B);  // physical B moves to Cross, physical A moves to Circle
     tap(SDL_CONTROLLER_BUTTON_Y);  // Apply
@@ -428,7 +545,7 @@ int settings_test(const std::string &path) {
 
     send_key(SDL_SCANCODE_F1);
     send_key(SDL_SCANCODE_TAB);
-    for (int i = 0; i < 2; ++i) send_key(SDL_SCANCODE_DOWN);
+    send_key(SDL_SCANCODE_RETURN);  // Controller
     send_key(SDL_SCANCODE_RIGHT);  // 5% dead zone
     send_key(SDL_SCANCODE_DOWN);
     send_key(SDL_SCANCODE_RIGHT);  // 110% sensitivity
@@ -466,15 +583,6 @@ int settings_test(const std::string &path) {
     const auto restored = rexsettings::load(ini);
     check(restored.default_keys && !restored.keys[keymap::DpadUp] && restored.pad.buttons[14] == SDL_CONTROLLER_BUTTON_A &&
           restored.pad.deadzone == 0 && restored.pad.rumble && restored.scale == 1, "Defaults and Apply restore both control layouts and video");
-    send_key(SDL_SCANCODE_F1);
-    for (int i = 0; i < 7; ++i) send_key(SDL_SCANCODE_DOWN);
-    send_key(SDL_SCANCODE_RIGHT);  // current field
-    send_key(SDL_SCANCODE_RETURN, KMOD_CTRL);
-    check(rexsettings::load(ini).current_field && (ps2::video_options() & ps2::kVideoCurrentField),
-          "the experimental field option is persisted and applied to presentation");
-    send_key(SDL_SCANCODE_F2);
-    check(ps2::video_options() & ps2::kVideoCurrentField, "F2 changes the filter without resetting field presentation");
-
     struct Direction { int x, y, lx, ly; };
     for (const auto c : {Direction{0, -32768, 128, 0}, Direction{23170, -23170, 255, 0},
                          Direction{32767, 0, 255, 128}, Direction{23170, 23170, 255, 255},
@@ -502,23 +610,20 @@ int settings_test(const std::string &path) {
     send_key(SDL_SCANCODE_RIGHT);
     send_key(SDL_SCANCODE_RETURN);
     send_key(SDL_SCANCODE_RETURN, KMOD_CTRL);
-    const auto reset = rexsettings::load(ini);
-    check(!reset.current_field && !(ps2::video_options() & ps2::kVideoCurrentField), "Defaults clears the current-field override");
-    check(reset.dual_motion_fields && (ps2::video_options() & ps2::kVideoDualMotionFields), "Defaults selects dual-motion fields");
     std::ifstream file(ps2::os::path(legacy));
     check(std::string(std::istreambuf_iterator<char>(file), {}) == legacy_text, "legacy keys.ini remains unchanged");
 
-    // The unified build (a place-3 patch is loaded): the F1 menu changes the shape. Row 14 of Graphics is "Proporção" (navigation by index).
+    // The unified build (a place-3 patch is loaded): the F1 menu changes the shape. Row 10 of Graphics is "Proporção" (navigation by index).
     check(!ps2::aspect_switchable(), "without place-2/3 patches the shape cannot be switched");
     ps2::g_options.patches.push_back({3, 4, 0x313854u, (std::uint64_t{0x3F100000u} << 32) | 0x3F800000u});
     check(ps2::aspect_switchable(), "a place-3 patch makes the build switchable");
     send_key(SDL_SCANCODE_F1);
-    for (int i = 0; i < 14; ++i) send_key(SDL_SCANCODE_DOWN);
+    for (int i = 0; i < 10; ++i) send_key(SDL_SCANCODE_DOWN);
     send_key(SDL_SCANCODE_RIGHT);  // 16:9 in the draft
     send_key(SDL_SCANCODE_F1);     // cancel
     check(rexsettings::load(ini).aspect == -1 && ps2::aspect_requested() < 0, "F1 discards an unapplied shape choice");
     send_key(SDL_SCANCODE_F1);
-    for (int i = 0; i < 14; ++i) send_key(SDL_SCANCODE_DOWN);
+    for (int i = 0; i < 10; ++i) send_key(SDL_SCANCODE_DOWN);
     send_key(SDL_SCANCODE_RIGHT);
     send_key(SDL_SCANCODE_RETURN, KMOD_CTRL);  // Apply
     check(rexsettings::load(ini).aspect == 1 && ps2::aspect_requested() == 1, "Apply saves aspect = 16:9 and asks for the change");

@@ -128,18 +128,24 @@ bool read_option(Preferences &p, std::string_view key, std::string_view value) {
     if (key == "renderer") return option(value, kRenderers, p.renderer);
     if (key == "sync") return option(value, kSync, p.sync);
     if (key == "scale") return number(value, 0, 4, p.scale);
-    if (key == "sharp_2d") return number(value, -1, 2, p.sharp_2d);
-    if (key == "look") return number(value, -1, 5, p.look);
+    if (key == "anisotropic") {
+        int taps = 0;
+        if (!number(value, 1, 16, taps) || (taps & (taps - 1))) return false;
+        p.anisotropic = taps;
+        return true;
+    }
     if (key == "fullscreen") return flag(value, p.fullscreen);
     if (key == "fps") return flag(value, p.fps);
-    if (key == "current_field") return flag(value, p.current_field);
-    if (key == "align_fields") return flag(value, p.align_fields);
-    if (key == "motion_fields") return flag(value, p.motion_fields);
-    if (key == "dual_motion_fields") return flag(value, p.dual_motion_fields);
+    // Picture choices of older versions: accepted and dropped, the presentation picks the clean picture by itself.
+    if (key == "sharp_2d" || key == "look" || key == "current_field" || key == "align_fields" || key == "motion_fields" ||
+        key == "dual_motion_fields" || key == "area_reduction" || key == "sharp_reduction") return true;
     if (key == "anti_aliasing") return option(value, kAntiAliasing, p.anti_aliasing);
     if (key == "fmv_aspect") return option(value, kMovieAspects, p.fmv_aspect);
     if (key == "menu_aspect") return option(value, kMenuAspects, p.menu_aspect);
     if (key == "camera_mode") return option(value, kCameraModes, p.camera_mode);
+    if (key == "mouse_invert_x") return flag(value, p.mouse_invert[0]);
+    if (key == "mouse_invert_y") return flag(value, p.mouse_invert[1]);
+    if (key == "mouse_sensitivity") return number(value, 20, 300, p.mouse_sensitivity);
     if (key == "texture_pack") return flag(value, p.texture_pack);
     if (key == "cas") return flag(value, p.cas);
     if (key == "cas_strength") {
@@ -148,14 +154,15 @@ bool read_option(Preferences &p, std::string_view key, std::string_view value) {
         p.cas_strength = (percent + 2) / 5 * 5;
         return true;
     }
-    if (key == "area_reduction") return flag(value, p.area_reduction);
-    if (key == "sharp_reduction") return flag(value, p.sharp_reduction);
     if (key == "ao_mode") return option(value, kAoModes, p.ao_mode);
     if (key == "ao_quality") return option(value, kAoQualities, p.ao_quality);
     if (key == "ao_intensity") return number(value, ps2::rexao::kIntensityMin, ps2::rexao::kIntensityMax, p.ao_intensity);
     if (key == "ao_radius") return number(value, ps2::rexao::kRadiusMin, ps2::rexao::kRadiusMax, p.ao_radius);
     if (key == "ao_debug") return option(value, kAoDebugs, p.ao_debug);
     if (key == "ao_temporal") return flag(value, p.ao_temporal);
+    if (key == "dyn_light") return flag(value, p.dyn_light);
+    if (key == "bloom") return flag(value, p.bloom);
+    if (key == "color_grade") return flag(value, p.color_grade);
     if (key == "language") {
         static constexpr const char *kLanguages[] = {"english", "french", "spanish", "german", "italian"};
         if (std::find(std::begin(kLanguages), std::end(kLanguages), value) == std::end(kLanguages)) return false;
@@ -174,6 +181,7 @@ bool read_option(Preferences &p, std::string_view key, std::string_view value) {
         return true;
     }
     if (key == "default_keys") return flag(value, p.default_keys);
+    if (key == "key.roll" || key == "key.rage") return true;  // keys of older versions for moves this game does not have
     if (key.starts_with("key.")) return read_key(p, key.substr(4), value);
     if (key.starts_with("pad.")) return read_pad(p.pad, key.substr(4), value);
     return false;
@@ -202,7 +210,6 @@ Preferences load(const std::string &path) {
     }
     if (text.starts_with("\xef\xbb\xbf")) text.erase(0, 3);
     std::istringstream lines(text);
-    bool has_legacy_composition = false, has_dual_motion_setting = false;
     int line_number = 0;
     for (std::string line; std::getline(lines, line);) {
         ++line_number;
@@ -214,11 +221,7 @@ Preferences load(const std::string &path) {
             std::fprintf(stderr, "[settings] %s:%d: ignored invalid setting\n", path.c_str(), line_number);
             continue;
         }
-        if (key == "dual_motion_fields") has_dual_motion_setting = true;
-        else if (key == "current_field" || key == "align_fields" || key == "motion_fields") has_legacy_composition = true;
     }
-    // Keep the selected mode in profiles saved before the dual-motion option existed.
-    if (has_legacy_composition && !has_dual_motion_setting) preferences.dual_motion_fields = false;
     auto ordered = preferences.pad.buttons;
     std::sort(ordered.begin(), ordered.end());
     if (std::adjacent_find(ordered.begin(), ordered.end()) != ordered.end()) {
@@ -253,29 +256,28 @@ bool save(const std::string &path, const Preferences &p, std::string &why) {
         << "renderer = " << renderer_word(p.renderer) << '\n'
         << "sync = " << sync_word(p.sync) << '\n'
         << "scale = " << p.scale << '\n'
-        << "sharp_2d = " << p.sharp_2d << '\n'
-        << "look = " << p.look << '\n'
+        << "anisotropic = " << p.anisotropic << '\n'
         << "fullscreen = " << (p.fullscreen ? "on" : "off") << '\n'
         << "fps = " << (p.fps ? "on" : "off") << '\n'
-        << "current_field = " << (p.current_field ? "on" : "off") << '\n'
-        << "align_fields = " << (p.align_fields ? "on" : "off") << '\n'
-        << "motion_fields = " << (p.motion_fields ? "on" : "off") << '\n'
-        << "dual_motion_fields = " << (p.dual_motion_fields ? "on" : "off") << '\n'
         << "anti_aliasing = " << kAntiAliasing[static_cast<int>(p.anti_aliasing)] << '\n'
         << "fmv_aspect = " << kMovieAspects[static_cast<int>(p.fmv_aspect)] << '\n'
         << "menu_aspect = " << kMenuAspects[static_cast<int>(p.menu_aspect)] << '\n'
         << "camera_mode = " << kCameraModes[static_cast<int>(p.camera_mode)] << '\n'
+        << "mouse_invert_x = " << (p.mouse_invert[0] ? "on" : "off") << '\n'
+        << "mouse_invert_y = " << (p.mouse_invert[1] ? "on" : "off") << '\n'
+        << "mouse_sensitivity = " << p.mouse_sensitivity << '\n'
         << "texture_pack = " << (p.texture_pack ? "on" : "off") << '\n'
         << "cas = " << (p.cas ? "on" : "off") << '\n'
         << "cas_strength = " << p.cas_strength << '\n'
-        << "area_reduction = " << (p.area_reduction ? "on" : "off") << '\n'
-        << "sharp_reduction = " << (p.sharp_reduction ? "on" : "off") << '\n'
         << "ao_mode = " << kAoModes[static_cast<int>(p.ao_mode)] << '\n'
         << "ao_quality = " << kAoQualities[static_cast<int>(p.ao_quality)] << '\n'
         << "ao_intensity = " << p.ao_intensity << '\n'
         << "ao_radius = " << p.ao_radius << '\n'
         << "ao_debug = " << kAoDebugs[static_cast<int>(p.ao_debug)] << '\n'
         << "ao_temporal = " << (p.ao_temporal ? "on" : "off") << '\n'
+        << "dyn_light = " << (p.dyn_light ? "on" : "off") << '\n'
+        << "bloom = " << (p.bloom ? "on" : "off") << '\n'
+        << "color_grade = " << (p.color_grade ? "on" : "off") << '\n'
         << "default_keys = " << (p.default_keys ? "on" : "off") << '\n';
     if (p.aspect >= 0) out << "aspect = " << (p.aspect ? "16:9" : "4:3") << '\n';
     out << "ui_language = " << p.ui_language << '\n';
@@ -312,6 +314,7 @@ keymap::Config keyboard(const Preferences &p, const keymap::Config &base) {
     }
     for (int action = 0; action < keymap::kChangeableCount; ++action)
         if (p.keys[action]) config.inputs[action] = *p.keys[action];
+    keymap::yield_taken_keys(config);
     return config;
 }
 

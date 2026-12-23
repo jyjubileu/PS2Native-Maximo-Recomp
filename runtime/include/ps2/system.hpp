@@ -72,6 +72,7 @@ struct Options {
     std::function<void()> on_memcard_saved;
     std::string save_state_path;
     std::uint64_t save_state_frame = 0;
+    std::vector<std::pair<std::uint64_t, std::string>> save_states;  // further --save-state options, by frame
     // for the keys of a window run (F5, F8, F9; docs/play-keys.md)
     bool disc_program = false;                            // boots from SYSTEM.CNF in --disc; also written to input recordings
     std::string program_path;                                  // the game's program, set by the host
@@ -115,6 +116,7 @@ std::uint64_t scheduled_at(int event);
 bool preempt(Cpu &c);
 
 bool has_code(std::uint32_t pc);
+void code_may_have_changed();  // the next call into each code window compares all of its words with memory (dispatch.cpp)
 void raise_intc(unsigned cause);
 void request_reschedule();
 void request_iop_sync();
@@ -180,6 +182,8 @@ void set_pad_connected(int pad, bool connected);
 std::uint16_t pad_rumble(int pad = 0);
 // The pad state set above goes on to the controller ports at a frame boundary; a test with no frames calls this to take it over now.
 void latch_pads_now();
+// Only the sound goes on, one frame of it, while on_vblank holds the game (its music plays on behind a menu of the host).
+void run_sound_frame();
 void set_audio_sink(std::function<void(const std::int16_t *samples, std::size_t frames)> sink);
 // Writes the memory card file if the game changed the card since the last write; call it wherever the game can end. hurry: do not wait
 // long for the card (Ctrl+C, a crash).

@@ -2,17 +2,19 @@
 
 #include <array>
 #include <cstdint>
+#include <iterator>
 #include <string>
 #include <vector>
 
 namespace quickmenu {
 
-enum class Tab { graphics, controls, system };
+enum class Tab { graphics, controls, game, system };
 enum class Command {
-    none, resume, save, load, report, look, renderer, scale, sharp_2d, fullscreen, sync, fps, current_field, area_reduction, keys, quit,
-    keyboard, gamepad, key_edit, pad_edit, wheel_pad, weapon_switch, deadzone, sensitivity, invert, rumble, reset_keys, reset_pad,
-    apply, cancel, defaults, anti_aliasing, cas, cas_strength, sharp_reduction, aspect, fmv_aspect, menu_aspect, camera_mode,
-    ao_mode, ao_quality, ao_intensity, ao_radius, ao_debug, ao_temporal, reset_lighting, ui_language
+    none, resume, save, load, report, renderer, scale, anisotropic, fullscreen, sync, fps, keys, quit,
+    keyboard, gamepad, key_edit, pad_edit, wheel_pad, weapon_switch, deadzone, sensitivity, invert, mouse_invert, mouse_sensitivity, rumble, reset_keys, reset_pad,
+    apply, cancel, defaults, anti_aliasing, cas, cas_strength, aspect, fmv_aspect, menu_aspect, camera_mode,
+    ao_mode, ao_quality, ao_intensity, ao_radius, ao_debug, ao_temporal, dyn_light, bloom, color_grade, reset_lighting, ui_language,
+    game_sound, game_music, game_effects, game_vibration, game_adjust, game_tv, game_controls, game_defaults
 };
 
 struct Row {
@@ -27,6 +29,7 @@ struct View {
     std::vector<Row> rows;
     std::string profile, note;
     bool settings = false;
+    bool pad = false;  // the last input came from a controller: its buttons go in the help line
 };
 
 struct Selection {
@@ -50,7 +53,11 @@ public:
     void open();
     void close() { open_ = false; }
     Tab tab() const { return tab_; }
+    int selected() const { return selected_; }
+    Command selected_command() const { return selected_ < static_cast<int>(view_.rows.size()) ? view_.rows[selected_].command : Command::none; }
     void switch_tab(int step);
+    void show_game() { set_tab(Tab::game); }
+    bool animated() const { return animated_; }  // the background moves: draw it again and again
     void reset_selection() { selected_ = top_ = 0; }
     void move(int step);
     Selection side(int step);
@@ -72,18 +79,20 @@ private:
     };
     void set_tab(Tab tab);
     int place_rows(int maximum);
+    bool draw_game(int window_width, int window_height, Picture &out, bool wide_canvas);
     bool draw_medieval(int window_width, int window_height, Picture &out, bool wide_canvas);
 
-    static constexpr const char *kTabs[] = {"Gráficos", "Controles", "Sistema"};
+    static constexpr const char *kTabs[] = {"Gráficos", "Controles", "Jogo", "Sistema"};
     static constexpr const char *kButtons[] = {"Padrões", "Cancelar", "Aplicar"};
 
     bool open_ = false;
-    bool medieval_ = false;
+    bool themed_ = false, animated_ = false;
     int hover_button_ = -1, pressed_button_ = -1;
     Tab tab_ = Tab::graphics;
     int selected_ = 0, top_ = 0;
     View view_;
-    std::array<Rect, 3> tabs_, buttons_;
+    std::array<Rect, std::size(kTabs)> tabs_;
+    std::array<Rect, 3> buttons_;
     std::vector<Rect> visible_, decrease_;
 };
 

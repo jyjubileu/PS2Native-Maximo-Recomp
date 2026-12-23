@@ -8,6 +8,7 @@
 #include <cstdio>
 #include <cstring>
 #include <map>
+#include <mutex>
 #include <set>
 #include <string_view>
 
@@ -170,6 +171,8 @@ bool open(const std::string &name, std::uint64_t size, Reader reader, Probe prob
 bool is_open() { return static_cast<bool>(g_reader); }
 
 bool read(std::uint32_t sector, std::uint32_t count, void *out) {
+    static std::mutex one_at_a_time;  // the window reads the F1 menu's pictures and sounds while the game's music streams
+    const std::lock_guard lock(one_at_a_time);
     if (!g_reader) return false;
     const cost::Timer time_it(cost::kDisc);
     const std::size_t want = static_cast<std::size_t>(count) * kSector;

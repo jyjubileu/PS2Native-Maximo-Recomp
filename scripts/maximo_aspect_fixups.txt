@@ -18,3 +18,7 @@
 # 0x3FAC28F6; the 16:9 patch at 0x0018A9D0/0x0018A9D8 (lui/ori) makes it 0x3FE57D41. At 50 Hz it is 0x3FB33333 in both builds, so it
 # is not touched.
 3 003080D0 4 3FE57D413FAC28F6
+
+# 0x00345450: the horizontal scale of the 2D view (HUD and menus), 1.0 in the game; the 16:9 patch keeps it at 0.75. The place-2 line
+# restores it only when it saw the game's own value, which a state saved in 16:9 no longer has: the 4:3 menus then came out squeezed.
+3 00345450 4 3F4000003F800000

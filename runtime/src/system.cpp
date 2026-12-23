@@ -493,6 +493,7 @@ void vblank() {
     aspect_frame();
     apply_patches(false);
     track_words();
+    code_may_have_changed();
     ee::live::frame_tick();   // code windows that settled are translated in the background, finished libraries come in here (docs/gvz.md)
     if (g_options.on_vblank) g_options.on_vblank();
     iop::sio2::flush_cards();
@@ -503,6 +504,8 @@ void vblank() {
     schedule(hw::kEventVblankEnd + 100, now() + hblank_cycles() * 22u, [] { iop::vblank(false); });
     kernel::on_vblank_start();
     if (g_options.max_frames && g_frames >= g_options.max_frames) halt("frame limit reached");
+    for (auto &[frame, path] : g_options.save_states)
+        if (g_frames == frame) std::swap(frame, g_options.save_state_frame), std::swap(path, g_options.save_state_path);
     if (g_options.save_state_frame && g_frames == g_options.save_state_frame) g_state_request = g_file_state_request = true;
     if (quick::vblank_tick()) g_state_request = true;  // F5, F8 or F9 was pressed: served at the same safe point
     schedule(hw::kEventVblank, now() + frame_cycles(), vblank);
@@ -695,6 +698,7 @@ bool load_state(const std::uint8_t *data, std::size_t size) {
     try {
         state::Reader r(data, size);
         machine_state(r);
+        code_may_have_changed();
         g_state_loads.fetch_add(1, std::memory_order_relaxed);
         g_resumed = true;
         aspect_after_load();
@@ -1293,6 +1297,7 @@ void set_pad_connected(int pad, bool connected) {
 // For tests without a running emulation (host/pad_test.cpp): take over the host's pad state now, as the next frame boundary would.
 void latch_pads_now() { latch_pads(); }
 std::uint16_t pad_rumble(int pad) { return iop::sio2::rumble(pad); }
+void run_sound_frame() { iop::run(frame_cycles()); }
 void set_audio_sink(std::function<void(const std::int16_t *, std::size_t)> sink) { iop::spu2::set_sink(std::move(sink)); }
 
 

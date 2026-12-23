@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../gs.hpp"
+#include "../luz_map.hpp"
 
 #include <cstdint>
 #include <vector>
@@ -42,6 +43,8 @@ void flush();
 // REX-LIGHTING-10 adds the pose (R by columns at 0x313800/10/20, t at 0x313830, the eye at 0x313840: 15 floats after the six).
 inline constexpr int kCameraValues = 21;
 void camera(const float values[kCameraValues]);
+// LUZ-01: the stage's lights as read at the last vblank (luz_map.hpp).
+void lights(const luz::MapLights &l);
 void texflush();
 void wait_idle();
 void download(std::uint8_t *memory, std::uint32_t offset = 0, std::uint32_t bytes = kMemorySize);
@@ -58,6 +61,8 @@ void trip_read(std::uint32_t slot, std::uint32_t bytes, std::uint8_t *out);
 void read_state(std::vector<std::uint32_t> &vram, std::uint32_t &scale, std::vector<std::uint32_t> &clut);
 void write_state(const std::vector<std::uint32_t> &vram, std::uint32_t scale, const std::vector<std::uint32_t> &clut);
 void reset_display_history();
+// The internal resolution (1 to 4) and the anisotropic filtering (1 = off, 2, 4, 8 or 16) of a running game, on the thread that draws; takes seconds (the programs are built again). False: it stays as it was.
+bool set_scale(std::uint32_t scale, std::uint32_t aniso);
 bool display(const DisplaySource &src, std::vector<std::uint32_t> &rgba, std::uint32_t &width, std::uint32_t &height);
 bool display_async(const DisplaySource &src, std::vector<std::uint32_t> &rgba, std::uint32_t &width, std::uint32_t &height);
 bool attach_surface(const SurfaceTarget &target);
