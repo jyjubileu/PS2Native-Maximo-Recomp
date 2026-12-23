@@ -6,7 +6,7 @@ namespace ps2::luz {
 
 struct Settings {
     bool on = false;
-    bool bloom = false, grade = false;  // round 6: the picture's finish, only with the rays (REX_LUZ_RT2=1) and the light on
+    bool bloom = false, grade = false;  // round 6: the picture's finish, only with the rays (rt2_env) and the light on
 };
 
 void set(const Settings &s);  // thread-safe; the renderer takes it at the next vblank
@@ -21,10 +21,10 @@ bool renderer_ready();
 
 // LUZ-RT2 round 4: which part of the game drew a triangle. The host notes the stretch of the display list that MaxEngine::RenderSkybox and
 // RenderWorld wrote (mark_layer), the VIF1 DMA looks each tag up (layer_at) and, where the layer changes, sends a GS NOP that carries it
-// (kLayerMark | layer) down the same road as the drawing. Host side only; nothing is sent without REX_LUZ_RT2=1. Emulation thread.
+// (kLayerMark | layer) down the same road as the drawing. Host side only; nothing is sent with the light off or without the rays. Emulation thread.
 enum Layer : int { kLayerOther = 0, kLayerSky = 1, kLayerWorld = 2 };
 inline constexpr std::uint64_t kLayerMark = 0x4C555A5254320000ull;
-bool rt2_env();
+bool rt2_env();  // the light is ray traced, unless REX_LUZ_RT2=0, REX_LUZ_RT=1 or REX_LUZ_DEBUG=mapa asks for an older way
 // Round 5: a cut scene draws with its own camera (PWorld::Render, on its stack), not the one at 0x313770. The host hands it over in the same form
 // (fx, fy, cx, cy, z offset, K, then the pose: R by columns, t, eye); null when the game's own camera is back. cut_camera() fills `out` if there is one.
 inline constexpr int kCutValues = 21;

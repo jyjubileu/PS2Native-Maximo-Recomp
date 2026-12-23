@@ -43,6 +43,7 @@ struct Preferences {
     Renderer renderer = Renderer::automatic;
     Sync sync = Sync::automatic;
     int scale = 0;      // 0 uses the value from keys.ini, then the runtime default.
+    int anisotropic = 1;  // 1 = off, 2, 4, 8 or 16
     int sharp_2d = -1;  // -1 uses the value from keys.ini.
     int look = -1;
     bool fullscreen = false;
@@ -59,6 +60,7 @@ struct Preferences {
     MovieAspect fmv_aspect = MovieAspect::pillarbox;  // F1: "Vídeos em 16:9"
     MenuAspect menu_aspect = MenuAspect::stretch;  // F1: "Menus em 16:9"
     CameraMode camera_mode = CameraMode::classic;  // F1: "Câmera"; PS2_CAMERA=modern|classic wins
+    std::array<bool, 2> mouse_invert{};  // X, Y of the mouse that turns the camera (F1: "Inverter câmera do mouse")
     bool texture_pack = false;  // PCSX2 pack in <install>\texturas (next to saves\, where the ini is); read only when the game opens
     // ReX Lighting (experimental SSAO from the game's depth); defaults come from ps2::rexao::Settings (off).
     ps2::rexao::Mode ao_mode = ps2::rexao::Settings{}.mode;
@@ -68,7 +70,7 @@ struct Preferences {
     ps2::rexao::Debug ao_debug = ps2::rexao::Settings{}.debug;
     bool ao_temporal = ps2::rexao::Settings{}.temporal;  // REX-LIGHTING-15 (F1: "Filtragem temporal")
     bool dyn_light = false;  // LUZ-01 (F1: "Iluminação dinâmica")
-    bool bloom = false, color_grade = false;  // LUZ-RT2 round 6 (F1: "Brilho suave", "Correção de cor")
+    bool bloom = true, color_grade = true;  // LUZ-RT2 round 6 (F1: "Brilho suave", "Correção de cor"): only drawn with dyn_light on
     int aspect = -1;  // -1 not chosen (4:3), 0 4:3, 1 16:9: only a build that can change the shape in play uses it
     std::string ui_language = "pt-BR";  // F1 menu language (f1text codes); PS2_UI_LANGUAGE wins; the launcher writes it too
     std::string language;  // empty: not chosen; english, french, spanish, german or italian (only a modern boot build uses it)

@@ -803,6 +803,20 @@ void transfer(const State &s, std::uint64_t dir) {
 
 }
 
+// Maximo's depth fog is a full-screen pass that reads, at each pixel, the depth the game left in that pixel's own alpha (PSMT8H, the texture is the
+// frame itself). Every other field the picture is drawn half a line up and the pass goes with it, so its nearest texel becomes the one of the line
+// below: the sky over a hill took the hill's fog and stayed bright, a white rim. Texel and pixel are one line apart then: put them together again.
+static void own_alpha_rows(State &s) {
+    const std::uint64_t attr = (s.prmodecont & 1u) ? s.prim : s.prmode;
+    const Context &c = s.ctx[(attr >> 9) & 1u];
+    if (((c.tex0 >> 20) & 0x3Fu) != PSMT8H || (attr & 0x110u) != 0x110u) return;                                        // TME, FST
+    if ((c.tex0 & 0x3FFFu) != (c.frame & 0x1FFu) * 32u || ((c.tex0 >> 14) & 0x3Fu) != ((c.frame >> 16) & 0x3Fu)) return;  // the texture is the frame
+    const int ofy = static_cast<int>((c.xyoffset >> 32) & 0xFFFFu);
+    for (int i = 0; i < 2; ++i)
+        if (static_cast<int>(s.queue[i].v) - (static_cast<int>(s.queue[i].y) - ofy) != 16 || s.queue[i].v < 8) return;
+    for (int i = 0; i < 2; ++i) s.queue[i].v -= 8;
+}
+
 // Inlined into the PACKED run (write_packed_run): as a call of its own it cost the ship about 0.15 ms of the drawing thread a frame.
 [[gnu::always_inline]] static inline void kick(bool draw) {
     State &s = g_state;
@@ -810,6 +824,7 @@ void transfer(const State &s, std::uint64_t dir) {
     const int needed = prim == 0 ? 1 : (prim == 1 || prim == 2 || prim == 6) ? 2 : prim == 7 ? 1 : 3;
     if (s.count < needed) return;
     if (draw) {
+        if (prim == 6) own_alpha_rows(s);
         if (!trace::g_any || trace::draw(s, needed)) {
             if (cpu_raster()) raster::draw(s, s.queue, needed);
 #ifdef PS2_GPU

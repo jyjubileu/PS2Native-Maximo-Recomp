@@ -22,6 +22,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <bit>
 #include <cctype>
 #include <chrono>
 #include <condition_variable>
@@ -137,8 +138,11 @@ std::uint32_t g_field = 0, g_last_width = 0, g_last_height = 0;
 bool g_have_previous = false;
 std::uint32_t g_display_history = 0;
 DisplayRegs g_previous_display{}, g_older_display{}, g_oldest_display{};
+DisplaySource g_shown{};  // what present() showed last
+DisplayRegs g_shown_regs{};
 std::uint32_t g_scale = 1, g_copy_words = 1u << 20, g_field_words = 1u << 19;
 std::uint32_t g_sharp_2d = 1;
+std::uint32_t g_aniso = 1;  // PS2_ANISO, set_scale: anisotropic filtering, 1 (off), 2, 4, 8 or 16
 std::uint32_t g_field_slots = 2;
 
 std::uint32_t field_base(std::uint32_t field) { return g_copy_words + (field % g_field_slots) * g_field_words; }
@@ -2635,7 +2639,10 @@ void flush_all() {
     emit_all();
 }
 
+std::atomic<unsigned> g_errors{0};  // seen by on_error
+
 void on_error(WGPUDevice const *, WGPUErrorType type, WGPUStringView message, void *, void *) {
+    ++g_errors;
     std::fprintf(stderr, "[gpu] error %d: %.*s\n", static_cast<int>(type), static_cast<int>(message.length == WGPU_STRLEN ? std::strlen(message.data) : message.length), message.data);
 }
 
@@ -4384,6 +4391,171 @@ void size_ov_area(bool have_limits, const WGPULimits &lim) {
     g_ovc.reset(g_ov_words);  // nothing recorded yet
 }
 
+// The memory, copy and read buffers, whose size follows the internal resolution.
+static void make_scaled_buffers(Mode m) {
+    for (WGPUBuffer *b : {&g_vram, &g_scratch, &g_readback})
+        if (*b) wgpuBufferRelease(*b), *b = nullptr;
+    g_copy_words = (1u << 20) * g_scale * g_scale;
+    g_field_words = (1u << 19) * g_scale * g_scale;
+    g_field_slots = 2;
+    tiles::configure(static_cast<int>(g_scale), g_tile);
+    g_vram = make_buffer(static_cast<std::uint64_t>(kMemorySize) * g_scale * g_scale, WGPUBufferUsage_Storage | WGPUBufferUsage_CopySrc | WGPUBufferUsage_CopyDst);
+    WGPULimits device_limits = WGPU_LIMITS_INIT;
+    const auto scratch_size = [](std::uint32_t slots) {
+        return (static_cast<std::uint64_t>(g_copy_words) + static_cast<std::uint64_t>(slots) * g_field_words) * 4;
+    };
+    if (m == Mode::primary && wgpuDeviceGetLimits(g_device, &device_limits) == WGPUStatus_Success) {
+        const auto limit = std::min<std::uint64_t>(device_limits.maxStorageBufferBindingSize, device_limits.maxBufferSize);
+        if (scratch_size(4) <= limit) g_field_slots = 4;
+        else if (scratch_size(3) <= limit) g_field_slots = 3;
+    }
+    g_scratch = make_buffer(scratch_size(g_field_slots), WGPUBufferUsage_Storage | WGPUBufferUsage_CopySrc);
+    g_readback = make_buffer(static_cast<std::uint64_t>(g_copy_words) * 4, WGPUBufferUsage_MapRead | WGPUBufferUsage_CopyDst);
+}
+
+// The drawing programs, built for the internal resolution of now.
+static bool make_programs() {
+    // PS2_GS_SHADER=<file>: use this WGSL text instead of the built-in one (shader experiments without a rebuild)
+    std::string shader_text;
+    if (const std::string path = os::env("PS2_GS_SHADER"); !path.empty()) {
+        if (std::FILE *f = os::open(path.c_str(), "rb")) {
+            char buffer[65536];
+            for (std::size_t n; (n = std::fread(buffer, 1, sizeof buffer, f)) > 0;) shader_text.append(buffer, n);
+            const bool read_error = std::ferror(f) != 0;
+            std::fclose(f);
+            if (read_error || shader_text.empty()) {
+                std::fprintf(stderr, "[gpu] PS2_GS_SHADER: %s %s, using the built-in shader\n", read_error ? "cannot finish reading" : "empty file", path.c_str());
+                shader_text.clear();
+            } else {
+                std::fprintf(stderr, "[gpu] shader from %s (%zu bytes)\n", path.c_str(), shader_text.size());
+            }
+        } else {
+            std::fprintf(stderr, "[gpu] PS2_GS_SHADER: cannot read %s, using the built-in shader\n", path.c_str());
+        }
+    }
+    WGPUShaderSourceWGSL source = WGPU_SHADER_SOURCE_WGSL_INIT;
+    source.code = shader_text.empty() ? view(kGsShader) : WGPUStringView{shader_text.data(), shader_text.size()};
+    WGPUShaderModuleDescriptor md = WGPU_SHADER_MODULE_DESCRIPTOR_INIT;
+    md.nextInChain = &source.chain;
+    // DXC and the other compilers fuse a*b+c differently; with DXC the shader spells the fused sums out (EXPLICIT_FMA in gs.wgsl).
+    const bool explicit_fma = g_dx12_compiler && std::strcmp(g_dx12_compiler, "DXC") == 0 && os::env("PS2_EXPLICIT_FMA") != "0";
+    if (explicit_fma) std::fprintf(stderr, "[gpu] shader sums written as fma() (DXC)\n");
+    const auto compile_start = std::chrono::steady_clock::now();
+#ifdef __EMSCRIPTEN__
+    WGPUShaderModule module = wgpuDeviceCreateShaderModule(g_device, &md);
+#else
+    // wgpu normally adds its own run-time checks to the shader: every buffer index clamped where the graphics API does not
+    // bound it already, and a counter in every loop that breaks out after very many rounds. gs.wgsl keeps its indices inside
+    // its buffers itself (the explicit bounds there) and all its loops end, so PS2_GPU_TRUSTED=1 makes
+    // the built-in draw program without them (wgpu-native's wgpuDeviceCreateShaderModuleTrusted). On by default only for Intel graphics on Windows (trusted.hpp), where it was measured (a laptop); a shader loaded with PS2_GS_SHADER always keeps the checks.
+#ifdef _WIN32
+    const bool is_windows = true;
+#else
+    const bool is_windows = false;
+#endif
+    const char *trusted_why = "";
+    // (PS2_GS_SHADER_TRUSTED=1 lets a shader loaded from a file go without them too, so a shader experiment is timed as the built-in one runs)
+    const bool trusted = (shader_text.empty() || os::env("PS2_GS_SHADER_TRUSTED") == "1") &&
+                         trusted_shader(g_vendor_id, is_windows, os::env("PS2_GPU_TRUSTED"), &trusted_why);
+    if (trusted) std::fprintf(stderr, "[gpu] draw program without wgpu's run-time checks (%s)\n", trusted_why);
+    WGPUShaderModule module = trusted ? wgpuDeviceCreateShaderModuleTrusted(g_device, &md, WGPUShaderRuntimeChecks_None) : wgpuDeviceCreateShaderModule(g_device, &md);
+#endif
+    // a shader loaded with PS2_GS_SHADER may lack the later constants; TILE, EXPLICIT_FMA, SHARP and HAS_MIP are listed only when it declares them
+    const bool has_tile = shader_text.empty() || shader_text.find("override TILE") != std::string::npos;
+    const bool has_fma = shader_text.empty() || shader_text.find("override EXPLICIT_FMA") != std::string::npos;
+    const bool has_mip = shader_text.empty() || shader_text.find("override HAS_MIP") != std::string::npos;
+    const bool has_sharp = shader_text.empty() || shader_text.find("override SHARP") != std::string::npos;
+    const int scale = static_cast<int>(g_scale), tile = g_tile;
+    const bool has_aniso = shader_text.empty() || shader_text.find("override ANISO") != std::string::npos;
+    const std::uint32_t sharp = g_sharp_2d, aniso = g_aniso;
+    // `mip`: the draw program that reads mipmap levels (HAS_MIP in gs.wgsl); without it the program is the plain one
+    auto make_pipeline = [=](int entry, bool mip) {
+        WGPUComputePipelineDescriptor cd = WGPU_COMPUTE_PIPELINE_DESCRIPTOR_INIT;
+        cd.layout = g_pipeline_layout;
+        cd.compute.module = module;
+        cd.compute.entryPoint = view(kEntryPoints[entry]);
+        // a shader loaded with PS2_GS_SHADER may lack the later constants; each is listed only when the shader declares it
+        WGPUConstantEntry constants[6];
+        std::size_t count = 0;
+        const auto set = [&](bool declared, const char *key, double value) {
+            if (!declared) return;
+            constants[count] = WGPU_CONSTANT_ENTRY_INIT;
+            constants[count].key = view(key);
+            constants[count].value = value;
+            ++count;
+        };
+        set(true, "SCALE", static_cast<double>(scale));
+        set(has_tile, "TILE", static_cast<double>(tile));
+        set(has_fma, "EXPLICIT_FMA", explicit_fma ? 1.0 : 0.0);
+        set(has_sharp, "SHARP", static_cast<double>(sharp));
+        set(has_aniso, "ANISO", static_cast<double>(aniso));
+        set(has_mip, "HAS_MIP", mip ? 1.0 : 0.0);
+        cd.compute.constantCount = count;
+        cd.compute.constants = constants;
+        return wgpuDeviceCreateComputePipeline(g_device, &cd);
+    };
+    // The mipmap variant of the draw program: most games never use it, and on FXC it would double the start. Built in a thread beside the
+    // plain programs and the game's own start (the browser build has none and does it after them); a batch with a mipmap table waits for
+    // it (pipeline_of).
+    if (g_raster_mip_thread) {
+        if (g_raster_mip_thread->joinable()) g_raster_mip_thread->join();
+        delete g_raster_mip_thread;
+        g_raster_mip_thread = nullptr;
+    }
+    if (g_raster_mip) wgpuComputePipelineRelease(g_raster_mip);
+    for (int i = 0; i < kPipelines; ++i) {
+        if (g_pipelines[i]) wgpuComputePipelineRelease(g_pipelines[i]);
+        g_pipelines[i] = nullptr;
+    }
+    rexao::release();
+    luzmap::release();
+    ::ps2::luz::set_renderer_ready(false);
+#ifndef __EMSCRIPTEN__
+    // The bundled wgpu-native shares error scopes on the device. Prewarm before starting the mipmap worker.
+    // REX-LIGHTING integration: warm up by itself when SSAO is already on at start (rex-settings.ini read by the host
+    // before init_graphics, or REX_AO=1 without the window); with it off nothing changes. REX_AO_WARMUP=1|0 forces it.
+    const std::string ao_warmup = os::env("REX_AO_WARMUP");
+    const bool warm_ao = ao_warmup.empty() ? ps2::rexao::get().mode != ps2::rexao::Mode::off || luz::enabled() : ao_warmup == "1";  // (the light uses the same programs)
+    if (warm_ao && !hw::enabled() && !g_bench.configured) {
+        const auto start = std::chrono::steady_clock::now();
+        const std::uint64_t pal_field_plane = 320ull * 128ull * g_scale * g_scale;
+        const bool ready = build_rexao_programs() && rexao::ensure(g_device, pal_field_plane);
+        const auto elapsed = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start);
+        std::fprintf(stderr, "[rexao] startup warmup %s in %.1f ms\n", ready ? "ready" : "unavailable", elapsed.count());
+    }
+#endif
+    g_raster_mip = nullptr;
+    g_raster_mip_ready.store(true, std::memory_order_release);  // nothing to wait for unless the thread below starts
+    // the module is released by whoever finishes last: this function after the plain programs, the thread after its one
+    auto users = std::make_shared<std::atomic<int>>(has_mip ? 2 : 1);
+    const auto release_module = [users, module]() {
+        if (users->fetch_sub(1) == 1) wgpuShaderModuleRelease(module);
+    };
+    const auto build_mip = [make_pipeline, release_module]() {
+        const auto start = std::chrono::steady_clock::now();
+        g_raster_mip = make_pipeline(kRaster, true);
+        std::fprintf(stderr, "[gpu] mipmap draw program %s in %.0f ms\n", g_raster_mip ? "compiled" : "FAILED (levels are ignored)", std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count());
+        release_module();
+    };
+#ifndef __EMSCRIPTEN__
+    if (has_mip) {
+        g_raster_mip_ready.store(false, std::memory_order_release);
+        g_raster_mip_thread = new std::thread(build_mip);
+    }
+#endif
+    for (int i = 0; i < kPipelines; ++i) {
+        if (is_ao(i)) continue;  // ReX Lighting uses its own module
+        g_pipelines[i] = make_pipeline(i, false);
+        if (!g_pipelines[i]) return false;
+    }
+    std::fprintf(stderr, "[gpu] %d shaders compiled in %.0f ms\n", kAoDepth, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - compile_start).count());
+#ifdef __EMSCRIPTEN__
+    if (has_mip) build_mip();  // the browser build has no threads
+#endif
+    release_module();
+    return true;
+}
+
 bool init(Mode m) {
     if (m == Mode::off) return false;
     stat::init();
@@ -4473,12 +4645,10 @@ bool init(Mode m) {
     if (const char *scale = std::getenv("PS2_SCALE")) g_scale = std::clamp<std::uint32_t>(static_cast<std::uint32_t>(std::atoi(scale)), 1u, 4u);
     // PS2_SHARP_2D: how upscaled 2D art (text, icons, menus) is filtered, see SHARP in gs.wgsl: 0 plain bilinear, 1 sharp (the
     // default), 2 sharpest
+    if (const char *aniso = std::getenv("PS2_ANISO")) g_aniso = std::bit_floor(static_cast<std::uint32_t>(std::clamp(std::atoi(aniso), 1, 16)));
     if (const char *sharp = std::getenv("PS2_SHARP_2D")) g_sharp_2d = std::clamp<std::uint32_t>(static_cast<std::uint32_t>(std::atoi(sharp)), 0u, 2u);
-    g_copy_words = (1u << 20) * g_scale * g_scale;
     if (const int tile = std::atoi(os::env("PS2_TILE").c_str()); tile == 4 || tile == 8 || tile == 16) g_tile = tile;
-    tiles::configure(static_cast<int>(g_scale), g_tile);
-    g_field_words = (1u << 19) * g_scale * g_scale;
-    g_vram = make_buffer(static_cast<std::uint64_t>(kMemorySize) * g_scale * g_scale, WGPUBufferUsage_Storage | WGPUBufferUsage_CopySrc | WGPUBufferUsage_CopyDst);
+    make_scaled_buffers(m);
     std::vector<std::uint32_t> tables;
     swizzle_tables(tables);
     g_swizzle = tables;
@@ -4487,16 +4657,7 @@ bool init(Mode m) {
     wgpuQueueWriteBuffer(g_queue, g_tables, 0, tables.data(), tables.size() * 4);
     g_clut = make_buffer(static_cast<std::uint64_t>(kClutSlots) * kClutEntries * 4, WGPUBufferUsage_Storage | WGPUBufferUsage_CopySrc | WGPUBufferUsage_CopyDst);
     WGPULimits device_limits = WGPU_LIMITS_INIT;
-    const auto scratch_size = [](std::uint32_t slots) {
-        return (static_cast<std::uint64_t>(g_copy_words) + static_cast<std::uint64_t>(slots) * g_field_words) * 4;
-    };
     const bool have_limits = wgpuDeviceGetLimits(g_device, &device_limits) == WGPUStatus_Success;
-    if (m == Mode::primary && have_limits) {
-        const auto limit = std::min<std::uint64_t>(device_limits.maxStorageBufferBindingSize, device_limits.maxBufferSize);
-        if (scratch_size(4) <= limit) g_field_slots = 4;
-        else if (scratch_size(3) <= limit) g_field_slots = 3;
-    }
-    g_scratch = make_buffer(scratch_size(g_field_slots), WGPUBufferUsage_Storage | WGPUBufferUsage_CopySrc);
     g_cache = make_buffer(static_cast<std::uint64_t>(kCacheWords) * 4, WGPUBufferUsage_Storage | WGPUBufferUsage_CopyDst);
     init_tex_overrides(m);
     if (g_tex_overrides_enabled) size_ov_area(have_limits, device_limits);
@@ -4508,7 +4669,6 @@ bool init(Mode m) {
     g_dec_stat = !os::env("PS2_DECODE_CACHE_STAT").empty();
     dec_reset();
     g_cache_copy.assign(kCacheWords, 0);
-    g_readback = make_buffer(static_cast<std::uint64_t>(g_copy_words) * 4, WGPUBufferUsage_MapRead | WGPUBufferUsage_CopyDst);
     if (g_timestamps) {
         WGPUQuerySetDescriptor qd = WGPU_QUERY_SET_DESCRIPTOR_INIT;
         qd.type = WGPUQueryType_Timestamp;
@@ -4539,141 +4699,7 @@ bool init(Mode m) {
     pld.bindGroupLayouts = &g_layout;
     g_pipeline_layout = wgpuDeviceCreatePipelineLayout(g_device, &pld);
 
-    // PS2_GS_SHADER=<file>: use this WGSL text instead of the built-in one (shader experiments without a rebuild)
-    std::string shader_text;
-    if (const std::string path = os::env("PS2_GS_SHADER"); !path.empty()) {
-        if (std::FILE *f = os::open(path.c_str(), "rb")) {
-            char buffer[65536];
-            for (std::size_t n; (n = std::fread(buffer, 1, sizeof buffer, f)) > 0;) shader_text.append(buffer, n);
-            const bool read_error = std::ferror(f) != 0;
-            std::fclose(f);
-            if (read_error || shader_text.empty()) {
-                std::fprintf(stderr, "[gpu] PS2_GS_SHADER: %s %s, using the built-in shader\n", read_error ? "cannot finish reading" : "empty file", path.c_str());
-                shader_text.clear();
-            } else {
-                std::fprintf(stderr, "[gpu] shader from %s (%zu bytes)\n", path.c_str(), shader_text.size());
-            }
-        } else {
-            std::fprintf(stderr, "[gpu] PS2_GS_SHADER: cannot read %s, using the built-in shader\n", path.c_str());
-        }
-    }
-    WGPUShaderSourceWGSL source = WGPU_SHADER_SOURCE_WGSL_INIT;
-    source.code = shader_text.empty() ? view(kGsShader) : WGPUStringView{shader_text.data(), shader_text.size()};
-    WGPUShaderModuleDescriptor md = WGPU_SHADER_MODULE_DESCRIPTOR_INIT;
-    md.nextInChain = &source.chain;
-    // DXC and the other compilers fuse a*b+c differently; with DXC the shader spells the fused sums out (EXPLICIT_FMA in gs.wgsl).
-    const bool explicit_fma = g_dx12_compiler && std::strcmp(g_dx12_compiler, "DXC") == 0 && os::env("PS2_EXPLICIT_FMA") != "0";
-    if (explicit_fma) std::fprintf(stderr, "[gpu] shader sums written as fma() (DXC)\n");
-    const auto compile_start = std::chrono::steady_clock::now();
-#ifdef __EMSCRIPTEN__
-    WGPUShaderModule module = wgpuDeviceCreateShaderModule(g_device, &md);
-#else
-    // wgpu normally adds its own run-time checks to the shader: every buffer index clamped where the graphics API does not
-    // bound it already, and a counter in every loop that breaks out after very many rounds. gs.wgsl keeps its indices inside
-    // its buffers itself (the explicit bounds there) and all its loops end, so PS2_GPU_TRUSTED=1 makes
-    // the built-in draw program without them (wgpu-native's wgpuDeviceCreateShaderModuleTrusted). On by default only for Intel graphics on Windows (trusted.hpp), where it was measured (a laptop); a shader loaded with PS2_GS_SHADER always keeps the checks.
-#ifdef _WIN32
-    const bool is_windows = true;
-#else
-    const bool is_windows = false;
-#endif
-    const char *trusted_why = "";
-    // (PS2_GS_SHADER_TRUSTED=1 lets a shader loaded from a file go without them too, so a shader experiment is timed as the built-in one runs)
-    const bool trusted = (shader_text.empty() || os::env("PS2_GS_SHADER_TRUSTED") == "1") &&
-                         trusted_shader(g_vendor_id, is_windows, os::env("PS2_GPU_TRUSTED"), &trusted_why);
-    if (trusted) std::fprintf(stderr, "[gpu] draw program without wgpu's run-time checks (%s)\n", trusted_why);
-    WGPUShaderModule module = trusted ? wgpuDeviceCreateShaderModuleTrusted(g_device, &md, WGPUShaderRuntimeChecks_None) : wgpuDeviceCreateShaderModule(g_device, &md);
-#endif
-    // a shader loaded with PS2_GS_SHADER may lack the later constants; TILE, EXPLICIT_FMA, SHARP and HAS_MIP are listed only when it declares them
-    const bool has_tile = shader_text.empty() || shader_text.find("override TILE") != std::string::npos;
-    const bool has_fma = shader_text.empty() || shader_text.find("override EXPLICIT_FMA") != std::string::npos;
-    const bool has_mip = shader_text.empty() || shader_text.find("override HAS_MIP") != std::string::npos;
-    const bool has_sharp = shader_text.empty() || shader_text.find("override SHARP") != std::string::npos;
-    const int scale = static_cast<int>(g_scale), tile = g_tile;
-    const std::uint32_t sharp = g_sharp_2d;
-    // `mip`: the draw program that reads mipmap levels (HAS_MIP in gs.wgsl); without it the program is the plain one
-    auto make_pipeline = [=](int entry, bool mip) {
-        WGPUComputePipelineDescriptor cd = WGPU_COMPUTE_PIPELINE_DESCRIPTOR_INIT;
-        cd.layout = g_pipeline_layout;
-        cd.compute.module = module;
-        cd.compute.entryPoint = view(kEntryPoints[entry]);
-        // a shader loaded with PS2_GS_SHADER may lack the later constants; each is listed only when the shader declares it
-        WGPUConstantEntry constants[5];
-        std::size_t count = 0;
-        const auto set = [&](bool declared, const char *key, double value) {
-            if (!declared) return;
-            constants[count] = WGPU_CONSTANT_ENTRY_INIT;
-            constants[count].key = view(key);
-            constants[count].value = value;
-            ++count;
-        };
-        set(true, "SCALE", static_cast<double>(scale));
-        set(has_tile, "TILE", static_cast<double>(tile));
-        set(has_fma, "EXPLICIT_FMA", explicit_fma ? 1.0 : 0.0);
-        set(has_sharp, "SHARP", static_cast<double>(sharp));
-        set(has_mip, "HAS_MIP", mip ? 1.0 : 0.0);
-        cd.compute.constantCount = count;
-        cd.compute.constants = constants;
-        return wgpuDeviceCreateComputePipeline(g_device, &cd);
-    };
-    // The mipmap variant of the draw program: most games never use it, and on FXC it would double the start. Built in a thread beside the
-    // plain programs and the game's own start (the browser build has none and does it after them); a batch with a mipmap table waits for
-    // it (pipeline_of).
-    if (g_raster_mip_thread) {
-        if (g_raster_mip_thread->joinable()) g_raster_mip_thread->join();
-        delete g_raster_mip_thread;
-        g_raster_mip_thread = nullptr;
-    }
-    for (int i = kAoDepth; i <= kLuzBloom; ++i) {
-        if (g_pipelines[i]) wgpuComputePipelineRelease(g_pipelines[i]);
-        g_pipelines[i] = nullptr;
-    }
-    rexao::release();
-    luzmap::release();
-    ::ps2::luz::set_renderer_ready(false);
-#ifndef __EMSCRIPTEN__
-    // The bundled wgpu-native shares error scopes on the device. Prewarm before starting the mipmap worker.
-    // REX-LIGHTING integration: warm up by itself when SSAO is already on at start (rex-settings.ini read by the host
-    // before init_graphics, or REX_AO=1 without the window); with it off nothing changes. REX_AO_WARMUP=1|0 forces it.
-    const std::string ao_warmup = os::env("REX_AO_WARMUP");
-    const bool warm_ao = ao_warmup.empty() ? ps2::rexao::get().mode != ps2::rexao::Mode::off || luz::enabled() : ao_warmup == "1";  // (the light uses the same programs)
-    if (warm_ao && !hw::enabled() && !g_bench.configured) {
-        const auto start = std::chrono::steady_clock::now();
-        const std::uint64_t pal_field_plane = 320ull * 128ull * g_scale * g_scale;
-        const bool ready = build_rexao_programs() && rexao::ensure(g_device, pal_field_plane);
-        const auto elapsed = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start);
-        std::fprintf(stderr, "[rexao] startup warmup %s in %.1f ms\n", ready ? "ready" : "unavailable", elapsed.count());
-    }
-#endif
-    g_raster_mip = nullptr;
-    g_raster_mip_ready.store(true, std::memory_order_release);  // nothing to wait for unless the thread below starts
-    // the module is released by whoever finishes last: this function after the plain programs, the thread after its one
-    auto users = std::make_shared<std::atomic<int>>(has_mip ? 2 : 1);
-    const auto release_module = [users, module]() {
-        if (users->fetch_sub(1) == 1) wgpuShaderModuleRelease(module);
-    };
-    const auto build_mip = [make_pipeline, release_module]() {
-        const auto start = std::chrono::steady_clock::now();
-        g_raster_mip = make_pipeline(kRaster, true);
-        std::fprintf(stderr, "[gpu] mipmap draw program %s in %.0f ms\n", g_raster_mip ? "compiled" : "FAILED (levels are ignored)", std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count());
-        release_module();
-    };
-#ifndef __EMSCRIPTEN__
-    if (has_mip) {
-        g_raster_mip_ready.store(false, std::memory_order_release);
-        g_raster_mip_thread = new std::thread(build_mip);
-    }
-#endif
-    for (int i = 0; i < kPipelines; ++i) {
-        if (is_ao(i)) continue;  // ReX Lighting uses its own module
-        g_pipelines[i] = make_pipeline(i, false);
-        if (!g_pipelines[i]) return false;
-    }
-    std::fprintf(stderr, "[gpu] %d shaders compiled in %.0f ms\n", kAoDepth, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - compile_start).count());
-#ifdef __EMSCRIPTEN__
-    if (has_mip) build_mip();  // the browser build has no threads
-#endif
-    release_module();
+    if (!make_programs()) return false;
     ensure_capacity();
     if (hw::enabled() && !g_bench.configured && os::env("PS2_GPU_HW_LIVE") != "0") {  // PS2_GPU_HW=1 without the bench draws the running game's plain shapes on the card
         hw::Context hc{g_device, g_queue, g_vram, g_tables, g_clut, g_scratch, g_cache, g_layout, {}, kUpload, kLoadClut, kRaster, kDecode, kSnapshot, g_scale, nullptr, bytes_of_vram(), kGsShader};
@@ -6154,6 +6180,51 @@ void write_state(const std::vector<std::uint32_t> &vram, std::uint32_t scale, co
     wait_idle();
 }
 
+bool can_set_scale() { return g_mode == Mode::primary && !g_live && !g_bench.configured; }
+
+static void make_blit_group(WGPUBindGroupLayout layout);
+
+// The internal resolution (and the anisotropic filtering) of a running game: its graphics memory is carried over to buffers and programs of the new size.
+bool set_scale(std::uint32_t scale, std::uint32_t aniso) {
+    scale = std::clamp(scale, 1u, 4u);
+    if (scale == g_scale && aniso == g_aniso) return true;
+    if (!can_set_scale()) return false;
+    const auto start = std::chrono::steady_clock::now();
+    std::vector<std::uint32_t> vram, clut;
+    std::uint32_t from = 1;
+    read_state(vram, from, clut);
+    wait_idle();
+    const std::uint32_t from_aniso = g_aniso;
+    const auto remake = [](std::uint32_t to, std::uint32_t filter) {
+        const unsigned errors = g_errors.load();
+        g_scale = to, g_aniso = filter;
+        make_scaled_buffers(g_mode);
+        if (os::env("REX_SCALE_FAIL") == std::to_string(to)) ++g_errors;  // tests: as if the card had no room for it
+        return g_errors.load() == errors && make_programs();  // (a card without room for the buffers answers with an error)
+    };
+    const bool done = remake(scale, aniso);
+    if (!done) std::fprintf(stderr, "[gpu] internal resolution %ux: no room on the card or the programs did not build, back to %ux\n", scale, from), remake(from, from_aniso);
+    rebuild_group();
+    if (g_blit_group) {
+        wgpuBindGroupRelease(g_blit_group);
+        WGPUBindGroupLayout layout = wgpuRenderPipelineGetBindGroupLayout(g_blit, 0);
+        make_blit_group(layout);
+        wgpuBindGroupLayoutRelease(layout);
+    }
+    const std::uint32_t to = g_scale;
+    std::vector<std::uint32_t> fitted(static_cast<std::size_t>(kMemorySize / 4) * to * to);
+    for (std::size_t w = 0; w < kMemorySize / 4; ++w)
+        for (std::uint32_t y = 0; y < to; ++y)
+            for (std::uint32_t x = 0; x < to; ++x) fitted[(w * to + y) * to + x] = vram[(w * from + y * from / to) * from + x * from / to];
+    write_state(fitted, to, clut);
+    std::fprintf(stderr, "[gpu] internal resolution %ux -> %ux, anisotropic %ux in %.0f ms\n", from, to, g_aniso, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count());
+    return done;
+}
+
+void show_last() {
+    if (g_shown.width) present(g_shown, g_shown_regs);
+}
+
 void stats() {
     if (g_mode == Mode::off) return;
     if (g_live) hw::live_stats();
@@ -6200,6 +6271,21 @@ const char *present_mode_name(WGPUPresentMode mode) {
     case WGPUPresentMode_Mailbox: return "Mailbox";
     default: return "?";
     }
+}
+
+static void make_blit_group(WGPUBindGroupLayout layout) {
+    WGPUBindGroupEntry be[2] = {WGPU_BIND_GROUP_ENTRY_INIT, WGPU_BIND_GROUP_ENTRY_INIT};
+    be[0].binding = 0;
+    be[0].buffer = g_scratch;
+    be[0].size = WGPU_WHOLE_SIZE;
+    be[1].binding = 1;
+    be[1].buffer = g_blit_params;
+    be[1].size = sizeof(BlitParams);
+    WGPUBindGroupDescriptor bd = WGPU_BIND_GROUP_DESCRIPTOR_INIT;
+    bd.layout = layout;
+    bd.entryCount = 2;
+    bd.entries = be;
+    g_blit_group = wgpuDeviceCreateBindGroup(g_device, &bd);
 }
 
 bool attach_surface(const SurfaceTarget &target) {
@@ -6324,18 +6410,7 @@ bool attach_surface(const SurfaceTarget &target) {
     wgpuShaderModuleRelease(module);
     wgpuPipelineLayoutRelease(pipeline_layout);
     g_blit_params = make_buffer(sizeof(BlitParams), WGPUBufferUsage_Uniform | WGPUBufferUsage_CopyDst);
-    WGPUBindGroupEntry be[2] = {WGPU_BIND_GROUP_ENTRY_INIT, WGPU_BIND_GROUP_ENTRY_INIT};
-    be[0].binding = 0;
-    be[0].buffer = g_scratch;
-    be[0].size = WGPU_WHOLE_SIZE;
-    be[1].binding = 1;
-    be[1].buffer = g_blit_params;
-    be[1].size = sizeof(BlitParams);
-    WGPUBindGroupDescriptor bd = WGPU_BIND_GROUP_DESCRIPTOR_INIT;
-    bd.layout = layout;
-    bd.entryCount = 2;
-    bd.entries = be;
-    g_blit_group = wgpuDeviceCreateBindGroup(g_device, &bd);
+    make_blit_group(layout);
     wgpuBindGroupLayoutRelease(layout);
     return g_blit != nullptr;
 }
@@ -6482,6 +6557,7 @@ bool consecutive_field(const DisplayRegs &r, const DisplayRegs &field, std::uint
 
 bool present(const DisplaySource &src, const DisplayRegs &regs) {
     if (!g_surface) return false;
+    g_shown = src, g_shown_regs = regs;
     static PresentLog log;
     const double flush0 = log.flush, acquire0 = log.acquire, submit0 = log.submit, present0 = log.present;
     if (log.on) log.mark = PresentLog::Clock::now();

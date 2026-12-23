@@ -36,7 +36,10 @@ void set_renderer_ready(bool ready) { g_ready.store(ready, std::memory_order_rel
 bool renderer_ready() { return g_ready.load(std::memory_order_relaxed); }
 
 bool rt2_env() {
-    static const bool on = [] { const char *e = std::getenv("REX_LUZ_RT2"); return e && std::string_view(e) == "1"; }();
+    static const bool on = [] {
+        const auto is = [](const char *name, std::string_view v) { const char *e = std::getenv(name); return e && v == e; };
+        return !is("REX_LUZ_RT2", "0") && !is("REX_LUZ_RT", "1") && !is("REX_LUZ_DEBUG", "mapa");
+    }();
     return on;
 }
 namespace {

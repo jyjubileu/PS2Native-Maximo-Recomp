@@ -691,8 +691,7 @@ bool bvh_sah() {
     return on;
 }
 bool rt2() {
-    static const bool on = env_is("REX_LUZ_RT2", "1");
-    return on;
+    return ::ps2::luz::rt2_env();
 }
 int rt2_cache() {
     static const int m = env_is("REX_LUZ_RT2_CACHE", "0") ? 0 : env_is("REX_LUZ_RT2_CACHE", "only") ? 2 : 1;

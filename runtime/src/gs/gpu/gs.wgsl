@@ -809,6 +809,10 @@ fn tap32(s: Setup, page: u32, n: u32, k: u32) -> u32 {
 // colour is the texel's own and the edges stay smooth. A sprite that copies an upscaled picture one to one gets closer to the
 // picture's own samples too (plain bilinear blends each with the same sample of the neighbouring pixel).
 override SHARP: u32 = 0u;
+// Anisotropic filtering (PS2_ANISO, F1): the most samples a textured 3D triangle takes along the direction its texture is squeezed in, 1 = off (the
+// console's own single sample). `aniso_step` is that direction for the current pixel, in texels of level 0 from one sample of the picture to the next.
+override ANISO: u32 = 1u;
+var<private> aniso_step: vec2<f32> = vec2<f32>(0.0);
 var<private> sharp_sprite: bool = false;
 var<private> upscaled_source: bool = false;
 
@@ -1160,7 +1164,30 @@ fn plot(s: Setup, x: i32, y: i32, k: u32, at: Attr) {
                     lv = nv * f32(1u << l.th);
                 }
             }
-            let c = sample(l, lu, lv, k);
+            var taps = 1u;
+            var span = vec2<f32>(0.0);
+            if (ANISO > 1u) {
+                span = aniso_step / f32(1u << n);
+                let texels = length(span) * f32(1u << select(0u, (l.dec >> 28u) & 7u, l.dec != 0xFFFFFFFFu));
+                taps = u32(clamp(ceil(texels), 1.0, f32(ANISO)));
+            }
+            var c = 0u;
+            var sum = vec4<f32>(0.0);
+            var solid = 0.0;
+            for (var j = 0u; j < taps; j = j + 1u) {
+                let o = (f32(j) + 0.5) / f32(taps) - 0.5;
+                c = sample(l, lu + span.x * o, lv + span.y * o, k);
+                if (taps > 1u) {
+                    let e = unpack4(c);
+                    let w = select(1.0, 0.001, e.a == 0.0);  // a see-through texel's colour (often black) stays out of the edge of a leaf
+                    sum = sum + vec4<f32>(e.rgb * w, e.a);
+                    solid = solid + w;
+                }
+            }
+            if (taps > 1u) {
+                let e = vec4<u32>(clamp(vec4<f32>(sum.rgb / solid, sum.a / f32(taps)) + vec4<f32>(0.5), vec4<f32>(0.0), vec4<f32>(255.0)));
+                c = e.x | (e.y << 8u) | (e.z << 16u) | (e.w << 24u);
+            }
             if (i == 0u) {
                 t = c;
             } else {
@@ -1366,6 +1393,7 @@ fn edge_in(w: f32, inclusive: u32) -> bool {
 
 fn shade_at(p: u32, s: Setup, x: i32, y: i32, k: u32, px: f32, py: f32) {
     rt_copy = false;
+    aniso_step = vec2<f32>(0.0);
     // word 1: the kind of shape in the low byte, bit 8 when the texture is an upscaled picture the GS drew (gpu.cpp, kUpscaledSource)
     let kind = data[p + 1u] & 0xFFu;
     upscaled_source = (data[p + 1u] & 0x100u) != 0u;
@@ -1437,6 +1465,16 @@ fn shade_at(p: u32, s: Setup, x: i32, y: i32, k: u32, px: f32, py: f32) {
             let t2 = vertex_tex(p, 2u);
             var t = weighted4(t0, t1, t2, w0, w1, w2);
             t.w = bary1(t0.w, t1.w, t2.w, w1, w2);
+            if (ANISO > 1u && has(s, F_TME) && !has(s, F_FST) && has(s, F_BILINEAR) && !upscaled_source && t.z != 0.0) {
+                let d1 = t1.xyz - t0.xyz;
+                let d2 = t2.xyz - t0.xyz;
+                let across = (d1 * (y2 - y0) + d2 * (y0 - y1)) * (inv / f32(SCALE));
+                let down = (d1 * (x0 - x2) + d2 * (x1 - x0)) * (inv / f32(SCALE));
+                let size = vec2<f32>(f32(1u << s.tw), f32(1u << s.th)) / t.z;
+                let du = (across.xy - t.xy / t.z * across.z) * size;
+                let dv = (down.xy - t.xy / t.z * down.z) * size;
+                aniso_step = select(dv, du, dot(du, du) > dot(dv, dv));
+            }
             at = Attr(c.x, c.y, c.z, c.w, t.x, t.y, t.z, t.w, z_at(p, sum2(fat(p + 25u), fat(p + 26u), w1, w2)));
         }
         case 1u {

@@ -34,6 +34,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <bit>
 #include <chrono>
 #include <cmath>
 #include <filesystem>
@@ -42,6 +43,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <sstream>
 #include <string>
 #include <thread>
 #include <vector>
@@ -63,6 +65,8 @@
 #ifdef PS2_GPU
 #include "../runtime/src/gs/gpu/overlay.hpp"  // the quick menu's panel in the WebGPU present pass
 #endif
+
+void while_window_answers(const std::function<void()> &work);
 
 namespace {
 
@@ -264,8 +268,8 @@ Uint32 g_menu_opened_ticks = 0;
 bool g_focus_suspended = false;
 int g_stick_step[2] = {};  // the left stick moving the highlight: -1 up, 1 down, 0 near the middle
 // Video options latched before GS initialization.
-int g_scale_now = 1;
-bool g_scale_locked = false, g_sharp_locked = false, g_renderer_locked = false, g_sync_locked = false;
+int g_scale_now = 1, g_aniso_now = 1;
+bool g_scale_locked = false, g_aniso_locked = false, g_sharp_locked = false, g_renderer_locked = false, g_sync_locked = false;
 bool g_reset_fps_sample = false;
 std::string g_fps_text;
 // A short note drawn over the picture for a moment after the menu is closed ("Saved", "Loaded"): the menu asked for a quick save or load
@@ -862,8 +866,9 @@ void mouse_stick_value(std::uint8_t &x, std::uint8_t &y) {
         if (std::abs(d) > 2.0) d += std::copysign(g_keys.mouse_deadzone * 127.0, d);
         return static_cast<std::uint8_t>(std::clamp(128.0 + d, 0.0, 255.0));
     };
-    x = level(g_keys.mouse_invert & 1 ? -g_mouse_vx : g_mouse_vx);
-    y = level(g_keys.mouse_invert & 2 ? -g_mouse_vy : g_mouse_vy);
+    const bool camera = g_keys.mouse_stick == 2;  // the F1 inversion is the camera's, not the walk's
+    x = level(((g_keys.mouse_invert & 1) != 0) != (camera && g_settings.mouse_invert[0]) ? -g_mouse_vx : g_mouse_vx);
+    y = level(((g_keys.mouse_invert & 2) != 0) != (camera && g_settings.mouse_invert[1]) ? -g_mouse_vy : g_mouse_vy);
 }
 
 // the keyboard and the mouse as the first controller
@@ -1103,6 +1108,15 @@ bool gpu_choices() {
 #endif
 }
 
+// the internal resolution can change without closing the game
+bool scale_live() {  // the internal resolution and the anisotropic filtering change without a restart
+#ifdef PS2_GPU
+    return g_gpu_present && ps2::gs::gpu::can_set_scale();
+#else
+    return false;
+#endif
+}
+
 bool immediate_present_available() {
 #ifdef PS2_GPU
     return ps2::gs::gpu::supports_immediate_present();
@@ -1210,6 +1224,30 @@ void apply_aspect() {
     SDL_SetWindowPosition(g_window, x + (w - nw) / 2, y);
 }
 
+void menu_paint(bool show_again = true);
+void menu_show_again();
+
+// Changes the internal resolution of the running game, on the window thread between two pictures. False: the card had no room and it stays as it was.
+bool change_scale(int scale, int aniso) {
+#ifdef PS2_GPU
+    if (scale == g_scale_now && aniso == g_aniso_now) return true;
+    g_key_note = tr("Aplicando as opções de imagem...");
+    if (g_menu.is_open()) {
+        menu_paint();
+        menu_show_again();
+    }
+    bool done = false;
+    while_window_answers([&] { done = ps2::gs::gpu::set_scale(static_cast<std::uint32_t>(scale), static_cast<std::uint32_t>(aniso)); });
+    ps2::gs::gpu::show_last();
+    if (done) g_scale_now = scale, g_aniso_now = aniso;
+    g_key_note.clear();
+    return done;
+#else
+    (void)scale, (void)aniso;
+    return false;
+#endif
+}
+
 bool apply_preferences() {
     const bool old_fullscreen = fullscreen();
     const auto old_weapon_switch = g_settings.pad.weapon_switch;
@@ -1233,6 +1271,14 @@ bool apply_preferences() {
     // Clear the old pad sample while F1 still holds the game.
     if (old_weapon_switch != g_settings.pad.weapon_switch) poll_port(0);
     if (!g_settings.fps) g_fps_text.clear();
+    if (scale_live() && !change_scale(g_scale_locked ? g_scale_now : internal_scale(g_settings), g_aniso_locked ? g_aniso_now : g_settings.anisotropic)) {  // last: the programs are built for the lighting chosen above
+        g_draft = g_settings;
+        if (!g_scale_locked) g_draft.scale = g_scale_now;
+        if (!g_aniso_locked) g_draft.anisotropic = g_aniso_now;
+        save_preferences(g_draft);
+        g_key_note = tr("Sem memória na placa de vídeo para essa resolução.");
+        return false;
+    }
     return true;
 }
 
@@ -1310,12 +1356,13 @@ quickmenu::View menu_view(int w, int h) {
         const bool change_renderer = false;
 #endif
         const auto scale = g_scale_locked ? g_scale_now : internal_scale(g_draft);
+        const int aniso = g_aniso_locked ? g_aniso_now : g_draft.anisotropic;
         v.rows = {
             {Command::renderer, tr("Renderizador"),
              change_renderer ? kRendererLabels[static_cast<int>(g_draft.renderer)] : renderer_name(),
              change_renderer ? tr("Reinicie para aplicar o renderizador escolhido.") : tr("Renderizador definido na inicialização."), true, change_renderer},
-            {Command::scale, tr("Resolução interna"), std::to_string(gpu ? scale : 1) + "x",
-             !gpu ? tr("A renderização CPU usa 1x.") : g_scale_locked ? tr("Controlada por PS2_SCALE.") : tr("Reinicie para aplicar a escala interna."),
+            {Command::scale, tr("Resolução interna"), std::to_string(640 * (gpu ? scale : 1)) + " x " + std::to_string(448 * (gpu ? scale : 1)),
+             !gpu ? tr("A renderização CPU usa 640 x 448.") : g_scale_locked ? tr("Controlada por PS2_SCALE.") : scale_live() ? tr("Aplica ao sair do menu; a imagem para alguns segundos.") : tr("Reinicie para aplicar a escala interna."),
              true, gpu && !g_scale_locked},
             {Command::fullscreen, tr("Modo da janela"), g_draft.fullscreen ? tr("Tela cheia") : tr("Janela"),
              tr("Aplicação imediata. F11 alterna o modo da sessão."), true},
@@ -1325,6 +1372,9 @@ quickmenu::View menu_view(int w, int h) {
              true, gpu && !g_sync_locked},
             {Command::look, tr("Apresentação"), kLooks[g_look_forced ? g_look : picture_look(g_draft)],
              g_look_forced ? tr("Controlada por PS2_LOOK.") : tr("Ajusta a ampliação da imagem. Atalho F2."), true, !g_look_forced},
+            {Command::anisotropic, tr("Filtro anisotrópico"), aniso > 1 ? std::to_string(aniso) + "x" : tr("Desligado"),
+             g_aniso_locked ? tr("Controlado por PS2_ANISO.") : scale_live() ? tr("Chão e paredes vistos de longe ficam mais nítidos. Aplica ao sair do menu.") : tr("Chão e paredes vistos de longe ficam mais nítidos. Requer reiniciar."),
+             true, gpu && !g_aniso_locked},
             {Command::sharp_2d, tr("Filtro de texto e arte 2D"),
              kFilters[g_sharp_locked ? std::clamp(std::atoi(ps2::os::env("PS2_SHARP_2D").c_str()), 0, 2) : art_filter(g_draft)],
              g_sharp_locked ? tr("Controlado por PS2_SHARP_2D.") : tr("Filtro GPU de arte 2D ampliada. Requer reiniciar."), true, gpu && !g_sharp_locked},
@@ -1410,24 +1460,20 @@ quickmenu::View menu_view(int w, int h) {
         }
         break;
     }
-    case Tab::controls:
+    case Tab::controls: {
+        const auto flag = [](bool on) { return on ? tr("Ligado") : tr("Desligado"); };
         if (g_controls_page == ControlsPage::keyboard) {
+            const char *const mouse[] = {tr("Inverter câmera do mouse: X"), tr("Inverter câmera do mouse: Y")};
+            for (int axis = 0; axis < 2; ++axis)
+                v.rows.push_back({Command::mouse_invert, mouse[axis], flag(g_draft.mouse_invert[axis]),
+                                  tr("Troca o sentido do mouse na câmera Moderna."), true, true, axis});
             const auto keys = rexsettings::keyboard(g_draft, g_legacy_keys);
             for (int a = 0; a < keymap::kChangeableCount; ++a)
                 v.rows.push_back({Command::key_edit, keymap::action_label(a), keymap::keys_text(keys, a), tr("Escolha para remapear."), false, true, a});
-            v.rows.push_back({Command::reset_keys, tr("Restaurar teclado"), "", tr("Recupera as teclas padrão. Use Aplicar para salvar.")});
+            v.rows.push_back({Command::reset_keys, tr("Restaurar teclado e mouse"), "", tr("Recupera as teclas padrão. Use Aplicar para salvar.")});
         } else if (g_controls_page == ControlsPage::gamepad) {
-            const bool connected = g_pads[0] || g_pads[1];
-            for (int bit = 0; bit < rexsettings::kPadButtons; ++bit)
-                v.rows.push_back({Command::pad_edit, tr(rexsettings::ps2_button_label(bit)), rexsettings::pad_input_name(g_draft.pad.buttons[bit]),
-                                  connected ? tr("Escolha e pressione o botão físico.") : tr("Conecte um gamepad para remapear."), false, connected, bit});
-            v.rows.push_back({Command::reset_pad, tr("Restaurar gamepad"), "", tr("Recupera o mapeamento e ajustes padrão.")});
-        } else {
             const char *invert[] = {tr("Inverter X esquerdo"), tr("Inverter Y esquerdo"), tr("Inverter X direito"), tr("Inverter Y direito")};
-            const auto flag = [](bool on) { return on ? tr("Ligado") : tr("Desligado"); };
             v.rows = {
-                {Command::keyboard, tr("Teclado e mouse"), tr("Configurar"), tr("Altere as teclas dos botões e direções do PS2.")},
-                {Command::gamepad, tr("Botões do gamepad"), tr("Configurar"), tr("O mapeamento vale para os dois controles do perfil.")},
                 {Command::deadzone, tr("Zona morta"), std::to_string(g_draft.pad.deadzone) + "%", tr("Ignora pequenas deflexões perto do centro."), true},
                 {Command::sensitivity, tr("Sensibilidade geral"), std::to_string(g_draft.pad.sensitivity) + "%",
                  tr("Ajusta os analógicos sem ganho próprio."), true},
@@ -1451,8 +1497,18 @@ quickmenu::View menu_view(int w, int h) {
             for (int axis = 0; axis < 4; ++axis)
                 v.rows.push_back({Command::invert, invert[axis], flag(g_draft.pad.invert[axis]), tr("Inverte o eixo indicado."), true, true, axis});
             v.rows.push_back({Command::rumble, tr("Vibração"), flag(g_draft.pad.rumble), tr("Envia vibração a controles compatíveis com SDL."), true});
-            v.rows.push_back({Command::camera_mode, tr("Câmera"), g_draft.camera_mode == rexsettings::CameraMode::modern ? tr("Moderna") : tr("Clássica"),
-                              tr("Moderna: o analógico direito e o mouse giram a câmera. Aplicação imediata."), true});
+            const bool connected = g_pads[0] || g_pads[1];
+            for (int bit = 0; bit < rexsettings::kPadButtons; ++bit)
+                v.rows.push_back({Command::pad_edit, tr(rexsettings::ps2_button_label(bit)), rexsettings::pad_input_name(g_draft.pad.buttons[bit]),
+                                  connected ? tr("Escolha e pressione o botão físico.") : tr("Conecte um gamepad para remapear."), false, connected, bit});
+            v.rows.push_back({Command::reset_pad, tr("Restaurar gamepad"), "", tr("Recupera o mapeamento e ajustes padrão.")});
+        } else {
+            v.rows = {
+                {Command::gamepad, tr("Controle"), tr("Configurar"), tr("Botões, analógicos, troca de armas e vibração.")},
+                {Command::keyboard, tr("Teclado e mouse"), tr("Configurar"), tr("Teclas do jogo e sentido da câmera no mouse.")},
+                {Command::camera_mode, tr("Câmera"), g_draft.camera_mode == rexsettings::CameraMode::modern ? tr("Moderna") : tr("Clássica"),
+                 tr("Moderna: o analógico direito e o mouse giram a câmera. Aplicação imediata."), true},
+            };
             for (int port = 0; port < 2; ++port) {
                 auto *pad = g_pads[port];
                 v.rows.push_back({Command::none, tr("Controle ") + std::to_string(port + 1),
@@ -1462,6 +1518,7 @@ quickmenu::View menu_view(int w, int h) {
             }
         }
         break;
+    }
     case Tab::system:
         v.rows = {
             {Command::resume, tr("Voltar ao jogo"), "F1", tr("Fecha o menu e continua a execução.")},
@@ -1479,7 +1536,7 @@ quickmenu::View menu_view(int w, int h) {
 }
 
 // Makes the panel (the menu, or the note after it) for the window's size and hands it to the one who draws (or takes it away).
-void menu_paint(bool show_again = true) {
+void menu_paint(bool show_again) {
     if (show_again) g_menu_redraw = true;
     g_painted_wheel = g_weapon_wheel.view();
     g_overlay_on = g_menu.is_open() || g_painted_wheel.open || !g_note_text.empty() || (g_settings.fps && !g_fps_text.empty());
@@ -1709,6 +1766,12 @@ void menu_command(quickmenu::Selection choice) {
     case Command::scale:
         g_draft.scale = (internal_scale(g_draft) - 1 + step + 4) % 4 + 1;
         break;
+    case Command::anisotropic: {
+        int at = std::countr_zero(static_cast<unsigned>(g_draft.anisotropic));  // 1, 2, 4, 8, 16
+        at = (at + step + 5) % 5;
+        g_draft.anisotropic = 1 << at;
+        break;
+    }
     case Command::sharp_2d:
         g_draft.sharp_2d = (art_filter(g_draft) + step + 3) % 3;
         break;
@@ -1775,7 +1838,7 @@ void menu_command(quickmenu::Selection choice) {
         g_draft.ao_radius = d.radius;
         g_draft.ao_debug = d.debug;
         g_draft.ao_temporal = d.temporal;
-        g_draft.dyn_light = g_draft.bloom = g_draft.color_grade = false;
+        g_draft.dyn_light = false, g_draft.bloom = g_draft.color_grade = true;
         g_key_note = tr("Padrões da iluminação selecionados. Use Aplicar para salvar.");
         break;
     }
@@ -1810,10 +1873,12 @@ void menu_command(quickmenu::Selection choice) {
         g_draft.pad.sensitivity = std::clamp(g_draft.pad.sensitivity + 10 * step, 50, 150);
         break;
     case Command::invert: g_draft.pad.invert[choice.index] = !g_draft.pad.invert[choice.index]; break;
+    case Command::mouse_invert: g_draft.mouse_invert[choice.index] = !g_draft.mouse_invert[choice.index]; break;
     case Command::rumble: g_draft.pad.rumble = !g_draft.pad.rumble; break;
     case Command::reset_keys:
         g_draft.default_keys = true;
         g_draft.keys = {};
+        g_draft.mouse_invert = {};
         g_key_note = tr("Teclado padrão selecionado. Use Aplicar para salvar.");
         break;
     case Command::reset_pad:
@@ -2302,7 +2367,7 @@ void poll() {
             g_mouse_sum_y += e.motion.yrel;
         }
         if (e.type == SDL_MOUSEMOTION && !g_keys.mouse_stick && SDL_GetRelativeMouseMode() == SDL_TRUE && !g_menu_pointer && !g_menu.is_open())
-            maximo::camera::mouse_motion(e.motion.xrel, e.motion.yrel);  // dropped by the hook when the camera is classic or a game menu is up
+            maximo::camera::mouse_motion(g_settings.mouse_invert[0] ? -e.motion.xrel : e.motion.xrel, g_settings.mouse_invert[1] ? -e.motion.yrel : e.motion.yrel);  // dropped by the hook when the camera is classic or a game menu is up
         if (e.type == SDL_MOUSEWHEEL) {
             // a turn of the wheel is a press of about a tenth of a second, which the game sees for a few frames
             (e.wheel.y > 0 ? g_wheel_up_until : g_wheel_down_until) = SDL_GetTicks() + 100;
@@ -2876,6 +2941,7 @@ bool open_window(bool fullscreen) {
     load_keys();
     g_renderer_locked = !ps2::os::env("PS2_GS").empty() || !ps2::os::env("PS2_GPU_BACKEND").empty();
     g_scale_locked = !ps2::os::env("PS2_SCALE").empty();
+    g_aniso_locked = !ps2::os::env("PS2_ANISO").empty();
     g_sharp_locked = !ps2::os::env("PS2_SHARP_2D").empty();
     g_sync_locked = !ps2::os::env("PS2_PRESENT_MODE").empty();
     if (!g_renderer_locked) {
@@ -2887,6 +2953,8 @@ bool open_window(bool fullscreen) {
     if (!g_scale_locked && (g_settings.scale || g_keys.scale)) ps2::os::set_env("PS2_SCALE", std::to_string(internal_scale(g_settings)));
     if (!g_sharp_locked && (g_settings.sharp_2d >= 0 || g_keys.sharp_2d >= 0)) ps2::os::set_env("PS2_SHARP_2D", std::to_string(art_filter(g_settings)));
     if (!g_sync_locked && g_settings.sync != Sync::automatic) ps2::os::set_env("PS2_PRESENT_MODE", rexsettings::sync_word(g_settings.sync));
+    if (!g_aniso_locked) ps2::os::set_env("PS2_ANISO", std::to_string(g_settings.anisotropic));
+    g_aniso_now = static_cast<int>(std::bit_floor(static_cast<unsigned>(std::clamp(std::atoi(ps2::os::env("PS2_ANISO").c_str()), 1, 16))));
     g_scale_now = std::clamp(std::atoi(ps2::os::env("PS2_SCALE").c_str()), 1, 4);
     // The 'pace' line of keys.ini is read by the existing runtime pacing.
     if (!g_keys.pace.empty() && ps2::os::env("PS2_PACE").empty()) {
@@ -3145,7 +3213,20 @@ int run_window(const std::function<int()> &emulate) {
         ps2::wake_render_thread();
     });
     const std::function<void(const std::uint32_t *, std::uint32_t, std::uint32_t)> copy = show_pixels, none;
+    // REX_SCALE_AT=<frame>,<scale>[x<anisotropic>][,<frame>,<scale>...]: the F1 change of internal resolution (and filter) without the menu (tests)
+    std::vector<std::array<int, 3>> scale_at;
+    for (std::stringstream list(ps2::os::env("REX_SCALE_AT")); list.good();) {
+        std::string item;
+        std::getline(list, item, ',');
+        int frame = std::atoi(item.c_str()), scale = 0, aniso = 0;
+        std::getline(list, item, ',');
+        if (std::sscanf(item.c_str(), "%dx%d", &scale, &aniso) >= 1) scale_at.push_back({frame, scale, aniso});
+    }
     while (!done.load()) {
+        if (!scale_at.empty() && static_cast<int>(ps2::frames_run()) >= scale_at[0][0]) {
+            change_scale(std::clamp(scale_at[0][1], 1, 4), scale_at[0][2] ? scale_at[0][2] : g_aniso_now);
+            scale_at.erase(scale_at.begin());
+        }
         if (ps2::hitch::on()) {  // PS2_HITCH_LOG=<ms>: the window's own event handling
             const auto p0 = WaitLog::Clock::now();
             poll();

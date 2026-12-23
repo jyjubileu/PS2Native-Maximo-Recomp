@@ -262,6 +262,11 @@ int settings_test(const std::string &path) {
         check(rexsettings::load(tex_path).texture_pack, "texture_pack = on is read");
         auto tex = rexsettings::load(tex_path);
         check(rexsettings::save(tex_path, tex, why) && rexsettings::load(tex_path).texture_pack, "texture_pack survives saving and loading");
+        std::ofstream(ps2::os::path(tex_path)) << "anisotropic = 8\n";
+        tex = rexsettings::load(tex_path);
+        check(tex.anisotropic == 8 && rexsettings::save(tex_path, tex, why) && rexsettings::load(tex_path).anisotropic == 8, "anisotropic = 8 survives saving and loading");
+        std::ofstream(ps2::os::path(tex_path)) << "anisotropic = 3\n";
+        check(rexsettings::load(tex_path).anisotropic == 1, "an anisotropic that is no power of two falls back to off");
         std::ofstream(ps2::os::path(tex_path)) << "texture_pack = banana\n";
         check(!rexsettings::load(tex_path).texture_pack, "an unknown texture_pack falls back to off");
     }
@@ -300,6 +305,10 @@ int settings_test(const std::string &path) {
             cam.camera_mode = mode;
             check(rexsettings::save(cam_path, cam, why) && rexsettings::load(cam_path).camera_mode == mode, "camera_mode survives saving and loading");
         }
+        for (const std::array<bool, 2> invert : {std::array{true, false}, std::array{false, true}, std::array{false, false}}) {
+            cam.mouse_invert = invert;
+            check(rexsettings::save(cam_path, cam, why) && rexsettings::load(cam_path).mouse_invert == invert, "the mouse inversion survives saving and loading");
+        }
         std::ofstream(ps2::os::path(cam_path)) << "camera_mode = modern\n";
         check(rexsettings::load(cam_path).camera_mode == CameraMode::modern, "camera_mode = modern is read");
         std::ofstream(ps2::os::path(cam_path)) << "camera_mode = banana\n";
@@ -327,11 +336,11 @@ int settings_test(const std::string &path) {
         check(!none.dyn_light, "a profile without a choice leaves the dynamic light off");
         ao.dyn_light = true;
         check(rexsettings::save(ao_path, ao, why) && rexsettings::load(ao_path).dyn_light, "dyn_light = on survives saving and loading");
-        check(!none.bloom && !none.color_grade, "a profile without a choice leaves the bloom and the colour grading off");
-        ao.bloom = true;
-        check(rexsettings::save(ao_path, ao, why) && rexsettings::load(ao_path).bloom && !rexsettings::load(ao_path).color_grade, "bloom = on survives saving and loading, alone");
-        ao.color_grade = true;
-        check(rexsettings::save(ao_path, ao, why) && rexsettings::load(ao_path).color_grade, "color_grade = on survives saving and loading");
+        check(!none.dyn_light && none.bloom && none.color_grade, "a profile without a choice leaves the light off, its bloom and colour grading ready");
+        ao.bloom = false;
+        check(rexsettings::save(ao_path, ao, why) && !rexsettings::load(ao_path).bloom && rexsettings::load(ao_path).color_grade, "bloom = off survives saving and loading, alone");
+        ao.color_grade = false;
+        check(rexsettings::save(ao_path, ao, why) && !rexsettings::load(ao_path).color_grade, "color_grade = off survives saving and loading");
         ao.ao_temporal = false;
         check(rexsettings::save(ao_path, ao, why) && !rexsettings::load(ao_path).ao_temporal, "ao_temporal = off survives saving and loading");
         std::ofstream(ps2::os::path(ao_path)) << "ao_mode = hbao\nao_intensity = 900\n";
@@ -401,14 +410,17 @@ int settings_test(const std::string &path) {
 
     send_key(SDL_SCANCODE_F1);
     send_key(SDL_SCANCODE_TAB);
-    send_key(SDL_SCANCODE_DOWN);
-    send_key(SDL_SCANCODE_DOWN);
+    send_key(SDL_SCANCODE_RETURN);  // controller page
     send_key(SDL_SCANCODE_RIGHT);  // dead zone
     send_key(SDL_SCANCODE_F1);
     check(!rexsettings::load(ini).pad.deadzone, "F1 cancels an unapplied edit");
     send_key(SDL_SCANCODE_F1);
     send_key(SDL_SCANCODE_TAB);
-    send_key(SDL_SCANCODE_RETURN);  // keyboard page
+    send_key(SDL_SCANCODE_DOWN);
+    send_key(SDL_SCANCODE_RETURN);  // keyboard and mouse page
+    send_key(SDL_SCANCODE_DOWN);
+    send_key(SDL_SCANCODE_RIGHT);   // invert the mouse's Y
+    send_key(SDL_SCANCODE_DOWN);
     send_key(SDL_SCANCODE_RETURN);  // D-pad up
     send_key(SDL_SCANCODE_F2);      // reserved, capture continues
     send_key(SDL_SCANCODE_P);       // partner action Cross in the custom layout
@@ -418,12 +430,12 @@ int settings_test(const std::string &path) {
     const auto keys = rexsettings::keyboard(after_keys, base);
     check(keys.inputs[keymap::DpadUp] == std::vector<int>{SDL_SCANCODE_P} &&
           keys.inputs[keymap::Cross] == std::vector<int>{SDL_SCANCODE_UP}, "keyboard tab captures and swaps conflicting keys");
+    check(!after_keys.mouse_invert[0] && after_keys.mouse_invert[1], "the keyboard and mouse page inverts the mouse camera");
 
     send_key(SDL_SCANCODE_F1);
     tap(SDL_CONTROLLER_BUTTON_RIGHTSHOULDER);  // Controls
-    tap(SDL_CONTROLLER_BUTTON_DPAD_DOWN);      // Gamepad
-    tap(SDL_CONTROLLER_BUTTON_A);
-    for (int i = 0; i < 14; ++i) tap(SDL_CONTROLLER_BUTTON_DPAD_DOWN);
+    tap(SDL_CONTROLLER_BUTTON_A);              // Controller
+    for (int i = 0; i < 21; ++i) tap(SDL_CONTROLLER_BUTTON_DPAD_DOWN);
     tap(SDL_CONTROLLER_BUTTON_A);  // capture Cross
     tap(SDL_CONTROLLER_BUTTON_B);  // physical B moves to Cross, physical A moves to Circle
     tap(SDL_CONTROLLER_BUTTON_Y);  // Apply
@@ -436,7 +448,7 @@ int settings_test(const std::string &path) {
 
     send_key(SDL_SCANCODE_F1);
     send_key(SDL_SCANCODE_TAB);
-    for (int i = 0; i < 2; ++i) send_key(SDL_SCANCODE_DOWN);
+    send_key(SDL_SCANCODE_RETURN);  // Controller
     send_key(SDL_SCANCODE_RIGHT);  // 5% dead zone
     send_key(SDL_SCANCODE_DOWN);
     send_key(SDL_SCANCODE_RIGHT);  // 110% sensitivity
@@ -475,7 +487,7 @@ int settings_test(const std::string &path) {
     check(restored.default_keys && !restored.keys[keymap::DpadUp] && restored.pad.buttons[14] == SDL_CONTROLLER_BUTTON_A &&
           restored.pad.deadzone == 0 && restored.pad.rumble && restored.scale == 1, "Defaults and Apply restore both control layouts and video");
     send_key(SDL_SCANCODE_F1);
-    for (int i = 0; i < 7; ++i) send_key(SDL_SCANCODE_DOWN);
+    for (int i = 0; i < 8; ++i) send_key(SDL_SCANCODE_DOWN);
     send_key(SDL_SCANCODE_RIGHT);  // current field
     send_key(SDL_SCANCODE_RETURN, KMOD_CTRL);
     check(rexsettings::load(ini).current_field && (ps2::video_options() & ps2::kVideoCurrentField),
@@ -516,17 +528,17 @@ int settings_test(const std::string &path) {
     std::ifstream file(ps2::os::path(legacy));
     check(std::string(std::istreambuf_iterator<char>(file), {}) == legacy_text, "legacy keys.ini remains unchanged");
 
-    // The unified build (a place-3 patch is loaded): the F1 menu changes the shape. Row 14 of Graphics is "Proporção" (navigation by index).
+    // The unified build (a place-3 patch is loaded): the F1 menu changes the shape. Row 15 of Graphics is "Proporção" (navigation by index).
     check(!ps2::aspect_switchable(), "without place-2/3 patches the shape cannot be switched");
     ps2::g_options.patches.push_back({3, 4, 0x313854u, (std::uint64_t{0x3F100000u} << 32) | 0x3F800000u});
     check(ps2::aspect_switchable(), "a place-3 patch makes the build switchable");
     send_key(SDL_SCANCODE_F1);
-    for (int i = 0; i < 14; ++i) send_key(SDL_SCANCODE_DOWN);
+    for (int i = 0; i < 15; ++i) send_key(SDL_SCANCODE_DOWN);
     send_key(SDL_SCANCODE_RIGHT);  // 16:9 in the draft
     send_key(SDL_SCANCODE_F1);     // cancel
     check(rexsettings::load(ini).aspect == -1 && ps2::aspect_requested() < 0, "F1 discards an unapplied shape choice");
     send_key(SDL_SCANCODE_F1);
-    for (int i = 0; i < 14; ++i) send_key(SDL_SCANCODE_DOWN);
+    for (int i = 0; i < 15; ++i) send_key(SDL_SCANCODE_DOWN);
     send_key(SDL_SCANCODE_RIGHT);
     send_key(SDL_SCANCODE_RETURN, KMOD_CTRL);  // Apply
     check(rexsettings::load(ini).aspect == 1 && ps2::aspect_requested() == 1, "Apply saves aspect = 16:9 and asks for the change");

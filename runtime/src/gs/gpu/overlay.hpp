@@ -17,6 +17,11 @@ bool set_menu_art(const std::string &png_path);
 // The last picture of the game once more, with the picture look of now and the overlay: for a game that waits (the menu is open) and
 // sends no new pictures. False when there is no window surface or no picture yet.
 bool present_again();
+// The internal resolution of the running game (gpu.hpp). set_scale may run on another thread while the drawing one waits; show_last then
+// shows the last picture out of the new memory.
+bool can_set_scale();
+bool set_scale(std::uint32_t scale, std::uint32_t aniso);
+void show_last();
 
 const char *active_renderer();  // Actual GS backend, including software fallback.
 const char *active_present_mode();  // nullptr when no WebGPU surface is attached.

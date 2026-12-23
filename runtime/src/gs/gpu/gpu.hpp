@@ -53,6 +53,8 @@ bool finish_download(std::uint32_t serial);
 void read_state(std::vector<std::uint32_t> &vram, std::uint32_t &scale, std::vector<std::uint32_t> &clut);
 void write_state(const std::vector<std::uint32_t> &vram, std::uint32_t scale, const std::vector<std::uint32_t> &clut);
 void reset_display_history();
+// The internal resolution (1 to 4) and the anisotropic filtering (1 = off, 2, 4, 8 or 16) of a running game, on the thread that draws; takes seconds (the programs are built again). False: it stays as it was.
+bool set_scale(std::uint32_t scale, std::uint32_t aniso);
 bool display(const DisplaySource &src, std::vector<std::uint32_t> &rgba, std::uint32_t &width, std::uint32_t &height);
 bool display_async(const DisplaySource &src, std::vector<std::uint32_t> &rgba, std::uint32_t &width, std::uint32_t &height);
 bool attach_surface(const SurfaceTarget &target);

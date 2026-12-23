@@ -278,7 +278,7 @@ void run_chain(int ch) {
             g_mfifo_waiting = true;
             return;
         }
-        if (ch == 1 && luz::rt2_env()) send_layer(c.tadr);
+        if (ch == 1 && luz::rt2_env() && luz::enabled()) send_layer(c.tadr);
         const std::uint8_t *tagp = source(c.tadr);
         std::uint64_t tag;
         std::memcpy(&tag, tagp, 8);

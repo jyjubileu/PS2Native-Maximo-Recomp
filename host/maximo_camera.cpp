@@ -138,8 +138,7 @@ static bool g_scripted = false;  // the last RenderWorld was a cut scene's
 bool skip_player_shadow(std::uint32_t volume) {
     if (!ps2::luz::enabled() || !ps2::luz::renderer_ready()) return false;
     // LUZ-RT2 round 2: the rays shadow every caster drawn in the scene (enemies, projectiles), so every volume of PShadowBuffer::Render is skipped
-    static const bool rt2 = [] { const char *e = std::getenv("REX_LUZ_RT2"); return e && e[0] == '1' && !e[1]; }();
-    if (rt2) return volume != 0;
+    if (ps2::luz::rt2_env()) return volume != 0;
     // [0x32BFAC] = Player, +212 = its Shadow, +12 = the shadow's volume (DL02); 0 for anything outside RAM
     const auto word = [](std::uint32_t a) { return a && !(a & 3u) && a <= ps2::kRamSize - 4u ? ps2::ld32(a) : 0u; };
     const std::uint32_t player = word(0x0032BFAC);
@@ -148,7 +147,10 @@ bool skip_player_shadow(std::uint32_t volume) {
 }
 
 void note_layer(std::uint32_t site, std::uint32_t engine) {
-    if (!ps2::luz::rt2_env()) return;
+    if (!ps2::luz::rt2_env() || !ps2::luz::enabled()) {
+        ps2::luz::set_cut_camera(nullptr);  // (the light may go off in the middle of a cut scene)
+        return;
+    }
     // [0x0049F000] = the frame's display list (0x00181DB0): quadwords from +64, at most 0x8000 of them, the count used at +0xA3340
     constexpr std::uint32_t kList = 0x0049F000, kData = 64, kUsed = 0x000A3340, kQuadwords = 0x8000;
     static std::uint32_t from_list = 0, from = 0;
@@ -173,7 +175,7 @@ void note_layer(std::uint32_t site, std::uint32_t engine) {
 }
 
 void note_cut_camera(std::uint32_t sp) {
-    if (!ps2::luz::rt2_env() || (sp &= 0x1FFFFFFFu) >= ps2::kRamSize - 160u) return;
+    if (!ps2::luz::rt2_env() || !ps2::luz::enabled() || (sp &= 0x1FFFFFFFu) >= ps2::kRamSize - 160u) return;
     const auto f = [&](std::uint32_t at) { const std::uint32_t w = ps2::ld32(sp + at); float v; std::memcpy(&v, &w, 4); return v; };
     const auto view = [&](int column, int row) { return f(32u + 16u * static_cast<std::uint32_t>(column) + 4u * static_cast<std::uint32_t>(row)); };
     const auto proj = [&](std::uint32_t i) { return f(96u + 4u * i); };
