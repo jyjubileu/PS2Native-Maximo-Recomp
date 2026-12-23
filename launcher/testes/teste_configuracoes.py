@@ -78,6 +78,16 @@ ini = pasta / "rex-settings.ini"
 ok(ini.read_bytes() == b"# Maximo Rex Settings\naspect = 4:3\n", "ausente: gravar() cria o arquivo com a chave")
 ok(not (pasta / "rex-settings.ini.launcher-bak").exists(), "ausente: sem .launcher-bak (não havia original)")
 
+# (3a) jogo não instalado: sem a pasta dos saves as opções ficam travadas e a gravação pede a instalação
+saves["pasta"] = BASE / "sem-jogo" / "saves"
+try:
+    configuracoes.gravar("aspect", "4:3")
+    ok(False, "sem jogo: gravar() deveria recusar")
+except RuntimeError as e:
+    ok("Instale o jogo primeiro" in str(e) and configuracoes.ler()["sem_jogo"] and not saves["pasta"].exists(), "sem jogo: recusa e pede a instalação, sem criar a pasta")
+saves["pasta"] = pasta
+ok(not configuracoes.ler()["sem_jogo"], "com a pasta dos saves as opções ficam livres")
+
 # (3b) camera_mode (classic|modern): grava, lê de volta e recusa valor desconhecido
 configuracoes.gravar("camera_mode", "modern")
 ok(ini.read_bytes() == b"# Maximo Rex Settings\naspect = 4:3\ncamera_mode = modern\n", "camera_mode: gravar() acrescenta a chave")

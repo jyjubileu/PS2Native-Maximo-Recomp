@@ -188,6 +188,7 @@ select selectbox option:hover, select selectbox option:checked { background-colo
 .link { display: flex; align-items: center; margin-left: 22dp; padding: 6dp 8dp; border-radius: 6dp; cursor: pointer;
 	font-size: 18dp; transition: color 0.18s cubic-out; }
 .link img { width: 28dp; height: 28dp; margin-right: 12dp; image-color: #d8d0d4; }
+.link .nota { font-size: 28dp; margin-right: 10dp; position: relative; top: -5dp; }
 .link:hover { color: #ff7f8e; }
 .link:hover img { image-color: #ff7f8e; }
 .link.indisponivel { color: #8d868b; }
@@ -308,6 +309,7 @@ input.text.desabilitado { opacity: 0.5; }
 
 /* ---------- abas Gráficos, Controles e Mods (REX-NATIVE-03, B3; launcher.css da v0.3.2) ---------- */
 .intro { margin: 0 0 16dp; }
+.pagina p.instale { display: none; margin: 0 0 16dp; color: #ead15e; }
 .grade-opcoes { display: flex; flex-wrap: wrap; justify-content: space-between; }
 .grade-opcoes .linha { width: 621dp; height: 46dp; }
 .grade-opcoes .linha .rotulo { flex: 1; }

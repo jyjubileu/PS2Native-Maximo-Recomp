@@ -35,6 +35,12 @@ e não muda o idioma do jogo (Configurações → Idioma do jogo, gravado no `re
 ser conectado com o launcher aberto. Com o jogo aberto, o launcher não responde ao controle. Teclado (setas, Tab, Enter,
 Esc) e mouse funcionam ao mesmo tempo.
 
+## Música
+
+Ponha as suas músicas na pasta `Musica`, ao lado do `MaximoReX-Native.exe`: mp3, m4a, wma, flac ou wav. O launcher toca
+todas em ordem alfabética e recomeça; não precisa reabrir. O botão **Música**, no rodapé, liga e desliga (com a pasta vazia,
+ele abre a pasta). A música para com o jogo aberto ou a janela minimizada. O launcher não vem com nenhuma música.
+
 ## Instalar
 
 Página **Jogar**:

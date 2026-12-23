@@ -125,7 +125,8 @@
 	<!-- GRÁFICOS, CONTROLES e MODS (REX-NATIVE-03, B3): mesma estrutura da v0.3.2; linhas geradas em main.cpp (render_config) -->
 	<div class="pagina pagina-cheia" id="pg-graficos">
 		<h1 data-t="graf.titulo">Gráficos</h1>
-		<p class="intro" data-t="graf.intro.rml">Opções reais do runtime, gravadas no <span class="mono" id="g-ini">rex-settings.ini</span>. Com o jogo aberto, use OPTIONS no menu do jogo.</p>
+		<p class="intro" id="g-intro" data-t="graf.intro.rml">Opções reais do runtime, gravadas no <span class="mono" id="g-ini">rex-settings.ini</span>. Com o jogo aberto, use OPTIONS no menu do jogo.</p>
+		<p class="instale" id="g-instale" data-t="cfg.instale_primeiro"/>
 		<div class="rolagem">
 		<div class="grade-opcoes" id="g-editaveis"/>
 		<h3 data-t="graf.h_iluminacao">Iluminação</h3>
@@ -134,7 +135,8 @@
 	</div>
 	<div class="pagina pagina-cheia" id="pg-controles">
 		<h1 data-t="ctrl.titulo">Controles</h1>
-		<p class="intro" data-t="ctrl.intro.rml">As mesmas opções do menu do jogo. Com o jogo aberto, use OPTIONS no menu do jogo.</p>
+		<p class="intro" id="c-intro" data-t="ctrl.intro.rml">As mesmas opções do menu do jogo. Com o jogo aberto, use OPTIONS no menu do jogo.</p>
+		<p class="instale" id="c-instale" data-t="cfg.instale_primeiro"/>
 		<div class="rolagem">
 		<h3 data-t="ctrl.h_camera">Câmera</h3>
 		<div class="grade-opcoes" id="c-camera"/>
@@ -157,6 +159,7 @@
 		<div class="links">
 			<div class="link" id="btn-leiame"><img sprite="i-livro"/><span data-t="rod.leiame">Leia-me</span></div>
 			<div class="link" id="btn-suporte"><img sprite="i-ajuda"/><span data-t="rod.suporte">Suporte</span></div>
+			<div class="link" id="btn-musica"><span class="nota">♪</span><span id="rod-musica"/></div>
 				<!-- idioma do launcher (REX-NATIVE-13): sem data-chave, não grava no rex-settings.ini; tratado em OuvinteMudanca -->
 				<div class="link-idioma"><img sprite="i-globo"/><select id="sel-idioma-launcher"><option value="pt-BR">Português (Brasil)</option><option value="en">English</option><option value="es">Español</option><option value="fr">Français</option><option value="de">Deutsch</option><option value="it">Italiano</option></select></div>
 		</div>

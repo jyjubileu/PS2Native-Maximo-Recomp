@@ -129,6 +129,7 @@ def ler() -> dict:
         del valores["scale"]  # "automático" do runtime = o padrão
     return {
         "arquivo": str(p) if p else "", "existe": existe, "legivel": legivel, "aviso": aviso,
+        "sem_jogo": not (pasta and pasta.is_dir()),  # a instalação cria a pasta dos saves no começo
         "valores": valores, "controle": pad, "teclas": _teclas(valores),
         "esquema": {k: {"tipo": t, "valores": vs, "padrao": d} for k, (t, vs, d) in ESQUEMA.items()},
     }
@@ -166,7 +167,7 @@ def _gravar(chave: str, valor: str) -> dict:
         raise RuntimeError(idioma.t("cfg.feche_jogo"))
     p = arquivo()
     if not p.parent.is_dir():  # saves\ é criada pela instalação
-        raise RuntimeError(idioma.t("cfg.pasta_nao_encontrada", pasta=p.parent))
+        raise RuntimeError(idioma.t("cfg.instale_primeiro"))
     try:
         dados = _ler_bytes(p)
     except OSError as e:

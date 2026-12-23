@@ -8,6 +8,7 @@
 //   --hover id         simula o mouse sobre o elemento (para capturar o estado de hover)
 //   --abrir id         abre o seletor (select) indicado (para capturar a lista aberta)
 //   --python exe, --launcher pasta   backend (padrão: ferramentas\python e launcher\ ao lado do exe, como na distribuição)
+//   --musicas pasta    músicas do jogador (padrão: Musica ao lado do exe)
 //   --sem-backend      só a parte gráfica (como o protótipo 02)
 //   --clicar id        teste: clica no elemento quando o 1º estado chega (diálogos, modal)
 //   --teste            canal de teste: comandos no stdin, respostas "[teste] {json}" no stdout (testes de janela)
@@ -26,6 +27,7 @@
 #include "RmlUi_Platform_SDL.h"
 #include "RmlUi_Renderer_GL3.h"
 #include "backend.hpp"
+#include "musica.hpp"
 
 #include <algorithm>
 #include <functional>
@@ -96,7 +98,7 @@ struct App {
     SDL_Window* janela = nullptr;
     Rml::Context* ctx = nullptr;
     Rml::ElementDocument* doc = nullptr;
-    std::string pasta_ui, pagina = "inicio", hover, abrir, python, launcher, clicar;
+    std::string pasta_ui, pagina = "inicio", hover, abrir, python, launcher, clicar, musicas;
     bool sem_backend = false;
     float escala = 1.f;
     bool rodando = true;
@@ -239,6 +241,8 @@ void fechar_lista(bool aplicar);
 extern std::map<std::string, std::string> g_config_pendente;
 void sincronizar_pads();
 void aplicar_idioma(const std::string& novo);
+bool g_musica = false;  // preferência do jogador (launcher.musica do backend)
+int g_musica_pedidos = 0;
 
 void render() {
     if (!g_estado || !g.doc) return;
@@ -246,6 +250,8 @@ void render() {
     // idioma do launcher gravado no backend (ex.: escolhido numa sessão anterior): aplica antes de montar os textos
     const std::string idioma_backend = E["launcher"]["idioma"].str();
     if (g_idioma_pedidos == 0 && idioma_valido(idioma_backend) && idioma_backend != g_idioma) aplicar_idioma(idioma_backend);
+    if (g_musica_pedidos == 0) g_musica = E["launcher"]["musica"].verdade();
+    texto("rod-musica", t(musica::listar().empty() ? "rod.musica_vazia" : g_musica ? "rod.musica_on" : "rod.musica_off"));
     const bool pronto = ins["pronto"].verdade(), rodando = jogo["rodando"].verdade();
     if (auto* est = el("estado-jogar")) {
         est->SetClass("ok", rodando || pronto);
@@ -665,7 +671,12 @@ void html_se_mudou(const char* id, const std::string& rml) {  // não refaz o la
 }
 void render_config() {
     const json::Valor &c = g_E["config"], &v = c["valores"], &esq = c["esquema"];
-    const bool rodando = g_E["jogo"]["rodando"].verdade(), ilegivel = config_ilegivel(), travado = rodando || ilegivel;
+    const bool rodando = g_E["jogo"]["rodando"].verdade(), ilegivel = config_ilegivel(), sem_jogo = c["sem_jogo"].verdade(),
+               travado = rodando || ilegivel || sem_jogo;
+    for (const char* pg : {"g", "c"}) {  // sem o jogo, o aviso ocupa o lugar da introdução
+        if (auto* e = el((std::string(pg) + "-instale").c_str())) e->SetProperty("display", sem_jogo ? "block" : "none");
+        if (auto* e = el((std::string(pg) + "-intro").c_str())) e->SetProperty("display", sem_jogo ? "none" : "block");
+    }
     g_render = true;  // as mudanças feitas aqui não gravam nada
     const auto valor = [&](const std::string& k) {  // o do arquivo ou, sem a linha, o padrão do jogo
         const std::string x = k.rfind("pad.", 0) == 0 ? c["controle"][k.substr(4)].str() : v[k].str();
@@ -771,6 +782,23 @@ Uint64 g_pad_t0 = 0;
 struct { int dir = -1; Uint64 prox = 0; } g_rep;  // direção mantida (0 cima, 1 baixo, 2 esquerda, 3 direita)
 int g_eixo = -1;
 struct { Rml::ElementFormControlSelect* sel = nullptr; int realce = -1; } g_lista;  // seletor aberto pelo controle
+
+void trocar_musica() {
+    if (musica::listar().empty()) {  // nada para tocar: abre a pasta onde o jogador põe as músicas
+        std::string p = "file:///" + g.musicas;
+        std::replace(p.begin(), p.end(), '\\', '/');
+        return abrir_url(p.c_str());
+    }
+    g_musica = !g_musica;
+    ++g_musica_pedidos;
+    g_back.pedir("/api/musica", std::string("{\"ligada\":") + (g_musica ? "true" : "false") + "}", [](bool ok, const json::Valor&, const std::string& erro) {
+        --g_musica_pedidos;
+        g_estado_aplicado = g_estado_pedido;  // um estado pedido antes ainda traz a escolha antiga
+        if (!ok) aviso(erro);
+        atualizar_estado();
+    });
+    render();
+}
 
 bool jogo_rodando() { return g_forcar_jogo || (g_estado && g_E["jogo"]["rodando"].verdade()); }
 void navegando(bool on) {
@@ -1141,6 +1169,8 @@ public:
             if (id == "btn-livepix") return abrir_url(kUrlLivepix);
             if (modal_aberto()) continue;
             if (e->IsClassSet("aba")) return selecionar_aba(e->GetAttribute<Rml::String>("data-pagina", "inicio"));  // nunca sob diálogo ou modal
+            if (g_E["config"]["sem_jogo"].verdade() && (e->HasAttribute("data-chave") || e->HasAttribute("data-tecla") || e->HasAttribute("data-restaurar")))
+                return aviso(t("cfg.instale_primeiro"));
             if (e->IsClassSet("desabilitado") && (e->IsClassSet("btn") || e->IsClassSet("botao-jogar"))) return;
             if (id == "btn-jogar" || id == "btn-jogar-2") return jogar();
             if (id == "btn-abrir-saves-2") return pedir_simples("/api/saves/abrir");
@@ -1161,6 +1191,7 @@ public:
             if (id == "btn-notas") return modal(t("notas.titulo"), t("notas.corpo.rml"));
             if (id == "btn-suporte") return modal(t("suporte.titulo"), corpo_suporte());
             if (id == "btn-abrir-saves") return pedir_simples("/api/saves/abrir");
+            if (id == "btn-musica") return trocar_musica();
             if (id == "btn-leiame") return pedir_simples("/api/leiame/abrir");
             if (e->IsClassSet("chave") && e->HasAttribute("data-chave")) {
                 if (e->IsClassSet("desabilitada") || !g_estado) return;
@@ -1312,7 +1343,7 @@ std::string teste_estado() {
     for (const char* p : {"pg-inicio", "pg-jogar", "pg-graficos", "pg-controles", "pg-mods"})
         if (el(p) && el(p)->IsVisible(true)) visivel += (visivel.empty() ? "" : ",") + std::string(p);
     auto sn = [](bool b) { return std::string(b ? "true" : "false"); };
-    return "{\"idioma\":" + json::aspas(g_idioma) + ",\"pagina\":" + json::aspas(g.pagina) + ",\"pagina_visivel\":" + json::aspas(visivel) +
+    return std::string("{\"musica\":") + (musica::tocando() ? "true" : "false") + ",\"idioma\":" + json::aspas(g_idioma) + ",\"pagina\":" + json::aspas(g.pagina) + ",\"pagina_visivel\":" + json::aspas(visivel) +
            ",\"foco\":" + json::aspas(foco_atual() ? descrever(foco_atual()) : "") + ",\"dialogo\":" + sn(g_dlg.aberto) +
            ",\"dialogo_chave\":" + json::aspas(g_dlg.chave) + ",\"dialogo_titulo\":" + teste_html("dialogo-titulo") +
            ",\"dialogo_texto\":" + teste_html("dialogo-texto") + ",\"modal\":" + sn(modal_aberto()) +
@@ -1466,6 +1497,7 @@ int main(int argc, char** argv) {
         else if (a == "--abrir" && i + 1 < argc) g.abrir = argv[++i];
         else if (a == "--python" && i + 1 < argc) g.python = argv[++i];
         else if (a == "--launcher" && i + 1 < argc) g.launcher = argv[++i];
+        else if (a == "--musicas" && i + 1 < argc) g.musicas = argv[++i];
         else if (a == "--sem-backend") g.sem_backend = true;
         else if (a == "--clicar" && i + 1 < argc) g.clicar = argv[++i];  // teste: clica no elemento quando o estado chega
         else if (a == "--teste") g_evt_teste = 1;  // marcado aqui; o evento é registrado depois do SDL_Init
@@ -1491,6 +1523,7 @@ int main(int argc, char** argv) {
             return 0;
         }
     }
+    if (g_evt_teste) SDL_SetHint(SDL_HINT_AUDIO_DRIVER, "dummy");  // os testes não fazem barulho
     if (!SDL_Init(SDL_INIT_VIDEO)) {
         std::fprintf(stderr, "[native] SDL_Init: %s\n", SDL_GetError());
         return 1;
@@ -1544,6 +1577,9 @@ int main(int argc, char** argv) {
     render.SetViewport(w, h);
     g.ctx = Rml::CreateContext("principal", {w, h});
     const std::string raiz = pasta_do_exe();
+    if (g.musicas.empty()) g.musicas = raiz + "Musica";
+    SDL_CreateDirectory(g.musicas.c_str());  // já existe ou pasta protegida: segue sem ela
+    musica::g_pasta = largo(g.musicas);
     if (g.launcher.empty()) g.launcher = SDL_GetPathInfo((raiz + "launcher/ui-rml").c_str(), nullptr) ? raiz + "launcher" : raiz;
     g.pasta_ui = g.launcher + "/ui-rml/";
     for (char& c : g.pasta_ui) if (c == '\\') c = '/';  // o RmlUi resolve os caminhos relativos (../ui/assets) pela URL do documento
@@ -1617,6 +1653,7 @@ int main(int argc, char** argv) {
                 render.SetViewport(ev.window.data1, ev.window.data2);
                 ajustar_layout();
                 break;
+            case SDL_EVENT_WINDOW_FOCUS_GAINED: if (g_estado) atualizar_estado(); break;  // pode ter posto músicas na pasta
             case SDL_EVENT_WINDOW_MAXIMIZED:
             case SDL_EVENT_WINDOW_RESTORED: ajustar_layout(); break;
             case SDL_EVENT_GAMEPAD_ADDED: pad_conectado(ev.gdevice.which); break;
@@ -1648,6 +1685,7 @@ int main(int argc, char** argv) {
             const Uint64 agora = SDL_GetTicks();
             if (!g.sem_backend && agora >= g_prox_estado) atualizar_estado();
             pad_repetir();
+            musica::tocar(g_estado && g_musica && !captura && g_rot.passos.empty() && !jogo_rodando() && !(SDL_GetWindowFlags(g.janela) & SDL_WINDOW_MINIMIZED));
             if (g_aviso_fim && agora >= g_aviso_fim) {
                 if (auto* a = el("aviso")) a->SetClass("visivel", false);
                 g_aviso_fim = 0;
@@ -1691,6 +1729,7 @@ int main(int argc, char** argv) {
 
     // Fechar: a janela some na hora; o backend recebe o fim do stdin e sai (cancela de forma limpa uma instalação).
     SDL_HideWindow(g.janela);
+    musica::encerrar();
     for (auto* p : g_pads) SDL_CloseGamepad(p);
     g_back.encerrar(20000);
     Rml::Shutdown();
