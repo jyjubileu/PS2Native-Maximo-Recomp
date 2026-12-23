@@ -216,15 +216,17 @@ int settings_test(const std::string &path) {
     check(fallback.renderer == rexsettings::Renderer::automatic && !fallback.scale && !fallback.fps && !fallback.pad.deadzone &&
           fallback.pad.weapon_switch == rexsettings::WeaponSwitch::original, "invalid values recover safe defaults");
     const auto composition_ini = path + "/composition.ini";
-    check(rexsettings::load(composition_ini).dual_motion_fields, "a new profile defaults to dual-motion fields");
-    std::ofstream(ps2::os::path(composition_ini)) << "fps = on\n";
-    check(rexsettings::load(composition_ini).dual_motion_fields, "profiles without a composition choice use the default");
-    std::ofstream(ps2::os::path(composition_ini)) << "align_fields = on\nmotion_fields = on\n";
-    const auto legacy_composition = rexsettings::load(composition_ini);
-    check(legacy_composition.align_fields && legacy_composition.motion_fields && !legacy_composition.dual_motion_fields,
-          "the saved single-pair mode survives the new default");
-    std::ofstream(ps2::os::path(composition_ini)) << "dual_motion_fields = off\n";
-    check(!rexsettings::load(composition_ini).dual_motion_fields, "an explicit opt-out overrides the default");
+    std::ofstream(ps2::os::path(composition_ini)) << "sharp_2d = 0\nlook = 1\ncurrent_field = on\nalign_fields = on\nmotion_fields = on\n"
+        "dual_motion_fields = off\narea_reduction = on\nsharp_reduction = off\ncas = on\n";
+    auto dropped = rexsettings::load(composition_ini);
+    std::string dropped_why;
+    check(dropped.cas && rexsettings::save(composition_ini, dropped, dropped_why), "a profile with the old picture choices still loads and saves");
+    {
+        std::ifstream saved(ps2::os::path(composition_ini));
+        const std::string text(std::istreambuf_iterator<char>(saved), {});
+        check(text.find("\nlook") == text.npos && text.find("_fields") == text.npos && text.find("_reduction") == text.npos &&
+              text.find("sharp_2d") == text.npos && text.find("cas = on") != text.npos, "saving drops the old picture choices and keeps CAS");
+    }
     const auto switch_path = path + "/weapon-switch-roundtrip.ini";
     check(rexsettings::load(switch_path).pad.weapon_switch == rexsettings::WeaponSwitch::original, "missing weapon switch preference defaults to PS2");
     std::ofstream(ps2::os::path(switch_path)) << "pad.l2_mode = radial\n";
@@ -248,15 +250,6 @@ int settings_test(const std::string &path) {
         check(rexsettings::save(aspect_path, wide, why) && rexsettings::load(aspect_path).aspect == 0, "aspect = 4:3 survives saving and loading");
         std::ofstream(ps2::os::path(aspect_path)) << "aspect = 21:9\n";
         check(rexsettings::load(aspect_path).aspect == -1, "an invalid aspect value is ignored");
-    }
-    {
-        const auto sharp_path = path + "/sharp-reduction-roundtrip.ini";
-        check(rexsettings::load(sharp_path).sharp_reduction, "a profile without a choice sharpens after a reduction (stage 11B default)");
-        auto off = rexsettings::Preferences{};
-        off.sharp_reduction = false;
-        check(rexsettings::save(sharp_path, off, why) && !rexsettings::load(sharp_path).sharp_reduction, "sharp_reduction = off survives saving and loading");
-        off.sharp_reduction = true;
-        check(rexsettings::save(sharp_path, off, why) && rexsettings::load(sharp_path).sharp_reduction, "sharp_reduction = on survives saving and loading");
     }
     {
         const auto tex_path = path + "/texture-pack-roundtrip.ini";
@@ -466,7 +459,6 @@ int settings_test(const std::string &path) {
     send_key(SDL_SCANCODE_RIGHT);   // invert the mouse's Y
     send_key(SDL_SCANCODE_DOWN);
     send_key(SDL_SCANCODE_RETURN);  // D-pad up
-    send_key(SDL_SCANCODE_F2);      // reserved, capture continues
     send_key(SDL_SCANCODE_P);       // partner action Cross in the custom layout
     send_key(SDL_SCANCODE_RETURN, KMOD_CTRL);
     const auto after_keys = rexsettings::load(ini);
@@ -530,15 +522,6 @@ int settings_test(const std::string &path) {
     const auto restored = rexsettings::load(ini);
     check(restored.default_keys && !restored.keys[keymap::DpadUp] && restored.pad.buttons[14] == SDL_CONTROLLER_BUTTON_A &&
           restored.pad.deadzone == 0 && restored.pad.rumble && restored.scale == 1, "Defaults and Apply restore both control layouts and video");
-    send_key(SDL_SCANCODE_F1);
-    for (int i = 0; i < 8; ++i) send_key(SDL_SCANCODE_DOWN);
-    send_key(SDL_SCANCODE_RIGHT);  // current field
-    send_key(SDL_SCANCODE_RETURN, KMOD_CTRL);
-    check(rexsettings::load(ini).current_field && (ps2::video_options() & ps2::kVideoCurrentField),
-          "the experimental field option is persisted and applied to presentation");
-    send_key(SDL_SCANCODE_F2);
-    check(ps2::video_options() & ps2::kVideoCurrentField, "F2 changes the filter without resetting field presentation");
-
     struct Direction { int x, y, lx, ly; };
     for (const auto c : {Direction{0, -32768, 128, 0}, Direction{23170, -23170, 255, 0},
                          Direction{32767, 0, 255, 128}, Direction{23170, 23170, 255, 255},
@@ -566,23 +549,20 @@ int settings_test(const std::string &path) {
     send_key(SDL_SCANCODE_RIGHT);
     send_key(SDL_SCANCODE_RETURN);
     send_key(SDL_SCANCODE_RETURN, KMOD_CTRL);
-    const auto reset = rexsettings::load(ini);
-    check(!reset.current_field && !(ps2::video_options() & ps2::kVideoCurrentField), "Defaults clears the current-field override");
-    check(reset.dual_motion_fields && (ps2::video_options() & ps2::kVideoDualMotionFields), "Defaults selects dual-motion fields");
     std::ifstream file(ps2::os::path(legacy));
     check(std::string(std::istreambuf_iterator<char>(file), {}) == legacy_text, "legacy keys.ini remains unchanged");
 
-    // The unified build (a place-3 patch is loaded): the F1 menu changes the shape. Row 15 of Graphics is "Proporção" (navigation by index).
+    // The unified build (a place-3 patch is loaded): the F1 menu changes the shape. Row 10 of Graphics is "Proporção" (navigation by index).
     check(!ps2::aspect_switchable(), "without place-2/3 patches the shape cannot be switched");
     ps2::g_options.patches.push_back({3, 4, 0x313854u, (std::uint64_t{0x3F100000u} << 32) | 0x3F800000u});
     check(ps2::aspect_switchable(), "a place-3 patch makes the build switchable");
     send_key(SDL_SCANCODE_F1);
-    for (int i = 0; i < 15; ++i) send_key(SDL_SCANCODE_DOWN);
+    for (int i = 0; i < 10; ++i) send_key(SDL_SCANCODE_DOWN);
     send_key(SDL_SCANCODE_RIGHT);  // 16:9 in the draft
     send_key(SDL_SCANCODE_F1);     // cancel
     check(rexsettings::load(ini).aspect == -1 && ps2::aspect_requested() < 0, "F1 discards an unapplied shape choice");
     send_key(SDL_SCANCODE_F1);
-    for (int i = 0; i < 15; ++i) send_key(SDL_SCANCODE_DOWN);
+    for (int i = 0; i < 10; ++i) send_key(SDL_SCANCODE_DOWN);
     send_key(SDL_SCANCODE_RIGHT);
     send_key(SDL_SCANCODE_RETURN, KMOD_CTRL);  // Apply
     check(rexsettings::load(ini).aspect == 1 && ps2::aspect_requested() == 1, "Apply saves aspect = 16:9 and asks for the change");

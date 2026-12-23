@@ -1509,7 +1509,7 @@ bool copy_frame(const DisplayRegs &r, std::vector<std::uint32_t> &rgba, std::uin
         return true;
     }
     static const bool blend_disabled = std::getenv("PS2_NO_DEINTERLACE") != nullptr;
-    const bool blend = (r.smode2 & 3u) == 3u && !blend_disabled && !(ps2::video_options() & ps2::kVideoCurrentField);
+    const bool blend = (r.smode2 & 3u) == 3u && !blend_disabled;
     for (std::size_t i = 0; i < rgba.size(); ++i) {
         const std::uint32_t c = rgba[i];
         if (blend) rgba[i] = (c & previous[i]) + (((c ^ previous[i]) & 0xFEFEFEFEu) >> 1);

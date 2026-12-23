@@ -280,7 +280,7 @@ private:
 // The rows that are a plain yes or no, and the ones with a range.
 bool is_switch(Command c) {
     switch (c) {
-    case Command::fps: case Command::cas: case Command::sharp_reduction: case Command::ao_temporal: case Command::dyn_light: case Command::bloom:
+    case Command::fps: case Command::cas: case Command::ao_temporal: case Command::dyn_light: case Command::bloom:
     case Command::color_grade: case Command::invert: case Command::mouse_invert: case Command::rumble: case Command::game_vibration: return true;
     default: return false;
     }

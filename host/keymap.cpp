@@ -120,29 +120,14 @@ bool lookup(const std::string &text, int &input) {
 
 const char *action_name(int action) { return kInfo[action].name; }
 
-const char *look_name(int look) {
-    static const char *const names[kLookCount] = {"Crisp", "Crisp + smooth edges", "Soft", "Soft + smooth edges", "Sharp", "Sharp + smooth edges"};
-    return names[look < 0 || look >= kLookCount ? 0 : look];
-}
-
-const char *look_word(int look) {
-    static const char *const words[kLookCount] = {"crisp", "crisp_edges", "soft", "soft_edges", "sharp", "sharp_edges"};
-    return words[look < 0 || look >= kLookCount ? 0 : look];
-}
-
 namespace {
 // keys.ini text with its `name` line set to `line` (other lines untouched; the line is added at the end when missing). When the name
 // stands on several lines the last one is replaced, because the reader lets a later line win.
 
 }  // namespace
 
-const char *sharp_2d_word(int sharp) {
-    static const char *const kWords[] = {"soft", "sharp", "sharpest"};
-    return kWords[sharp >= 0 && sharp <= 2 ? sharp : 1];
-}
-
 bool is_reserved(int input) {
-    return input == SDL_SCANCODE_F1 || input == SDL_SCANCODE_F2 || input == SDL_SCANCODE_F5 || input == SDL_SCANCODE_F8 || input == SDL_SCANCODE_F9 || input == SDL_SCANCODE_F11;
+    return input == SDL_SCANCODE_F1 || input == SDL_SCANCODE_F5 || input == SDL_SCANCODE_F8 || input == SDL_SCANCODE_F9 || input == SDL_SCANCODE_F11;
 }
 
 Config defaults() {
@@ -241,28 +226,11 @@ void parse(const std::string &text, Config &config, std::vector<std::string> &pr
             else config.mouse_deadzone = v / 100.0;
             continue;
         }
-        if (name == "look") {
-            const std::string v = squash(value);
-            int found = -1;
-            for (int i = 0; i < kLookCount; ++i)
-                if (v == squash(look_word(i)) || v == std::to_string(i)) found = i;
-            if (found < 0) bad("look is sharp edges, sharp, crisp, crisp edges, soft or soft edges, ignored");
-            else config.look = found;
-            continue;
-        }
+        if (name == "look" || name == "sharp2d") continue;  // choices of older versions
         if (name == "scale") {
             const std::string v = squash(value);
             if (v == "1" || v == "2" || v == "3" || v == "4") config.scale = v[0] - '0';
             else bad("scale is 1, 2, 3 or 4, ignored");
-            continue;
-        }
-        if (name == "sharp2d") {
-            const std::string v = squash(value);
-            int found = -1;
-            for (int i = 0; i < 3; ++i)
-                if (v == squash(sharp_2d_word(i)) || v == std::to_string(i)) found = i;
-            if (found < 0) bad("sharp_2d is soft, sharp or sharpest, ignored");
-            else config.sharp_2d = found;
             continue;
         }
         if (name == "pace") {
@@ -352,21 +320,9 @@ std::string default_file_text() {
         "mouse_speed = 1\n"
         "mouse_invert = off\n"
         "mouse_deadzone = 0\n"
-        "\n# How the picture is enlarged to the window (F2 and the F1 menu save their changes in rex-settings.ini):\n"
-        "#   sharp_edges   sharp, and the jagged stairs along edges are smoothed (the default)\n"
-        "#   sharp         a cubic enlargement plus light sharpening: text and the health bar keep their edges\n"
-        "#   crisp         hard pixels, only their borders blend\n"
-        "#   crisp_edges   crisp, and the jagged stairs along edges are smoothed\n"
-        "#   soft          a smooth blend, like an old TV\n"
-        "#   soft_edges    soft, and the jagged stairs along edges are smoothed\n"
-        "look = " + std::string(look_word(kDefaultLook)) + "\n"
         "\n# The inner resolution: 1, 2, 3 or 4 times the console's (sharper, and more work for the graphics chip). Used when the game\n"
         "# starts; the quick menu (F1) writes it here. The environment variable PS2_SCALE, when it is set, wins over this line.\n"
         "# scale = 1\n"
-        "\n# Text, icons and menus drawn at the console's own size, when the inner resolution is above 1: soft (plain bilinear, as\n"
-        "# before), sharp (the default: each texel keeps its colour, its edges stay smooth) or sharpest. Used when the game starts;\n"
-        "# the quick menu (F1) writes it here. PS2_SHARP_2D (0, 1, 2), when it is set, wins over this line.\n"
-        "# sharp_2d = sharp\n"
         "\n# The picture pace, for a game that runs too fast because it moves on once per picture: 30 holds it to one new picture every\n"
         "# second TV refresh, as a real PS2 shows it (20: every third). 60 or off turns it off, also for a game the program paces by\n"
         "# itself. Used when the game starts. PS2_PACE, when it is set, wins over this line.\n"
@@ -394,11 +350,10 @@ std::string card_text(const Config &c) {
     line("Select", list(c, Select));
     line("D-pad (menus)", list(c, DpadUp) + ", " + list(c, DpadDown) + ", " + list(c, DpadLeft) + ", " + list(c, DpadRight));
     line("L3, R3 (sticks pressed in)", list(c, L3) + ", " + list(c, R3));
-    t += "\nF1: the quick menu (save, load, picture look, resolution, full screen, show or change keys, quit)";
+    t += "\nF1: the quick menu (save, load, resolution, full screen, show or change keys, quit)";
     if (!c.inputs[Menu].empty()) t += "; also " + list(c, Menu);
     t += "\nOn a controller: hold Select, then press Start (or press the Guide button)\n";
     t += "F5 quick save   F8 quick load   F9 something is wrong   F11 full screen\n";
-    t += "F2 picture look, now: " + std::string(look_name(c.look < 0 ? kDefaultLook : c.look)) + " (sharp + smooth edges, sharp, crisp, crisp + smooth edges, soft, soft + smooth edges)\n";
     t += "On some laptops the F keys need the Fn key held down: Fn + F1 opens the quick menu. The buttons below work without Fn.\n";
     if (!c.inputs[Help].empty()) t += "This card at once: " + list(c, Help) + "\n";
     return t;

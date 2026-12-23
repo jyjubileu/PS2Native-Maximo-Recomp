@@ -129,30 +129,9 @@ using rexsettings::WeaponSwitch;
 rexsettings::Preferences g_settings, g_draft;
 std::string g_settings_path;
 
-// The picture look (F2): how the picture is enlarged and smoothed for the window (display only, the game and the saved pictures do not
-// change). PS2_LOOK=0..5 or a look word overrides the saved preset for this run.
-int g_look = keymap::kDefaultLook;
-bool g_look_forced = false;
-bool g_current_field_forced = false;
-
-// Stage 11B: sharpening after a reduction. PS2_SHARP_REDUCTION=0|1 wins over `sharp_reduction` in rex-settings.ini (and locks the F1 entry).
-bool sharp_reduction_locked() { return !ps2::os::env("PS2_SHARP_REDUCTION").empty(); }
-bool sharp_reduction_on(const rexsettings::Preferences &p) {
-    const std::string env = ps2::os::env("PS2_SHARP_REDUCTION");
-    return env.empty() ? p.sharp_reduction : env != "0";
-}
-
 void apply_video_options() {
-    auto options = static_cast<std::uint32_t>(g_look);
-    if (g_settings.current_field) options |= ps2::kVideoCurrentField;
-    else if (g_settings.align_fields || g_settings.motion_fields || g_settings.dual_motion_fields) {
-        options |= ps2::kVideoAlignedFields;
-        if (g_settings.motion_fields || g_settings.dual_motion_fields) options |= ps2::kVideoMotionFields;
-        if (g_settings.dual_motion_fields) options |= ps2::kVideoDualMotionFields;
-    }
+    std::uint32_t options = 0;
     if (maximo::menu_aspect_art()) options |= ps2::kVideoMenuArt;  // on_vblank() follows the forced state after this
-    if (g_settings.area_reduction) options |= ps2::kVideoAreaReduction;
-    if (sharp_reduction_on(g_settings)) options |= ps2::kVideoSharpReduction;
     if (g_settings.fmv_aspect == rexsettings::MovieAspect::pillarbox) options |= ps2::kVideoMoviePillarbox;
     if (g_settings.fmv_aspect == rexsettings::MovieAspect::zoom) options |= ps2::kVideoMovieZoom;
     using rexsettings::AntiAliasing;
@@ -273,7 +252,7 @@ bool g_focus_suspended = false;
 int g_stick_step[2] = {};  // the left stick moving the highlight: -1 up, 1 down, 0 near the middle
 // Video options latched before GS initialization.
 int g_scale_now = 1, g_aniso_now = 1;
-bool g_scale_locked = false, g_aniso_locked = false, g_sharp_locked = false, g_renderer_locked = false, g_sync_locked = false;
+bool g_scale_locked = false, g_aniso_locked = false, g_renderer_locked = false, g_sync_locked = false;
 bool g_reset_fps_sample = false;
 std::string g_fps_text;
 // A short note drawn over the picture for a moment after the menu is closed ("Saved", "Loaded"): the menu asked for a quick save or load
@@ -693,7 +672,6 @@ void load_keys() {
     for (const std::string &p : problems) std::fprintf(stderr, "[keys] %s, %s\n", g_keys_path.c_str(), p.c_str());
     g_legacy_keys = std::move(config);
     g_keys = rexsettings::keyboard(g_settings, g_legacy_keys);
-    if (!g_look_forced) g_look = g_settings.look >= 0 ? g_settings.look : (g_keys.look >= 0 ? g_keys.look : keymap::kDefaultLook);
     apply_video_options();
     apply_lighting();
     remember_keys_time();
@@ -780,9 +758,7 @@ void show_key_card(const char *why) {
     if (g_card.state.load(std::memory_order_acquire) != 0) return;  // one box at a time
 #endif
     reload_keys_if_changed();
-    auto current = g_keys;
-    current.look = g_look;
-    g_card.text = keymap::card_text(current);
+    g_card.text = keymap::card_text(g_keys);
     if (!g_keys_path.empty())
         g_card.text += "\nRemap in F1 > Controles. The base keyboard layout is read from:\n" + g_keys_path + "\n";
     if (g_notice_text == kStartNotice) {
@@ -1084,16 +1060,8 @@ void poll_port(int port) {
     ps2::set_pad_axis(3, ly, port);
 }
 
-int picture_look(const rexsettings::Preferences &p) {
-    return p.look >= 0 ? p.look : (g_keys.look >= 0 ? g_keys.look : keymap::kDefaultLook);
-}
-
 int internal_scale(const rexsettings::Preferences &p) {
     return p.scale ? p.scale : std::max(1, g_keys.scale);
-}
-
-int art_filter(const rexsettings::Preferences &p) {
-    return p.sharp_2d >= 0 ? p.sharp_2d : (g_keys.sharp_2d >= 0 ? g_keys.sharp_2d : 1);
 }
 
 const char *renderer_name() {
@@ -1152,27 +1120,6 @@ bool save_preferences(const rexsettings::Preferences &p) {
     g_settings = p;
     apply_ui_language();
     return true;
-}
-
-int next_look(int look, int step) {
-    return (look + step + keymap::kLookCount) % keymap::kLookCount;
-}
-
-// F2 is a live shortcut. With an environment override, it stays local to this run.
-void cycle_look() {
-    auto changed = g_settings;
-    changed.look = next_look(g_look, 1);
-    if (!g_look_forced && !save_preferences(changed)) {
-        g_notice_text = g_key_note;
-    } else {
-        g_look = changed.look;
-        apply_video_options();
-        if (g_menu.is_open() && !g_look_forced) g_draft.look = g_look;
-        g_notice_text = std::string("Picture look (F2): ") + keymap::look_name(g_look);
-        std::fprintf(stderr, "[video] picture look %d: %s\n", g_look, keymap::look_name(g_look));
-    }
-    g_notice_until = SDL_GetTicks() + 4000;
-    refresh_title();
 }
 
 bool fullscreen() {
@@ -1264,7 +1211,6 @@ bool apply_preferences() {
         set_fullscreen(old_fullscreen);
         return false;
     }
-    if (!g_look_forced) g_look = picture_look(g_settings);
     apply_video_options();
     apply_lighting();
     maximo::menu_aspect_set(g_settings.menu_aspect);
@@ -1290,22 +1236,6 @@ void window_pixels(int &w, int &h) {
     w = h = 0;
     if (g_renderer) SDL_GetRendererOutputSize(g_renderer, &w, &h);
     else SDL_GetWindowSizeInPixels(g_window, &w, &h);
-}
-
-bool motion_fields_available() {
-#ifdef PS2_GPU
-    return g_gpu_present && ps2::gs::gpu::supports_motion_fields();
-#else
-    return false;
-#endif
-}
-
-bool dual_motion_fields_available() {
-#ifdef PS2_GPU
-    return g_gpu_present && ps2::gs::gpu::supports_dual_motion_fields();
-#else
-    return false;
-#endif
 }
 
 int ui_language_index(const std::string &code) {
@@ -1343,14 +1273,8 @@ quickmenu::View menu_view(int w, int h) {
     }
     switch (g_menu.tab()) {
     case Tab::graphics: {
-        const bool motion_requested = g_draft.motion_fields || g_draft.dual_motion_fields;
-        const bool aligned_fields = g_gpu_present && (g_draft.align_fields || motion_requested);
-        const bool motion_fields = motion_fields_available() && motion_requested;
-        const bool dual_motion_fields = dual_motion_fields_available() && g_draft.dual_motion_fields;
         const char *const kRendererLabels[] = {tr("Automático"), "Direct3D 12", "Vulkan", "CPU"};
         const char *const kSyncLabels[] = {tr("Automática"), tr("Ligada (FIFO)"), tr("Imediata")};
-        const char *const kLooks[] = {tr("Nítida"), tr("Nítida + contornos"), tr("Suave"), tr("Suave + contornos"), tr("Realçada"), tr("Realçada + contornos")};
-        const char *const kFilters[] = {tr("Suave"), tr("Nítido"), tr("Mais nítido")};
         const char *const kAntiAliasing[] = {tr("Desligado"), "FXAA", "SMAA 1x"};
         const char *const kMovieAspects[] = {tr("Esticar"), tr("4:3 com faixas"), tr("4:3 com zoom")};
         const char *const kMenuAspects[] = {tr("Esticar"), tr("4:3 com faixas"), tr("4:3 com arte")};
@@ -1375,26 +1299,11 @@ quickmenu::View menu_view(int w, int h) {
              !gpu ? tr("Disponível no caminho de apresentação WebGPU.")
                   : g_sync_locked ? tr("Controlada por PS2_PRESENT_MODE.") : tr("Reinicie para aplicar. Atual: ") + std::string(current_sync_name()),
              true, gpu && !g_sync_locked},
-            {Command::look, tr("Apresentação"), kLooks[g_look_forced ? g_look : picture_look(g_draft)],
-             g_look_forced ? tr("Controlada por PS2_LOOK.") : tr("Ajusta a ampliação da imagem. Atalho F2."), true, !g_look_forced},
             {Command::anisotropic, tr("Filtro anisotrópico"), aniso > 1 ? std::to_string(aniso) + "x" : tr("Desligado"),
              g_aniso_locked ? tr("Controlado por PS2_ANISO.") : scale_live() ? tr("Chão e paredes vistos de longe ficam mais nítidos. Aplica ao sair do menu.") : tr("Chão e paredes vistos de longe ficam mais nítidos. Requer reiniciar."),
              true, gpu && !g_aniso_locked},
-            {Command::sharp_2d, tr("Filtro de texto e arte 2D"),
-             kFilters[g_sharp_locked ? std::clamp(std::atoi(ps2::os::env("PS2_SHARP_2D").c_str()), 0, 2) : art_filter(g_draft)],
-             g_sharp_locked ? tr("Controlado por PS2_SHARP_2D.") : tr("Filtro GPU de arte 2D ampliada. Requer reiniciar."), true, gpu && !g_sharp_locked},
             {Command::fps, tr("FPS e tempo por quadro"), g_draft.fps ? tr("Ligado") : tr("Desligado"),
              tr("Mostra a cadência do host durante o jogo."), true},
-            {Command::current_field, tr("Composição entrelaçada"),
-             g_current_field_forced || g_draft.current_field ? tr("Campo atual") :
-                 dual_motion_fields ? tr("Adaptativos (dois pares)") :
-                 motion_fields ? tr("Alinhados adaptativos") : aligned_fields ? tr("Campos alinhados") : tr("Mesclar campos"),
-             g_current_field_forced ? tr("Controlada por PS2_NO_DEINTERLACE.") :
-                 dual_motion_fields ? tr("Compara o movimento nas duas paridades (experimental).") :
-                 motion_fields ? tr("Reduz a mistura nas regiões em movimento (experimental).") :
-                 g_gpu_present ? tr("Campos alinhados corrige a fase vertical antes da mistura.") :
-                                 tr("Use apresentação WebGPU para selecionar Campos alinhados."),
-             true, !g_current_field_forced},
             {Command::anti_aliasing, "Anti-aliasing", kAntiAliasing[static_cast<int>(g_draft.anti_aliasing)],
              g_gpu_present ? tr("FXAA e SMAA substituem o tratamento de contornos na saída. Aplicação imediata.")
                            : tr("Disponível com apresentação WebGPU."), true, g_gpu_present},
@@ -1403,17 +1312,6 @@ quickmenu::View menu_view(int w, int h) {
                            : tr("Disponível com apresentação WebGPU."), true, g_gpu_present},
             {Command::cas_strength, tr("Intensidade do CAS"), std::to_string(g_draft.cas_strength) + "%",
              tr("Ajuste em passos de 5%. 0% equivale a CAS desligado."), true, g_gpu_present && g_draft.cas},
-            {Command::sharp_reduction, tr("Nitidez na redução"), sharp_reduction_locked() ? (sharp_reduction_on(g_draft) ? tr("Ligado") : tr("Desligado"))
-                                                                                   : g_draft.sharp_reduction ? tr("Ligado") : tr("Desligado"),
-             sharp_reduction_locked() ? tr("Controlada por PS2_SHARP_REDUCTION.") :
-                 !g_gpu_present ? tr("Disponível com apresentação WebGPU.") :
-                 g_draft.cas ? tr("Com o CAS ligado, só o CAS aplica nitidez.") :
-                 tr("Realce após reduzir a escala interna para a janela (aspecto nítido). Aplicação imediata."),
-             true, g_gpu_present && !sharp_reduction_locked()},
-            {Command::area_reduction, tr("Redução da janela"),
-             g_gpu_present && g_draft.area_reduction ? tr("Por área") : tr("Suave"),
-             tr("Por área usa a cobertura dos texels quando os dois eixos são reduzidos (experimental)."),
-             true, g_gpu_present},
             {Command::none, tr("Saída"), std::to_string(w) + " x " + std::to_string(h), tr("Redimensione a janela para ajustar a saída."), false, false},
             aspect_row(),
             {Command::fmv_aspect, tr("Vídeos em 16:9"), kMovieAspects[static_cast<int>(g_draft.fmv_aspect)],
@@ -1788,9 +1686,6 @@ void menu_command(quickmenu::Selection choice) {
         close_menu("F9");
         ps2::quick_request(ps2::QuickKey::report);
         return;
-    case Command::look:
-        g_draft.look = next_look(picture_look(g_draft), step);
-        break;
     case Command::renderer: cycle_renderer(step); break;
     case Command::scale:
         g_draft.scale = (internal_scale(g_draft) - 1 + step + 4) % 4 + 1;
@@ -1801,9 +1696,6 @@ void menu_command(quickmenu::Selection choice) {
         g_draft.anisotropic = 1 << at;
         break;
     }
-    case Command::sharp_2d:
-        g_draft.sharp_2d = (art_filter(g_draft) + step + 3) % 3;
-        break;
     case Command::fullscreen: g_draft.fullscreen = !g_draft.fullscreen; break;
     case Command::sync: {
         const int count = immediate_present_available() ? 3 : 2;
@@ -1811,27 +1703,10 @@ void menu_command(quickmenu::Selection choice) {
         break;
     }
     case Command::fps: g_draft.fps = !g_draft.fps; break;
-    case Command::current_field: {
-        const int count = dual_motion_fields_available() ? 5 : motion_fields_available() ? 4 : g_gpu_present ? 3 : 2;
-        const bool motion_requested = g_draft.motion_fields || g_draft.dual_motion_fields;
-        int mode = 0;
-        if (g_draft.current_field) mode = 1;
-        else if (count == 5 && g_draft.dual_motion_fields) mode = 4;
-        else if (count >= 4 && motion_requested) mode = 3;
-        else if (g_gpu_present && (g_draft.align_fields || motion_requested)) mode = 2;
-        const int next = (mode + step + count) % count;
-        g_draft.current_field = next == 1;
-        g_draft.align_fields = next >= 2;
-        g_draft.motion_fields = next >= 3;
-        g_draft.dual_motion_fields = next == 4;
-        break;
-    }
-    case Command::area_reduction: g_draft.area_reduction = !g_draft.area_reduction; break;
     case Command::anti_aliasing:
         g_draft.anti_aliasing = static_cast<rexsettings::AntiAliasing>((static_cast<int>(g_draft.anti_aliasing) + step + 3) % 3);
         break;
     case Command::cas: g_draft.cas = !g_draft.cas; break;
-    case Command::sharp_reduction: g_draft.sharp_reduction = !g_draft.sharp_reduction; break;
     case Command::aspect: g_draft.aspect = g_draft.aspect == 1 ? 0 : 1; break;
     case Command::fmv_aspect:
         g_draft.fmv_aspect = static_cast<rexsettings::MovieAspect>((static_cast<int>(g_draft.fmv_aspect) + step + 3) % 3);
@@ -1920,8 +1795,6 @@ void menu_command(quickmenu::Selection choice) {
         g_draft.ui_language = language;
         g_draft.default_keys = true;
         g_draft.scale = 1;
-        g_draft.sharp_2d = 1;
-        g_draft.look = keymap::kDefaultLook;
         g_key_note = tr("Padrões selecionados. Use Aplicar para salvar.");
         break;
     }
@@ -2107,7 +1980,6 @@ bool menu_event(const SDL_Event &e) {
             if (!e.key.repeat) menu_command(g_menu.choose());
             break;
         case SDL_SCANCODE_ESCAPE: case SDL_SCANCODE_BACKSPACE: if (!e.key.repeat) back("Esc / Backspace"); break;
-        case SDL_SCANCODE_F2: if (!e.key.repeat) { cycle_look(); menu_paint(); } break;
         default:
             if (!e.key.repeat && is_help_key(k)) menu_command({Command::keys});
             break;
@@ -2380,7 +2252,6 @@ void poll() {
         if (e.type == SDL_KEYDOWN && !e.key.repeat) {
             if (is_help_key(e.key.keysym.scancode))
                 show_key_card((std::string("key ") + SDL_GetScancodeName(e.key.keysym.scancode) + " went down").c_str());
-            if (e.key.keysym.scancode == SDL_SCANCODE_F2) cycle_look();
             if (e.key.keysym.scancode == SDL_SCANCODE_F5) ps2::quick_request(ps2::QuickKey::save);
             else if (e.key.keysym.scancode == SDL_SCANCODE_F8) {
                 if (g_menu_mouse_enabled) maximo::menu_mouse().cancel();
@@ -2985,17 +2856,10 @@ bool open_window(bool fullscreen) {
     }
     // The language of a modern boot build (host/maximo_boot.cpp): PS2_MAXIMO_LANGUAGE wins over rex-settings.ini.
     if (!g_settings.language.empty() && ps2::os::env("PS2_MAXIMO_LANGUAGE").empty()) ps2::os::set_env("PS2_MAXIMO_LANGUAGE", g_settings.language);
-    g_current_field_forced = std::getenv("PS2_NO_DEINTERLACE") != nullptr;
-    if (const std::string word = ps2::os::env("PS2_LOOK"); !word.empty()) {
-        for (int i = 0; i < keymap::kLookCount; ++i)
-            if (word == keymap::look_word(i) || word == std::to_string(i)) g_look = i, g_look_forced = true;
-        if (!g_look_forced) std::fprintf(stderr, "[video] PS2_LOOK=%s is not crisp, crisp_edges, soft, soft_edges, sharp, sharp_edges or 0 to 5, ignored\n", word.c_str());
-    }
     load_keys();
     g_renderer_locked = !ps2::os::env("PS2_GS").empty() || !ps2::os::env("PS2_GPU_BACKEND").empty();
     g_scale_locked = !ps2::os::env("PS2_SCALE").empty();
     g_aniso_locked = !ps2::os::env("PS2_ANISO").empty();
-    g_sharp_locked = !ps2::os::env("PS2_SHARP_2D").empty();
     g_sync_locked = !ps2::os::env("PS2_PRESENT_MODE").empty();
     if (!g_renderer_locked) {
         if (g_settings.renderer == Renderer::cpu) ps2::os::set_env("PS2_GS", "cpu");
@@ -3004,7 +2868,6 @@ bool open_window(bool fullscreen) {
 #endif
     }
     if (!g_scale_locked && (g_settings.scale || g_keys.scale)) ps2::os::set_env("PS2_SCALE", std::to_string(internal_scale(g_settings)));
-    if (!g_sharp_locked && (g_settings.sharp_2d >= 0 || g_keys.sharp_2d >= 0)) ps2::os::set_env("PS2_SHARP_2D", std::to_string(art_filter(g_settings)));
     if (!g_sync_locked && g_settings.sync != Sync::automatic) ps2::os::set_env("PS2_PRESENT_MODE", rexsettings::sync_word(g_settings.sync));
     if (!g_aniso_locked) ps2::os::set_env("PS2_ANISO", std::to_string(g_settings.anisotropic));
     g_aniso_now = static_cast<int>(std::bit_floor(static_cast<unsigned>(std::clamp(std::atoi(ps2::os::env("PS2_ANISO").c_str()), 1, 16))));

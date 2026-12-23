@@ -44,19 +44,11 @@ struct Preferences {
     Sync sync = Sync::automatic;
     int scale = 0;      // 0 uses the value from keys.ini, then the runtime default.
     int anisotropic = 1;  // 1 = off, 2, 4, 8 or 16
-    int sharp_2d = -1;  // -1 uses the value from keys.ini.
-    int look = -1;
     bool fullscreen = false;
     bool fps = false;
-    bool current_field = false;
-    bool align_fields = false;
-    bool motion_fields = false;
-    bool dual_motion_fields = true;
     AntiAliasing anti_aliasing = AntiAliasing::off;
     bool cas = false;
     int cas_strength = 30;
-    bool area_reduction = false;
-    bool sharp_reduction = true;  // stage 11B: sharpen a reduced picture with the sharp look (F1: "Nitidez na redução")
     MovieAspect fmv_aspect = MovieAspect::pillarbox;  // F1: "Vídeos em 16:9"
     MenuAspect menu_aspect = MenuAspect::stretch;  // F1: "Menus em 16:9"
     CameraMode camera_mode = CameraMode::classic;  // F1: "Câmera"; PS2_CAMERA=modern|classic wins

@@ -134,14 +134,11 @@ bool read_option(Preferences &p, std::string_view key, std::string_view value) {
         p.anisotropic = taps;
         return true;
     }
-    if (key == "sharp_2d") return number(value, -1, 2, p.sharp_2d);
-    if (key == "look") return number(value, -1, 5, p.look);
     if (key == "fullscreen") return flag(value, p.fullscreen);
     if (key == "fps") return flag(value, p.fps);
-    if (key == "current_field") return flag(value, p.current_field);
-    if (key == "align_fields") return flag(value, p.align_fields);
-    if (key == "motion_fields") return flag(value, p.motion_fields);
-    if (key == "dual_motion_fields") return flag(value, p.dual_motion_fields);
+    // Picture choices of older versions: accepted and dropped, the presentation picks the clean picture by itself.
+    if (key == "sharp_2d" || key == "look" || key == "current_field" || key == "align_fields" || key == "motion_fields" ||
+        key == "dual_motion_fields" || key == "area_reduction" || key == "sharp_reduction") return true;
     if (key == "anti_aliasing") return option(value, kAntiAliasing, p.anti_aliasing);
     if (key == "fmv_aspect") return option(value, kMovieAspects, p.fmv_aspect);
     if (key == "menu_aspect") return option(value, kMenuAspects, p.menu_aspect);
@@ -156,8 +153,6 @@ bool read_option(Preferences &p, std::string_view key, std::string_view value) {
         p.cas_strength = (percent + 2) / 5 * 5;
         return true;
     }
-    if (key == "area_reduction") return flag(value, p.area_reduction);
-    if (key == "sharp_reduction") return flag(value, p.sharp_reduction);
     if (key == "ao_mode") return option(value, kAoModes, p.ao_mode);
     if (key == "ao_quality") return option(value, kAoQualities, p.ao_quality);
     if (key == "ao_intensity") return number(value, ps2::rexao::kIntensityMin, ps2::rexao::kIntensityMax, p.ao_intensity);
@@ -213,7 +208,6 @@ Preferences load(const std::string &path) {
     }
     if (text.starts_with("\xef\xbb\xbf")) text.erase(0, 3);
     std::istringstream lines(text);
-    bool has_legacy_composition = false, has_dual_motion_setting = false;
     int line_number = 0;
     for (std::string line; std::getline(lines, line);) {
         ++line_number;
@@ -225,11 +219,7 @@ Preferences load(const std::string &path) {
             std::fprintf(stderr, "[settings] %s:%d: ignored invalid setting\n", path.c_str(), line_number);
             continue;
         }
-        if (key == "dual_motion_fields") has_dual_motion_setting = true;
-        else if (key == "current_field" || key == "align_fields" || key == "motion_fields") has_legacy_composition = true;
     }
-    // Keep the selected mode in profiles saved before the dual-motion option existed.
-    if (has_legacy_composition && !has_dual_motion_setting) preferences.dual_motion_fields = false;
     auto ordered = preferences.pad.buttons;
     std::sort(ordered.begin(), ordered.end());
     if (std::adjacent_find(ordered.begin(), ordered.end()) != ordered.end()) {
@@ -265,14 +255,8 @@ bool save(const std::string &path, const Preferences &p, std::string &why) {
         << "sync = " << sync_word(p.sync) << '\n'
         << "scale = " << p.scale << '\n'
         << "anisotropic = " << p.anisotropic << '\n'
-        << "sharp_2d = " << p.sharp_2d << '\n'
-        << "look = " << p.look << '\n'
         << "fullscreen = " << (p.fullscreen ? "on" : "off") << '\n'
         << "fps = " << (p.fps ? "on" : "off") << '\n'
-        << "current_field = " << (p.current_field ? "on" : "off") << '\n'
-        << "align_fields = " << (p.align_fields ? "on" : "off") << '\n'
-        << "motion_fields = " << (p.motion_fields ? "on" : "off") << '\n'
-        << "dual_motion_fields = " << (p.dual_motion_fields ? "on" : "off") << '\n'
         << "anti_aliasing = " << kAntiAliasing[static_cast<int>(p.anti_aliasing)] << '\n'
         << "fmv_aspect = " << kMovieAspects[static_cast<int>(p.fmv_aspect)] << '\n'
         << "menu_aspect = " << kMenuAspects[static_cast<int>(p.menu_aspect)] << '\n'
@@ -282,8 +266,6 @@ bool save(const std::string &path, const Preferences &p, std::string &why) {
         << "texture_pack = " << (p.texture_pack ? "on" : "off") << '\n'
         << "cas = " << (p.cas ? "on" : "off") << '\n'
         << "cas_strength = " << p.cas_strength << '\n'
-        << "area_reduction = " << (p.area_reduction ? "on" : "off") << '\n'
-        << "sharp_reduction = " << (p.sharp_reduction ? "on" : "off") << '\n'
         << "ao_mode = " << kAoModes[static_cast<int>(p.ao_mode)] << '\n'
         << "ao_quality = " << kAoQualities[static_cast<int>(p.ao_quality)] << '\n'
         << "ao_intensity = " << p.ao_intensity << '\n'

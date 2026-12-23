@@ -111,13 +111,10 @@ WGPURenderPipeline g_blit_cas_scene = nullptr;
 WGPUBindGroup g_blit_group = nullptr;
 WGPUBuffer g_blit_params = nullptr;
 struct alignas(16) BlitParams {
-    std::uint32_t width, height, current, previous, history, out_width, out_height, options;
-    std::int32_t phase;
-    std::uint32_t align_source;
-    std::uint32_t older, motion_history;
-    std::uint32_t oldest, dual_history;
+    std::uint32_t width, height, current, previous, older, oldest, out_width, out_height;
+    std::int32_t row, previous_row;  // how many rows of the picture each field is moved by
+    std::uint32_t weave;             // 1: the previous field fills its own rows where the picture is still
     float uv_y;  // vertical scale of the picture's UV around the middle: 1 normally, 0.75 for a 4:3 film zoomed into a 16:9 window
-    std::uint32_t padding{};
 };
 // How a film is shown in a 16:9 game (decided once per present; the same value serves present_again): 0 stretched, 1 4:3 with bars, 2 zoomed.
 std::atomic<unsigned> g_movie_mode{0};
@@ -3257,11 +3254,10 @@ void submit(WGPUTextureView present_view = nullptr) {
         const auto cas_strength = std::min((video & kVideoCasMask) >> kVideoCasShift, 100u);
         const auto dw = static_cast<std::uint32_t>(vw), dh = static_cast<std::uint32_t>(vh);
         const auto compose_scene = mode == aa::Mode::off ? g_blit_cas_scene : g_blit_scene;
-        // Sharp look and a reduction (the same test as compose() in blit.wgsl): sharpen the reduced picture in the second pass.
+        // A reduction (the same test as compose() in blit.wgsl) is sharpened in the second pass, unless the user chose CAS.
         const bool reduced = post::g_blit.width > post::g_blit.out_width + post::g_blit.out_width / 16u ||
                              post::g_blit.height > post::g_blit.out_height + post::g_blit.out_height / 16u;
-        const bool sharp_reduce = (video & kVideoSharpReduction) && (video & 4u) && reduced;
-        const bool filtered = compose_scene && aa::prepare(g_device, g_queue, g_surface_format, dw, dh, mode, cas_strength, sharp_reduce);
+        const bool filtered = compose_scene && aa::prepare(g_device, g_queue, g_surface_format, dw, dh, mode, cas_strength, reduced);
         if (filtered) {
             color.view = aa::scene();
             rd.label = view("AA scene");
@@ -4404,10 +4400,9 @@ static void make_scaled_buffers(Mode m) {
     const auto scratch_size = [](std::uint32_t slots) {
         return (static_cast<std::uint64_t>(g_copy_words) + static_cast<std::uint64_t>(slots) * g_field_words) * 4;
     };
-    if (m == Mode::primary && wgpuDeviceGetLimits(g_device, &device_limits) == WGPUStatus_Success) {
+    if (m == Mode::primary && (g_scale & 1u) && wgpuDeviceGetLimits(g_device, &device_limits) == WGPUStatus_Success) {
         const auto limit = std::min<std::uint64_t>(device_limits.maxStorageBufferBindingSize, device_limits.maxBufferSize);
-        if (scratch_size(4) <= limit) g_field_slots = 4;
-        else if (scratch_size(3) <= limit) g_field_slots = 3;
+        if (scratch_size(4) <= limit) g_field_slots = 4;  // only odd scales need the older fields (weave in blit.wgsl)
     }
     g_scratch = make_buffer(scratch_size(g_field_slots), WGPUBufferUsage_Storage | WGPUBufferUsage_CopySrc);
     g_readback = make_buffer(static_cast<std::uint64_t>(g_copy_words) * 4, WGPUBufferUsage_MapRead | WGPUBufferUsage_CopyDst);
@@ -6564,21 +6559,21 @@ bool present(const DisplaySource &src, const DisplayRegs &regs) {
     flush_all();
     if (log.on) log.lap(log.flush);
     const std::uint32_t current = field_base(g_field), previous = field_base(g_field + g_field_slots - 1);
-    const std::uint32_t older = field_base(g_field + g_field_slots - 2);
-    const std::uint32_t oldest = g_field_slots >= 4 ? field_base(g_field + g_field_slots - 3) : current;
-    static const bool blend_disabled = std::getenv("PS2_NO_DEINTERLACE") != nullptr;
+    const std::uint32_t older = field_base(g_field + g_field_slots - 2), oldest = field_base(g_field + 2 * g_field_slots - 3);
     const auto video = ps2::video_options();
-    const bool history = src.halved && g_have_previous && g_last_width == src.width && g_last_height == src.height && !blend_disabled;
-    const bool align_source = src.halved && !src.overlay.active && ((regs.pmode & 3u) == 1u || (regs.pmode & 3u) == 2u);
+    // A picture the game shows again without a page flip keeps the parity it was drawn for: moving it would make it bounce.
+    DisplayRegs drawn = regs;
+    if (g_display_history && regs.dispfb[0] == g_previous_display.dispfb[0] && regs.dispfb[1] == g_previous_display.dispfb[1])
+        drawn.odd_field = g_previous_display.odd_field;
+    // Opposite fields are g_scale rows apart: half a field line, whose every sample is two rows here.
     const auto step = static_cast<std::int32_t>(g_scale);
-    const std::int32_t phase = history && align_source && consecutive_field(regs, g_previous_display, 1) ?
-                                   (regs.odd_field ? -step : step) : 0;
-    const bool motion_history = phase != 0 && g_field_slots >= 3 && consecutive_field(regs, g_older_display, 2) &&
-                                src.width * src.height <= (1u << 19);
-    const bool dual_history = motion_history && g_field_slots >= 4 && consecutive_field(regs, g_oldest_display, 3);
+    const auto row_of = [&](bool odd) { return !src.halved ? 0 : odd ? -(step / 2) : (step + 1) / 2; };
+    const bool weave = (g_scale & 1u) && g_field_slots >= 4 && src.halved && g_last_width == src.width && g_last_height == src.height &&
+                       consecutive_field(drawn, g_previous_display, 1) && consecutive_field(drawn, g_older_display, 2) &&
+                       consecutive_field(drawn, g_oldest_display, 3);
     g_oldest_display = g_older_display;
     g_older_display = g_previous_display;
-    g_previous_display = regs;
+    g_previous_display = drawn;
     g_display_history = std::min(g_display_history + 1, 3u);
     const std::uint32_t param = display_params(src, current);
     push_display(src, current, param);
@@ -6588,9 +6583,9 @@ bool present(const DisplaySource &src, const DisplayRegs &regs) {
                        std::memory_order_relaxed);
     const float aspect = present_aspect();
     const float vw = std::min(sw, sh * aspect), vh = vw / aspect;
-    const BlitParams blit{src.width * g_scale, src.height * g_scale, current, previous, history ? 1u : 0u,
-                          static_cast<std::uint32_t>(vw), static_cast<std::uint32_t>(vh), video,
-                          phase, align_source ? 1u : 0u, older, motion_history ? 1u : 0u, oldest, dual_history ? 1u : 0u, present_uv_y()};
+    const BlitParams blit{src.width * g_scale, src.height * g_scale, current, previous, older, oldest,
+                          static_cast<std::uint32_t>(vw), static_cast<std::uint32_t>(vh),
+                          row_of(drawn.odd_field), row_of(!drawn.odd_field), weave ? 1u : 0u, present_uv_y()};
     post::drain();  // the last picture is presented before this one's acquire
     post::g_blit = blit;  // written by the next submit before the frame's other writes
     post::g_blit_pending = true;
@@ -6744,8 +6739,6 @@ bool make_overlay_pipeline() {
 const char *active_renderer() { return g_mode == Mode::off ? "CPU" : g_renderer_name; }
 const char *active_present_mode() { return g_surface ? present_mode_name(g_present_mode) : nullptr; }
 bool supports_immediate_present() { return g_surface && g_immediate_present; }
-bool supports_motion_fields() { return g_surface && g_field_slots >= 3; }
-bool supports_dual_motion_fields() { return g_surface && g_field_slots >= 4; }
 
 void set_overlay(const std::uint32_t *rgba, std::uint32_t width, std::uint32_t height, std::uint32_t x, std::uint32_t y) {
     post::drain();
@@ -6811,13 +6804,13 @@ bool present_again() {
     if (!g_surface || !g_have_previous) return false;
     post::drain();
     // the same picture as the last present (its fields are still in the scratch buffer: the game draws nothing while it waits), with the
-    // window's size and the picture look of now
+    // window's size of now
     const float sw = static_cast<float>(g_surface_width), sh = static_cast<float>(g_surface_height);
     const float aspect = present_aspect();  // the film state of the last present
     const float vw = std::min(sw, sh * aspect), vh = vw / aspect;
     const float uv_y = present_uv_y();
     wgpuQueueWriteBuffer(g_queue, g_blit_params, offsetof(BlitParams, uv_y), &uv_y, sizeof uv_y);
-    const std::uint32_t tail[3] = {static_cast<std::uint32_t>(vw), static_cast<std::uint32_t>(vh), ps2::video_options()};
+    const std::uint32_t tail[2] = {static_cast<std::uint32_t>(vw), static_cast<std::uint32_t>(vh)};
     wgpuQueueWriteBuffer(g_queue, g_blit_params, offsetof(BlitParams, out_width), tail, sizeof tail);
     WGPUSurfaceTexture st = WGPU_SURFACE_TEXTURE_INIT;
     wgpuSurfaceGetCurrentTexture(g_surface, &st);
