@@ -22,15 +22,11 @@ INI = """# Maximo Rex Settings
 renderer = auto
 sync = auto
 scale = 2
-sharp_2d = 0
-look = 0
 fullscreen = off
 fps = off
 anti_aliasing = fxaa
 cas = off
 cas_strength = 50
-area_reduction = on
-sharp_reduction = on
 aspect = 16:9
 language = english
 

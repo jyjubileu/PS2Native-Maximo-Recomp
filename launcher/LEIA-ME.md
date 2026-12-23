@@ -41,8 +41,8 @@ forma limpa e pode ser retomada.
 | Início | Arte, versão instalada, configurações rápidas e botão **JOGAR** |
 | Instalação | ISO conferida, pasta e espaço livre conferidos, ferramentas conferidas, compilação com progresso real, retomar, reparar e reinstalar |
 | JOGAR | Liberado só com a instalação verificada e a ISO conferida. A saída do jogo vai para `<pasta>\logs\jogo-*.log`. |
-| Configurações | Proporção, tela cheia, V-Sync, idioma do jogo, renderizador, anti-serrilhado, CAS, nitidez na redução e contador de FPS, gravados no `<pasta>\saves\rex-settings.ini`. Só aceita valores do runtime. Backup do original em `rex-settings.ini.launcher-bak`. Fica bloqueado com o jogo aberto. |
-| Controles | Mapeamento atual, só para leitura. O remapeamento é no F1 do jogo. |
+| Configurações | Proporção, tela cheia, V-Sync, idioma do jogo, renderizador, anti-serrilhado, CAS e contador de FPS, gravados no `<pasta>\saves\rex-settings.ini`. Só aceita valores do runtime. Backup do original em `rex-settings.ini.launcher-bak`. Fica bloqueado com o jogo aberto. |
+| Controles | Câmera, controle, teclado e mouse, com as teclas remapeáveis. |
 | Saves | Mostra o Memory Card (`<pasta>\saves\maximo.ps2`) e abre a pasta. |
 
 ## Diferença em relação à build de desenvolvimento
@@ -59,8 +59,7 @@ Esses itens aparecem na interface como **EM DESENVOLVIMENTO** e não fazem nada:
 - atualizações;
 - Mod Loader;
 - backup e restauração de saves;
-- troca da pasta dos saves;
-- edição dos controles pelo launcher.
+- troca da pasta dos saves.
 
 ## Arquivos
 

@@ -101,7 +101,7 @@ def main() -> int:
         # on/off, um seletor informa "?" ou um valor real (nenhum seletor tem on/off)
         sel = [c for c in e["config"] if c["valor"] not in ("on", "off")]
         chaves = [c for c in e["config"] if c["valor"] in ("on", "off")]
-        ok(len(sel) == 40 and len(chaves) == 19, f"controles: 40 seletores e 19 chaves ({len(sel)} e {len(chaves)})")
+        ok(len(sel) == 38 and len(chaves) == 17, f"controles: 38 seletores e 17 chaves ({len(sel)} e {len(chaves)})")
         ok(sel and all(c["valor"] == "?" and c["texto"] == "Valor desconhecido" for c in sel),
            f"ilegível: seletores com 'Valor desconhecido' ({[(c['chave'], c['texto']) for c in sel]})")
         ok(sel and all(c["travado"] for c in sel), "ilegível: seletores travados")

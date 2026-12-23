@@ -35,7 +35,7 @@ ETAPAS = [
     ("recompilador", "Compilando o recompilador", 13),
     ("traduzir", "Traduzindo o código do jogo", 4),
     ("compilar", "Compilando o jogo", 68),
-    ("ganchos", "Ativando a troca de estilo das armas e o menu F1", 9),
+    ("ganchos", "Ativando a troca de estilo das armas e o menu de opções", 9),
     ("finalizar", "Verificando a instalação", 1),
 ]
 ROTULO = {e: r for e, r, _ in ETAPAS}  # em português: só o log técnico; o que o jogador vê vem de idioma.t("etapa.<id>")

@@ -1,5 +1,5 @@
 """Leitura e escrita do rex-settings.ini do jogo, restrita às chaves e valores que o runtime aceita
-(host/settings.cpp da Base 3). Só altera a linha da chave pedida; preserva o resto do arquivo.
+(host/settings.cpp). Só altera a linha da chave pedida; preserva o resto do arquivo.
 """
 from __future__ import annotations
 
@@ -15,7 +15,7 @@ _LIGA = ["on", "off"]
 ESQUEMA = {
     "aspect":          ("opcao", ["16:9", "4:3"], "4:3"),
     "fmv_aspect":      ("opcao", ["stretch", "pillarbox", "zoom"], "pillarbox"),
-    "ui_language":     ("opcao", ["pt-BR", "en", "es", "fr", "de", "it"], "pt-BR"),  # idioma do F1 = o do launcher (F1IDIOMA-01)
+    "ui_language":     ("opcao", ["pt-BR", "en", "es", "fr", "de", "it"], "pt-BR"),  # idioma do menu do jogo = o do launcher (F1IDIOMA-01)
     "menu_aspect":     ("opcao", ["stretch", "pillarbox", "art"], "stretch"),
     "camera_mode":     ("opcao", ["classic", "modern"], "classic"),
     "fullscreen":      ("flag", _LIGA, "off"),
@@ -24,15 +24,10 @@ ESQUEMA = {
     "language":        ("opcao", ["english", "french", "spanish", "german", "italian"], "english"),
     "renderer":        ("opcao", ["auto", "dx12", "vulkan", "cpu"], "auto"),
     "scale":           ("opcao", ["1", "2", "3", "4"], "1"),
-    "look":            ("opcao", ["0", "1", "2", "3", "4", "5"], "5"),
     "anisotropic":     ("opcao", ["1", "2", "4", "8", "16"], "1"),
-    "sharp_2d":        ("opcao", ["0", "1", "2"], "1"),
-    "entrelacado":     ("opcao", ["blend", "current", "aligned", "adaptive", "dual"], "dual"),  # quatro chaves do .ini, como no F1
     "anti_aliasing":   ("opcao", ["off", "fxaa", "smaa"], "off"),
     "cas":             ("flag", _LIGA, "off"),
     "cas_strength":    ("opcao", [str(n) for n in range(0, 101, 5)], "30"),
-    "sharp_reduction": ("flag", _LIGA, "on"),
-    "area_reduction":  ("flag", _LIGA, "off"),
     "fps":             ("flag", _LIGA, "off"),
     "dyn_light":       ("flag", _LIGA, "off"),
     "bloom":           ("flag", _LIGA, "on"),
@@ -43,6 +38,7 @@ ESQUEMA = {
     "ao_radius":       ("opcao", [str(n) for n in range(25, 401, 25)], "100"),
     "ao_temporal":     ("flag", _LIGA, "off"),
     "ao_debug":        ("opcao", ["off", "depth", "ao"], "off"),
+    "mouse_sensitivity": ("opcao", [str(n) for n in range(20, 301, 10)], "100"),
     "mouse_invert_x":  ("flag", _LIGA, "off"),
     "mouse_invert_y":  ("flag", _LIGA, "off"),
     "pad.deadzone":    ("opcao", [str(n) for n in range(0, 41, 5)], "0"),
@@ -55,7 +51,7 @@ ESQUEMA = {
     "pad.invert_rx":   ("flag", _LIGA, "off"),
     "pad.invert_ry":   ("flag", _LIGA, "off"),
 }
-# botões físicos com o nome que o SDL2 dá a cada um, na ordem dos números dele (o 5, guide, é do menu F1)
+# botões físicos com o nome que o SDL2 dá a cada um, na ordem dos números dele (o 5, guide, abre o menu do jogo)
 _SDL = ["a", "b", "x", "y", "back", "guide", "start", "leftstick", "rightstick", "leftshoulder", "rightshoulder", "dpup", "dpdown",
         "dpleft", "dpright", "misc1", "paddle1", "paddle2", "paddle3", "paddle4", "touchpad", "lefttrigger", "righttrigger"]
 BOTOES = {"cross": "a", "circle": "b", "square": "x", "triangle": "y", "l1": "leftshoulder", "r1": "rightshoulder", "l2": "lefttrigger",
@@ -66,14 +62,20 @@ ESQUEMA |= {f"pad.{k}": ("opcao", [b for b in _SDL if b != "guide"], v) for k, v
 # shortcut: um keys.ini editado à mão não aparece aqui, ler o arquivo se alguém usar os dois
 TECLAS = {
     "dpad_up": [82], "dpad_down": [81], "dpad_left": [80], "dpad_right": [79], "left_up": [26], "left_down": [22], "left_left": [4],
-    "left_right": [7], "right_up": [12], "right_down": [14], "right_left": [13], "right_right": [15], "cross": [44, 40, 88],
-    "circle": [8, 1001], "square": [1000], "triangle": [1002], "l1": [225, 1004], "r1": [9], "l2": [20], "r2": [21], "l3": [27],
-    "r3": [6], "start": [41], "select": [43, 42], "roll": [224, 1003], "rage": [25]}
-_RESERVADAS = {58, 59, 62, 65, 66, 68}  # F1, F2, F5, F8, F9 e F11: atalhos do próprio jogo
+    "left_right": [7], "right_up": [12], "right_down": [14], "right_left": [13], "right_right": [15], "cross": [44],
+    "circle": [1001, 10], "square": [1000], "triangle": [1002], "l1": [21], "r1": [9], "l2": [20], "r2": [225, 1004], "l3": [27],
+    "r3": [6], "start": [41], "select": [43]}
+_NOVAS = {  # ações que não são um botão do PS2: cedem a tecla que o jogador já deu a um botão (keymap.cpp, yield_taken_keys())
+    "walk": [224], "weapon_1": [30], "weapon_2": [31], "weapon_3": [32], "weapon_4": [33], "weapon_next": [1011], "weapon_previous": [1010],
+    "interact": [8], "confirm": [8, 40, 88], "back": [41, 42], "skip": [41]}
+TECLAS |= _NOVAS
+# quando cada ação vale (keymap.cpp, where()): a mesma tecla serve a duas ações que nunca valem juntas (Esc: pausa, volta e pula cena)
+_JOGANDO, _MENUS, _CENAS = 1, 2, 4
+_MOMENTO = dict.fromkeys(TECLAS, _JOGANDO | _MENUS | _CENAS) | dict.fromkeys(_NOVAS, _JOGANDO) | {
+    "cross": _JOGANDO, "circle": _JOGANDO, "square": _JOGANDO, "triangle": _JOGANDO, "start": _JOGANDO, "select": _JOGANDO | _MENUS,
+    "confirm": _MENUS, "back": _MENUS, "skip": _CENAS}
+_RESERVADAS = {58, 62, 65, 66, 68}  # as teclas F que o jogo não aceita remapear (keymap.cpp, is_reserved())
 _ILUMINACAO = ("dyn_light", "bloom", "color_grade", "ao_")
-_ENTRELACADO = {  # valor: current_field, align_fields, motion_fields, dual_motion_fields
-    "blend": "off off off off", "current": "on off off off", "aligned": "off on off off", "adaptive": "off on on off", "dual": "off on on on"}
-_CAMPOS = ("current_field", "align_fields", "motion_fields", "dual_motion_fields")
 
 _TRAVA = threading.Lock()  # o IPC atende cada pedido numa thread: duas gravações nunca leem/escrevem ao mesmo tempo
 _LINHA = re.compile(r"^\s*([A-Za-z0-9_.]+)\s*=\s*(.*?)\s*$")
@@ -123,12 +125,8 @@ def ler() -> dict:
                     continue
                 k, v = m.groups()
                 (pad if k.startswith("pad.") else valores)[k.removeprefix("pad.") if k.startswith("pad.") else k] = v
-    if any(c in valores for c in _CAMPOS):  # um arquivo sem dual_motion_fields é anterior a ele: vale desligado
-        on = [valores.get(c) == "on" for c in _CAMPOS]
-        valores["entrelacado"] = "current" if on[0] else "dual" if on[3] else "adaptive" if on[2] else "aligned" if on[1] else "blend"
-    for k, automatico in (("scale", "0"), ("look", "-1"), ("sharp_2d", "-1")):
-        if valores.get(k) == automatico:
-            del valores[k]  # "automático" do runtime = o padrão
+    if valores.get("scale") == "0":
+        del valores["scale"]  # "automático" do runtime = o padrão
     return {
         "arquivo": str(p) if p else "", "existe": existe, "legivel": legivel, "aviso": aviso,
         "valores": valores, "controle": pad, "teclas": _teclas(valores),
@@ -138,8 +136,11 @@ def ler() -> dict:
 
 def _teclas(valores: dict) -> dict:
     """As teclas em uso: a linha key.<ação> do arquivo ou, sem ela, as de fábrica."""
-    return {a: [int(n) for n in re.findall(r"\d+", valores[f"key.{a}"].split("#")[0])] if f"key.{a}" in valores else fabrica
-            for a, fabrica in TECLAS.items()}
+    teclas = {a: [int(n) for n in re.findall(r"\d+", valores[f"key.{a}"].split("#")[0])] if f"key.{a}" in valores else fabrica
+              for a, fabrica in TECLAS.items()}
+    for a in _NOVAS:
+        teclas[a] = [n for n in teclas[a] if not any(n in ts and _MOMENTO[a] & _MOMENTO[b] for b, ts in teclas.items() if b not in _NOVAS)]
+    return teclas
 
 
 def gravar(chave: str, valor: str) -> dict:
@@ -199,10 +200,10 @@ def _gravar(chave: str, valor: str) -> dict:
 
 
 def _mudancas(chave: str, valor: str, atual: dict) -> dict:
-    """As linhas que a escolha muda (None apaga a linha: volta o padrão do runtime), com as mesmas trocas do F1."""
+    """As linhas que a escolha muda (None apaga a linha: volta o padrão do runtime), com as mesmas trocas do menu do jogo."""
     if chave == "restaurar":
         presentes = [*atual["valores"], *(f"pad.{k}" for k in atual["controle"])]
-        teclado = [k for k in presentes if k.startswith(("key.", "mouse_invert_"))]
+        teclado = [k for k in presentes if k.startswith(("key.", "mouse_"))]
         controle = [k for k in presentes if k.startswith("pad.")]
         luz = [k for k in presentes if k.startswith(_ILUMINACAO)]
         if valor == "controle":
@@ -211,16 +212,14 @@ def _mudancas(chave: str, valor: str, atual: dict) -> dict:
             return dict.fromkeys(luz)
         if valor == "teclado":
             return dict.fromkeys(teclado) | {"default_keys": "on"}
-        opcoes = [k for k in presentes if (k in ESQUEMA or k in _CAMPOS) and k not in ("ui_language", "language")]
+        opcoes = [k for k in presentes if k in ESQUEMA and k not in ("ui_language", "language")]
         return dict.fromkeys([*opcoes, *teclado, *controle, *luz]) | {"default_keys": "on"}
-    if chave == "entrelacado":
-        return dict(zip(_CAMPOS, _ENTRELACADO[valor].split()))
     if chave.startswith("key."):
         acao, n, teclas = chave[4:], int(valor), atual["teclas"]
         mudou = {chave: valor}
         saem = [t for t in teclas[acao] if t != n]
         for outra, ts in teclas.items():
-            if outra != acao and n in ts:  # quem tinha a tecla fica com as que esta ação usava
+            if outra != acao and n in ts and _MOMENTO[outra] & _MOMENTO[acao]:  # quem tinha a tecla fica com as que esta ação usava
                 resto = [t for t in ts if t != n]
                 mudou[f"key.{outra}"] = ", ".join(str(t) for t in [*resto, *(t for t in saem if t not in resto)])
         return mudou

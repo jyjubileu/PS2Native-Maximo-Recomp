@@ -31,7 +31,7 @@ import time
 from pathlib import Path
 
 INI = "# Maximo Rex Settings\nrenderer = auto\nsync = auto\nfullscreen = off\nfps = off\nanti_aliasing = fxaa\ncas = off\n" \
-      "sharp_reduction = on\naspect = 16:9\nlanguage = english\npad.cross = a\n"
+      "aspect = 16:9\nlanguage = english\npad.cross = a\n"
 PONTOS = [(0.5, 0.5), (0.06, 0.5), (0.94, 0.5), (0.5, 0.1), (0.5, 0.9), (0.06, 0.1), (0.94, 0.1), (0.06, 0.9), (0.94, 0.9)]
 CLICAVEIS = [".aba", ".btn", "select", ".chave", ".link", ".link-vermelho", ".abrir", ".botao-jogar", ".jan", "input"]
 u32 = ctypes.WinDLL("user32")

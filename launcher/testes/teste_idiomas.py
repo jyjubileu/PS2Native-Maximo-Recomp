@@ -118,13 +118,13 @@ proprios = {"cross", "circle", "square", "triangle", "l1", "r1", "l2", "r2", "l3
 for tabela in ("GRAFICOS", "ILUMINACAO", "CAMERA", "TECLADO"):
     montadas |= {"rot." + x for x in ids(tabela)}
 montadas |= {x for x in ids("CONTROLE") if x[4:] not in proprios}
-montadas |= {"pad." + x[5:] if x.startswith("dpad_") else "tecla." + x for x in ids("TECLAS") if x not in proprios}
+montadas |= {"pad." + x[5:] if x.startswith("dpad_") else "tecla." + x for x in ids("TECLAS")}
 montadas |= {f"mouse.{n}" for n in (1000, 1001, 1002, 1003, 1004, 1010, 1011)}
 from rexlauncher.configuracoes import ESQUEMA, TECLAS  # noqa: E402
 ok(set(ids("GRAFICOS") + ids("ILUMINACAO") + ids("CAMERA") + ids("CONTROLE") + ids("TECLADO")) | {"language", "ui_language"} == set(ESQUEMA),
    "toda opção do esquema tem uma linha no launcher (e vice-versa)")
 ok(set(ids("TECLAS")) == set(TECLAS), "toda ação do teclado tem uma linha no launcher")
-montadas |= {f"opt.{k}.{x}" for k in ("look", "sharp_2d", "entrelacado", "ao_mode", "ao_quality", "ao_debug", "pad.weapon_switch") for x in ESQUEMA[k][1]}
+montadas |= {f"opt.{k}.{x}" for k in ("ao_mode", "ao_quality", "ao_debug", "pad.weapon_switch") for x in ESQUEMA[k][1]}
 montadas.add("opt.anisotropic.1")  # os outros valores aparecem como "2x"
 montadas |= {"opt.pad.weapon_wheel.-1"} | {"cfg.restaurar_" + g for g in ("iluminacao", "tudo", "controle", "teclado")}
 for d in set(re.findall(r'confirmar\("(\w+)"', cpp)):
