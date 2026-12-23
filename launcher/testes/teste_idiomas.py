@@ -105,15 +105,28 @@ for m in re.finditer(r'(?<![\w.])(tv|t)\(\s*"([^"]+)"\s*[,)]', cpp):
         if nomes != set(VAR.findall(pt[chave])):
             erros_vars.append((chave, nomes))
 usadas_cpp |= {s for s in re.findall(r'"([a-z]+(?:\.[A-Za-z0-9_:]+)+)"', cpp) if s.split(".")[0] in prefixos}
+usadas_cpp -= {"cfg.restaurar_"} | {f"pad.{x}" for x in ("cross", "circle", "square", "triangle", "l1", "r1", "l2", "r2", "l3", "r3", "start", "select")}  # nomes próprios (nome_botao_ps2)
 ok(len(usadas_cpp) > 25 and usadas_cpp <= set(pt), f"chaves literais do main.cpp ({len(usadas_cpp)}) existem no pt-BR: {sorted(usadas_cpp - set(pt))}")
 ok(not erros_vars, f"tv() do main.cpp passa exatamente as variáveis da chave: {erros_vars}")
 
 montadas = set()  # chaves montadas por tabela no main.cpp
-for tabela in ("GRAFICOS", "SO_F1"):
-    ids = re.search(tabela + r"\[\] = \{(.*?)\};", cpp, re.S).group(1)
-    montadas |= {"rot." + x for x in re.findall(r'"(\w+)"', ids)}
-montadas |= {"pad." + x for x in re.findall(r'\{"(\w+)", ""\}', cpp)}
-montadas |= {"pad." + x for x in re.findall(r'"(\w+)"', re.search(r"PAD_AJUSTES\[\] = \{(.*?)\};", cpp, re.S).group(1))}
+def ids(tabela):
+    return re.findall(r'"([\w.]+)"', re.search(tabela + r" = \{(.*?)\};", cpp, re.S).group(1))
+
+
+proprios = {"cross", "circle", "square", "triangle", "l1", "r1", "l2", "r2", "l3", "r3", "start", "select"}  # nome_botao_ps2()
+for tabela in ("GRAFICOS", "ILUMINACAO", "CAMERA", "TECLADO"):
+    montadas |= {"rot." + x for x in ids(tabela)}
+montadas |= {x for x in ids("CONTROLE") if x[4:] not in proprios}
+montadas |= {"pad." + x[5:] if x.startswith("dpad_") else "tecla." + x for x in ids("TECLAS") if x not in proprios}
+montadas |= {f"mouse.{n}" for n in (1000, 1001, 1002, 1003, 1004, 1010, 1011)}
+from rexlauncher.configuracoes import ESQUEMA, TECLAS  # noqa: E402
+ok(set(ids("GRAFICOS") + ids("ILUMINACAO") + ids("CAMERA") + ids("CONTROLE") + ids("TECLADO")) | {"language", "ui_language"} == set(ESQUEMA),
+   "toda opção do esquema tem uma linha no launcher (e vice-versa)")
+ok(set(ids("TECLAS")) == set(TECLAS), "toda ação do teclado tem uma linha no launcher")
+montadas |= {f"opt.{k}.{x}" for k in ("look", "sharp_2d", "entrelacado", "ao_mode", "ao_quality", "ao_debug", "pad.weapon_switch") for x in ESQUEMA[k][1]}
+montadas.add("opt.anisotropic.1")  # os outros valores aparecem como "2x"
+montadas |= {"opt.pad.weapon_wheel.-1"} | {"cfg.restaurar_" + g for g in ("iluminacao", "tudo", "controle", "teclado")}
 for d in set(re.findall(r'confirmar\("(\w+)"', cpp)):
     montadas |= {f"dlg.{d}.{x}" for x in ("titulo", "texto", "sim", "nao")}
 montadas |= {f"sit.{x}" for x in ("nao_instalado", "em_andamento", "instalada", "interrompida", "falhou", "desconhecida")}

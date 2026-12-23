@@ -217,6 +217,12 @@ select selectbox option:hover, select selectbox option:checked { background-colo
 /* ---------- aba Jogar e componentes das páginas (REX-NATIVE-03, B2; ui/css/launcher.css da v0.3.2) ---------- */
 .oculto { display: none; }
 .pagina-cheia { overflow-y: auto; }
+.rolagem { height: 540dp; padding-right: 14dp; overflow-y: auto; }
+.pagina-cheia scrollbarvertical { width: 10dp; }
+.pagina-cheia scrollbarvertical slidertrack { background-color: #ffffff12; border-radius: 5dp; }
+.pagina-cheia scrollbarvertical sliderbar { width: 10dp; min-height: 40dp; background-color: #a70922; border-radius: 5dp; }
+.pagina-cheia scrollbarvertical sliderbar:hover, .pagina-cheia scrollbarvertical sliderbar:active { background-color: #e3263f; }
+.pagina-cheia scrollbarvertical sliderarrowdec, .pagina-cheia scrollbarvertical sliderarrowinc { width: 0; height: 0; }
 .pagina-cheia h2 { display: flex; align-items: center; font-size: 19dp; margin: 0 0 12dp; }
 .pagina-cheia h2 img { width: 22dp; height: 22dp; margin-right: 10dp; image-color: #ff5a6b; }
 .pagina-cheia h2.mt { margin-top: 22dp; }
@@ -306,13 +312,8 @@ input.text.desabilitado { opacity: 0.5; }
 .grade-opcoes .linha { width: 621dp; height: 46dp; }
 .grade-opcoes .linha .rotulo { flex: 1; }
 .grade-opcoes select, .grade-opcoes select selectbox { width: 230dp; }
-.somente-leitura .linha { color: #bbb6bc; }
-.somente-leitura .valor { color: #e9e4e6; font-size: 15dp; }
-.tabela { font-size: 14.5dp; }
-.tr { display: flex; border-bottom: 1dp #ffffff10; padding: 4dp 8dp; }
-.tr .td { flex: 1; }
-.tr.th { color: #bbb6bc; border-bottom: 1dp #413740; padding: 6dp 8dp; }
-#c-ajustes .dado .dt { width: 200dp; }
+.grade-opcoes .tecla { width: 230dp; justify-content: center; font-size: 15dp; white-space: nowrap; overflow: hidden; }
+.grade-opcoes .tecla.capturando { border-color: #f3dca0; color: #f3dca0; }
 .futuro-grande { margin: 0; padding: 26dp; font-size: 15dp; }
 .futuro-grande strong { font-size: 20dp; margin-bottom: 8dp; }
 

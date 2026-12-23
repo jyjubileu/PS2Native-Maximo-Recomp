@@ -126,19 +126,22 @@
 	<div class="pagina pagina-cheia" id="pg-graficos">
 		<h1 data-t="graf.titulo">Gráficos</h1>
 		<p class="intro" data-t="graf.intro.rml">Opções reais do runtime, gravadas no <span class="mono" id="g-ini">rex-settings.ini</span>. Com o jogo aberto, use o F1.</p>
+		<div class="rolagem">
 		<div class="grade-opcoes" id="g-editaveis"/>
-		<h3 data-t="graf.so_f1">Ajustadas só pelo F1 nesta versão do launcher</h3>
-		<div class="grade-opcoes somente-leitura" id="g-leitura"/>
+		<h3 data-t="graf.h_iluminacao">Iluminação</h3>
+		<div class="grade-opcoes" id="g-iluminacao"/>
+		</div>
 	</div>
 	<div class="pagina pagina-cheia" id="pg-controles">
 		<h1 data-t="ctrl.titulo">Controles</h1>
-		<p class="intro" data-t="ctrl.intro.rml">Mapeamento atual do controle (leitura do <span class="mono">rex-settings.ini</span>). Remapeie no jogo: F1 → Controles.</p>
-		<div class="colunas">
-			<div class="bloco tabela"><div class="tr th"><div class="td" data-t="ctrl.botao_ps2">Botão do PS2</div><div class="td" data-t="ctrl.controle_sdl">Controle (SDL)</div></div><div id="c-botoes"/></div>
-			<div class="bloco">
-				<div id="c-ajustes"/>
-				<div class="futuro"><strong><span data-t="ctrl.futuro_titulo">Edição do mapeamento pelo launcher</span><span class="selo" data-t="selo.dev">EM DESENVOLVIMENTO</span></strong><span data-t="ctrl.futuro_texto">Por enquanto o mapeamento é feito no F1 do jogo.</span></div>
-			</div>
+		<p class="intro" data-t="ctrl.intro.rml">As mesmas opções do F1. Com o jogo aberto, use o F1.</p>
+		<div class="rolagem">
+		<h3 data-t="ctrl.h_camera">Câmera</h3>
+		<div class="grade-opcoes" id="c-camera"/>
+		<h3 data-t="ctrl.h_controle">Controle</h3>
+		<div class="grade-opcoes" id="c-controle"/>
+		<h3 data-t="ctrl.h_teclado">Teclado e mouse</h3>
+		<div class="grade-opcoes" id="c-teclado"/>
 		</div>
 	</div>
 	<div class="pagina pagina-cheia" id="pg-mods">

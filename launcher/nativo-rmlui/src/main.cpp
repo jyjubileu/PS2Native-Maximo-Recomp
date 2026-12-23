@@ -209,6 +209,20 @@ std::string rotulo_opcao(const std::string& chave, const std::string& valor) {  
     static const std::map<std::string, std::string> proprios = {  // nomes próprios e idiomas do jogo: iguais em todos os idiomas
         {"dx12", "DirectX 12"}, {"vulkan", "Vulkan"}, {"fxaa", "FXAA"}, {"smaa", "SMAA 1x"}, {"english", "English"},
         {"french", "Français"}, {"spanish", "Español"}, {"german", "Deutsch"}, {"italian", "Italiano"}};
+    static const std::map<std::string, std::string> botoes = {{"a", "A"}, {"b", "B"}, {"x", "X"}, {"y", "Y"}, {"back", "Back / Share"}, {"start", "Start / Options"},
+        {"leftstick", "L3"}, {"rightstick", "R3"}, {"leftshoulder", "LB / L1"}, {"rightshoulder", "RB / R1"}, {"lefttrigger", "LT / L2"},
+        {"righttrigger", "RT / R2"}, {"dpup", "D-pad ↑"}, {"dpdown", "D-pad ↓"}, {"dpleft", "D-pad ←"}, {"dpright", "D-pad →"}, {"misc1", "Misc"},
+        {"paddle1", "Paddle 1"}, {"paddle2", "Paddle 2"}, {"paddle3", "Paddle 3"}, {"paddle4", "Paddle 4"}, {"touchpad", "Touchpad"},
+        {"15", "Misc"}, {"16", "Paddle 1"}, {"17", "Paddle 2"}, {"18", "Paddle 3"}, {"19", "Paddle 4"}, {"20", "Touchpad"}};
+    if (chave == "scale") {
+        const int n = std::atoi(valor.c_str());
+        return std::to_string(640 * n) + " x " + std::to_string(448 * n);
+    }
+    if (chave == "anisotropic") return valor + "x";
+    for (const char* c : {"cas_strength", "ao_intensity", "ao_radius", "pad.deadzone", "pad.sensitivity"})
+        if (chave == c) return valor + "%";
+    if (chave.rfind("pad.", 0) == 0)
+        if (auto b = botoes.find(valor); b != botoes.end()) return b->second;
     auto it = proprios.find(valor);
     return it == proprios.end() ? valor : it->second;
 }
@@ -551,14 +565,41 @@ void pedir_fechar() {
 }
 // ---------- abas Gráficos, Controles e Mods (REX-NATIVE-03, B3; renderConfig do app.js da v0.3.2) ----------
 // Rótulos e opções vêm do catálogo: rot.<chave>, opt.<chave>.<valor> (ver rotulo_opcao), pad.<id> (direcionais e ajustes).
-const char* const GRAFICOS[] = {"aspect", "fmv_aspect", "menu_aspect", "camera_mode", "fullscreen", "texture_pack", "sync", "renderer", "anti_aliasing", "cas", "sharp_reduction", "fps"};
-const char* const SO_F1[] = {"scale", "cas_strength", "look", "sharp_2d", "area_reduction"};  // ordem do ESQUEMA
-const std::pair<const char*, const char*> PAD[] = {  // texto vazio = rótulo do catálogo (pad.<id>)
-    {"cross", "✕ Cross"}, {"circle", "○ Circle"}, {"square", "□ Square"}, {"triangle", "△ Triangle"}, {"l1", "L1"}, {"r1", "R1"},
-    {"l2", "L2"}, {"r2", "R2"}, {"l3", "L3"}, {"r3", "R3"}, {"start", "Start"}, {"select", "Select"}, {"up", ""},
-    {"down", ""}, {"left", ""}, {"right", ""}};
-const char* const PAD_AJUSTES[] = {"deadzone", "sensitivity", "rumble", "weapon_switch",
-                                   "invert_lx", "invert_ly", "invert_rx", "invert_ry"};bool g_config_montada = false;
+const std::vector<const char*> GRAFICOS = {"aspect", "fmv_aspect", "menu_aspect", "scale", "fullscreen", "texture_pack", "sync", "renderer", "look", "anisotropic", "sharp_2d",
+    "anti_aliasing", "entrelacado", "cas", "cas_strength", "sharp_reduction", "area_reduction", "fps"};
+const std::vector<const char*> ILUMINACAO = {"dyn_light", "bloom", "color_grade", "ao_mode", "ao_quality", "ao_intensity", "ao_radius", "ao_temporal", "ao_debug"};
+const std::vector<const char*> CAMERA = {"camera_mode"};
+const std::vector<const char*> CONTROLE = {"pad.deadzone", "pad.sensitivity", "pad.weapon_switch", "pad.weapon_wheel", "pad.invert_lx", "pad.invert_ly",
+    "pad.invert_rx", "pad.invert_ry", "pad.rumble", "pad.cross", "pad.circle", "pad.square", "pad.triangle", "pad.l1", "pad.r1", "pad.l2", "pad.r2",
+    "pad.l3", "pad.r3", "pad.start", "pad.select", "pad.up", "pad.down", "pad.left", "pad.right"};
+const std::vector<const char*> TECLADO = {"mouse_invert_x", "mouse_invert_y"};
+const std::vector<const char*> TECLAS = {"left_up", "left_down", "left_left", "left_right", "right_up", "right_down", "right_left", "right_right", "dpad_up",
+    "dpad_down", "dpad_left", "dpad_right", "cross", "circle", "square", "triangle", "l1", "r1", "l2", "r2", "l3", "r3", "start", "select", "roll", "rage"};
+std::string g_captura;  // ação do teclado que espera a tecla nova ("" = nenhuma)
+
+std::string nome_botao_ps2(const std::string& b) {  // vazio: o nome vem do catálogo
+    static const std::map<std::string, std::string> nomes = {{"cross", "✕ Cross"}, {"circle", "○ Circle"}, {"square", "□ Square"},
+        {"triangle", "△ Triangle"}, {"l1", "L1"}, {"r1", "R1"}, {"l2", "L2"}, {"r2", "R2"}, {"l3", "L3"}, {"r3", "R3"}, {"start", "Start"}, {"select", "Select"}};
+    auto it = nomes.find(b);
+    return it == nomes.end() ? "" : it->second;
+}
+std::string rotulo_config(const std::string& k) {
+    if (k.rfind("pad.", 0) != 0) return t("rot." + k);
+    const std::string nome = nome_botao_ps2(k.substr(4));
+    return nome.empty() ? t(k) : nome;
+}
+std::string rotulo_tecla(const std::string& acao) {
+    const std::string nome = nome_botao_ps2(acao);
+    if (!nome.empty()) return nome;
+    return acao.rfind("dpad_", 0) == 0 ? t("pad." + acao.substr(5)) : t("tecla." + acao);
+}
+std::string nome_tecla(int n) {
+    if (n >= 1000) return t("mouse." + std::to_string(n));
+    const char* nome = SDL_GetScancodeName(SDL_Scancode(n));
+    return nome && *nome ? nome : std::to_string(n);
+}
+
+bool g_config_montada = false;
 
 // ---------- aplicação do idioma do launcher (REX-NATIVE-13) ----------
 // Cada elemento com data-t recebe o texto do catálogo; chave terminada em ".rml" tem marcação interna (sem escape).
@@ -619,29 +660,44 @@ void mudar_idioma(const std::string& novo) {
 void html_se_mudou(const char* id, const std::string& rml) {  // não refaz o layout (nem perde o foco) sem mudança
     if (auto* e = el(id)) if (e->GetInnerRML() != rml) e->SetInnerRML(rml);
 }
-std::string ou_traco(const json::Valor& v) { return v.str().empty() ? "—" : v.str(); }
-
 void render_config() {
     const json::Valor &c = g_E["config"], &v = c["valores"], &esq = c["esquema"];
     const bool rodando = g_E["jogo"]["rodando"].verdade(), ilegivel = config_ilegivel(), travado = rodando || ilegivel;
     g_render = true;  // as mudanças feitas aqui não gravam nada
+    const auto valor = [&](const std::string& k) {  // o do arquivo ou, sem a linha, o padrão do jogo
+        const std::string x = k.rfind("pad.", 0) == 0 ? c["controle"][k.substr(4)].str() : v[k].str();
+        return x.empty() ? esq[k]["padrao"].str() : x;
+    };
     if (!g_config_montada && !esq.nulo()) {  // linhas editáveis montadas uma vez: o seletor aberto sobrevive às atualizações
-        std::string r;
-        for (const char* k : GRAFICOS) {
-            r += "<div class=\"linha\"><div class=\"rotulo\">" + esc(t(std::string("rot.") + k)) + "</div>";
-            if (esq[k]["tipo"].str() == "flag") {
-                r += "<div class=\"chave\" data-chave=\"" + std::string(k) + "\" data-on=\"on\" data-off=\"off\"/></div>";
-                continue;
+        const auto linhas = [&](const std::vector<const char*>& chaves) {
+            std::string r;
+            for (const std::string k : chaves) {
+                r += "<div class=\"linha\"><div class=\"rotulo\">" + esc(rotulo_config(k)) + "</div>";
+                if (esq[k]["tipo"].str() == "flag") {
+                    r += "<div class=\"chave\" data-chave=\"" + k + "\" data-on=\"on\" data-off=\"off\"/></div>";
+                    continue;
+                }
+                r += "<select data-chave=\"" + k + "\">";
+                for (const auto& o : esq[k]["valores"].l)
+                    r += "<option value=\"" + esc(o.str()) + "\">" + esc(rotulo_opcao(k, o.str())) + "</option>";
+                r += "</select>";
+                if (k == "menu_aspect") r += "<div class=\"btn\" id=\"btn-menu-arte\"><span>" + esc(t("cfg.menu_arte.escolher")) + "</span></div>";
+                r += "</div>";
+                if (k == "camera_mode") r += "<div class=\"nota\">" + esc(t("ajuda.camera_mode")) + "</div>";
             }
-            r += "<select data-chave=\"" + std::string(k) + "\">";
-            for (const auto& o : esq[k]["valores"].l)
-                r += "<option value=\"" + esc(o.str()) + "\">" + esc(rotulo_opcao(k, o.str())) + "</option>";
-            r += "</select>";
-            if (std::string(k) == "menu_aspect") r += "<div class=\"btn\" id=\"btn-menu-arte\">" + esc(t("cfg.menu_arte.escolher")) + "</div>";
-            r += "</div>";
-            if (std::string(k) == "camera_mode") r += "<div class=\"nota\">" + esc(t("ajuda.camera_mode")) + "</div>";
-        }
-        if (auto* e = el("g-editaveis")) e->SetInnerRML(r), g_config_montada = true;
+            return r;
+        };
+        std::string teclas = linhas(TECLADO);
+        for (const std::string a : TECLAS)
+            teclas += "<div class=\"linha\"><div class=\"rotulo\">" + esc(rotulo_tecla(a)) + "</div><div class=\"btn tecla\" id=\"tecla-" + a + "\" data-tecla=\"" + a + "\"/></div>";
+        const auto restaurar = [](const char* grupo) {
+            return "<div class=\"linha\"><div class=\"rotulo\">" + esc(t(std::string("cfg.restaurar_") + grupo)) + "</div><div class=\"btn tecla\" data-restaurar=\"" +
+                   grupo + "\"><span>" + esc(t("dlg.restaurar.sim")) + "</span></div></div>";
+        };
+        const std::pair<const char*, std::string> grades[] = {{"g-editaveis", linhas(GRAFICOS)}, {"g-iluminacao", linhas(ILUMINACAO) + restaurar("iluminacao") + restaurar("tudo")},
+            {"c-camera", linhas(CAMERA)}, {"c-controle", linhas(CONTROLE) + restaurar("controle")}, {"c-teclado", teclas + restaurar("teclado")}};
+        for (const auto& [id, rml] : grades)
+            if (auto* e = el(id)) e->SetInnerRML(rml), g_config_montada = true;
     }
     // valores de todos os controles (painel do Início e Gráficos), como o renderConfig da v0.3.2; travados com o jogo aberto
     Rml::ElementList cs;
@@ -649,7 +705,7 @@ void render_config() {
     for (auto* e : cs) {
         const std::string k = e->GetAttribute<Rml::String>("data-chave", "");
         const auto pend = g_config_pendente.find(k);
-        const std::string val = pend != g_config_pendente.end() ? pend->second : v[k].str();
+        const std::string val = pend != g_config_pendente.end() ? pend->second : valor(k);
         if (auto* s = dynamic_cast<Rml::ElementFormControlSelect*>(e)) {
             // .ini ilegível: "Valor desconhecido" em vez da primeira opção (que parecia o valor real); some quando volta a ler
             int desc = -1;
@@ -658,10 +714,17 @@ void render_config() {
             if (ilegivel && desc < 0) s->Add(t("msg.valor_desconhecido"), DESCONHECIDO);
             if (!ilegivel && desc >= 0) s->Remove(desc);
             std::string x = ilegivel ? std::string(DESCONHECIDO) : val;
-            if (!ilegivel && k == "fmv_aspect" && x != "stretch" && x != "zoom") x = "pillarbox";  // ausente ou desconhecido = padrão
-            if (!ilegivel && k == "menu_aspect" && x != "pillarbox" && x != "art") x = "stretch";  // ausente ou desconhecido = padrão
-            if (!ilegivel && k == "camera_mode" && x != "modern") x = "classic";  // ausente ou desconhecido = clássica
-            if (x.empty()) x = k == "language" ? "english" : s->GetOption(0) ? s->GetOption(0)->GetAttribute<Rml::String>("value", "") : "";
+            const auto& aceitos = esq[k]["valores"].l;
+            if (!ilegivel && std::none_of(aceitos.begin(), aceitos.end(), [&](const json::Valor& o) { return o.str() == x; })) {
+                const bool numero = !x.empty() && x.find_first_not_of("0123456789") == std::string::npos && !aceitos.empty() &&
+                                    aceitos.back().str().find_first_not_of("0123456789") == std::string::npos;
+                if (!numero) x = esq[k]["padrao"].str();  // desconhecido: o jogo usa o padrão
+                else {  // número entre dois passos (o arquivo aceita): entra na lista como está
+                    bool tem = false;
+                    for (int i = 0; i < s->GetNumOptions(); ++i) tem = tem || s->GetOption(i)->GetAttribute<Rml::String>("value", "") == x;
+                    if (!tem) s->Add(esc(rotulo_opcao(k, x)), x);
+                }
+            }
             if (ilegivel && s->IsSelectBoxVisible()) s->CancelSelectBox();
             if (!s->IsSelectBoxVisible() && s->GetValue() != x) s->SetValue(x);
             s->SetClass("desabilitado", travado);
@@ -676,21 +739,20 @@ void render_config() {
     g_render = false;
     // REX-NATIVE-05: um rex-settings.ini ilegível (ACL) não derruba o estado; o caminho vem com o aviso do backend
     texto("g-ini", (c["arquivo"].str().empty() ? "rex-settings.ini" : c["arquivo"].str()) + (c["aviso"].str().empty() ? "" : " — " + c["aviso"].str()));
-    std::string r;
-    for (const char* k : SO_F1)
-        if (!esq[k].nulo() && !esq[k]["editavel"].verdade())
-            r += "<div class=\"linha\"><div class=\"rotulo\">" + esc(t(std::string("rot.") + k)) + "</div><div class=\"valor\">" + esc(ou_traco(v[k])) + "</div></div>";
-    html_se_mudou("g-leitura", r);
-    const json::Valor& p = c["controle"];
-    r.clear();
-    for (const auto& [k, nome] : PAD)
-        r += "<div class=\"tr\"><div class=\"td\">" + esc(*nome ? std::string(nome) : t(std::string("pad.") + k)) + "</div><div class=\"td\">" +
-             esc(ou_traco(p[k])) + "</div></div>";
-    html_se_mudou("c-botoes", r);
-    r.clear();
-    for (const char* k : PAD_AJUSTES)
-        r += "<div class=\"dado\"><div class=\"dt\">" + esc(t(std::string("pad.") + k)) + "</div><div class=\"dd\">" + esc(ou_traco(p[k])) + "</div></div>";
-    html_se_mudou("c-ajustes", r);
+    Rml::ElementList ts;
+    g.doc->QuerySelectorAll(ts, "[data-tecla]");
+    for (auto* e : ts) {
+        const std::string a = e->GetAttribute<Rml::String>("data-tecla", "");
+        std::string x;
+        for (const auto& n : c["teclas"][a].l) x += (x.empty() ? "" : ", ") + nome_tecla(int(n.num()));
+        x = "<span>" + esc(a == g_captura ? t("ctrl.aperte") : ilegivel ? t("msg.valor_desconhecido") : x.empty() ? "—" : x) + "</span>";
+        if (e->GetInnerRML() != x) e->SetInnerRML(x);
+        e->SetClass("capturando", a == g_captura);
+        e->SetClass("desabilitado", travado);
+    }
+    g.doc->QuerySelectorAll(ts, "[data-restaurar]");
+    for (auto* e : ts)
+        if (e->HasAttribute("data-restaurar")) e->SetClass("desabilitado", travado);
     for (const char* f : {"mods", "atualizacoes"}) {
         const json::Valor& x = g_E["futuros"][f];
         html_se_mudou(("futuro-" + std::string(f)).c_str(), x.nulo() ? "" : corpo_futuro(x));
@@ -1022,6 +1084,23 @@ bool tecla_camada(SDL_Keycode k) {
     return false;
 }
 
+// Tecla nova de uma ação do jogo: a próxima tecla, botão ou giro do mouse, como no F1. Esc ou o controle desistem.
+bool capturar_tecla(const SDL_Event& ev) {
+    if (g_captura.empty()) return false;
+    if (ev.type == SDL_EVENT_KEY_DOWN && ev.key.repeat) return true;  // o Enter segurado que abriu a captura
+    int n = 0;
+    if (ev.type == SDL_EVENT_KEY_DOWN) n = ev.key.scancode == SDL_SCANCODE_ESCAPE ? -1 : int(ev.key.scancode);
+    else if (ev.type == SDL_EVENT_MOUSE_BUTTON_DOWN) n = 999 + ev.button.button;  // esquerdo 1000, meio, direito, X1, X2
+    else if (ev.type == SDL_EVENT_MOUSE_WHEEL && ev.wheel.y != 0) n = ev.wheel.y > 0 ? 1010 : 1011;
+    else if (ev.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN || ev.type == SDL_EVENT_WINDOW_FOCUS_LOST) n = -1;
+    if (!n) return false;
+    const std::string acao = g_captura;
+    g_captura.clear();
+    if (n > 0) gravar_config("key." + acao, std::to_string(n));
+    render();
+    return true;
+}
+
 // Escala uniforme do canvas 1670x942 (dp), centrado; a barra de título ocupa a largura toda (como na v0.3.2).
 void ajustar_layout() {
     int w = 0, h = 0;
@@ -1066,6 +1145,15 @@ public:
             if (id == "btn-menu-arte") return escolher_menu_arte();
             if (id == "btn-verificar") return verificar();
             if (id == "btn-cancelar") return cancelar_instalacao();
+            if (e->HasAttribute("data-tecla")) {
+                if (!g_estado || e->IsClassSet("desabilitado")) return;
+                g_captura = e->GetAttribute<Rml::String>("data-tecla", "");
+                return render();
+            }
+            if (e->HasAttribute("data-restaurar")) {
+                const std::string grupo = e->GetAttribute<Rml::String>("data-restaurar", "");
+                return confirmar("restaurar", false, [grupo](bool sim) { if (sim) gravar_config("restaurar", grupo); });
+            }
             if (e->HasAttribute("data-modo")) return iniciar_instalacao(e->GetAttribute<Rml::String>("data-modo", ""));
             if (id == "btn-notas") return modal(t("notas.titulo"), t("notas.corpo.rml"));
             if (id == "btn-suporte") return modal(t("suporte.titulo"), corpo_suporte());
@@ -1116,7 +1204,7 @@ void carregar_documento() {
     g.doc->AddEventListener(Rml::EventId::Click, &g_ouvinte);
     g.doc->AddEventListener(Rml::EventId::Change, &g_ouvinte_mudanca);
     g.doc->Show();
-    g_config_montada = false, g_lista = {}, g_dlg.anterior = nullptr, g_teste_alvo = nullptr;  // F5: elementos novos
+    g_config_montada = false, g_captura.clear(), g_lista = {}, g_dlg.anterior = nullptr, g_teste_alvo = nullptr;  // F5: elementos novos
     carregar_catalogos();  // F5 também relê os catálogos (editar ui-rml\idiomas sem recompilar)
     aplicar_textos();
     selecionar_aba(g.pagina);
@@ -1242,7 +1330,12 @@ void teste_visiveis(const std::string& sel, Rml::ElementList& out) {
     g.doc->QuerySelectorAll(todos, sel);
     for (auto* e : todos) {
         const auto t = e->GetBox().GetSize(Rml::BoxArea::Border);
-        if (e->IsVisible(true) && t.x > 0 && t.y > 0) out.push_back(e);
+        if (!e->IsVisible(true) || t.x <= 0 || t.y <= 0) continue;
+        if (auto* r = e->Closest(".rolagem")) {  // rolado para fora da lista: não está na tela
+            const float y = e->GetAbsoluteOffset(Rml::BoxArea::Border).y, topo = r->GetAbsoluteOffset(Rml::BoxArea::Border).y;
+            if (y < topo || y + t.y > topo + r->GetBox().GetSize(Rml::BoxArea::Border).y) continue;
+        }
+        out.push_back(e);
     }
 }
 void teste_mouse(SDL_EventType tipo, float px, float py) {  // px em pixels da janela; o SDL usa coordenadas lógicas
@@ -1328,6 +1421,7 @@ void teste_comando(const std::string& l) {
         SDL_Event e{};
         e.type = SDL_EVENT_KEY_DOWN, e.key.windowID = SDL_GetWindowID(g.janela), e.key.down = true;
         e.key.key = a1 == "tab" ? SDLK_TAB : a1 == "esc" ? SDLK_ESCAPE : a1 == "enter" ? SDLK_RETURN : SDLK_SPACE;
+        e.key.scancode = SDL_GetScancodeFromKey(e.key.key, nullptr);
         SDL_PushEvent(&e);
     } else if (c == "atualizar") {
         atualizar_estado();
@@ -1507,6 +1601,10 @@ int main(int argc, char** argv) {
             // Teste com o mouse injetado: o mouse real de quem usa o computador não interfere (só no --teste).
             if (g_teste_mouse && ((ev.type == SDL_EVENT_MOUSE_MOTION && ev.motion.which != kMouseTeste) ||
                                   ((ev.type == SDL_EVENT_MOUSE_BUTTON_DOWN || ev.type == SDL_EVENT_MOUSE_BUTTON_UP) && ev.button.which != kMouseTeste))) {
+                tem = SDL_PollEvent(&ev);
+                continue;
+            }
+            if (capturar_tecla(ev)) {
                 tem = SDL_PollEvent(&ev);
                 continue;
             }
