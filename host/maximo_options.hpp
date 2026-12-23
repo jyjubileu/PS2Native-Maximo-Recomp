@@ -26,6 +26,7 @@ bool from_game();                    // F1 is open because of OPTIONS: the game'
 void closed(Screen next = Screen::none);
 bool current(Settings &out);         // false: the game has no settings in memory yet
 bool defaults(Settings &out);
+bool music_playing();                // music, and no voice that the picture must keep up with
 void change(const Settings &to);     // takes effect at the start of the game's next frame
 
 // The game's side, called by the generated code (cmake/maximo-options.cmake). True: the generated function returns at once.

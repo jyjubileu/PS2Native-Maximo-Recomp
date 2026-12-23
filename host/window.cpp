@@ -56,6 +56,7 @@
 #include "maximo_menu_mouse.hpp"
 #include "maximo_options.hpp"
 #include "f1_text.hpp"
+#include "f1_sounds.hpp"
 #include "quickmenu.hpp"
 #include "settings.hpp"
 #include "ps2/crash.hpp"
@@ -244,6 +245,9 @@ int g_key_capture = -1, g_pad_capture = -1;
 std::array<std::array<bool, 2>, 2> g_trigger_capture_ready{};
 maximo::options::Settings g_game_settings;  // the game's own OPTIONS, as F1 shows them
 bool g_game_ready = false;
+int g_music_was = 100;  // the music volume when F1 opened
+std::atomic<float> g_music_gain{1.0f};  // the music volume chosen in F1, until the game takes it when F1 closes
+quickmenu::Command g_menu_did = quickmenu::Command::none;  // what the last event did in the menu: it has a sound
 bool g_menu_redraw = false;  // show the picture again: the panel changed while the game sends none
 quickmenu::Picture g_menu_picture;
 SDL_Texture *g_menu_texture = nullptr;  // the panel for the SDL renderer (PS2_SDL_RENDERER=1)
@@ -1614,6 +1618,10 @@ void open_menu(const char *why) {
         g_menu.show_game();
     }
     g_game_ready = maximo::options::current(g_game_settings);
+    static const bool sounds = f1sound::load();
+    if (!sounds) std::fprintf(stderr, "[menu] the sounds of the game's OPTIONS are not on this disc: F1 makes none\n");
+    f1sound::volume(g_game_ready ? g_game_settings.effects : 100);
+    g_music_was = g_game_settings.music;
     if (g_menu_mouse_enabled) maximo::menu_mouse().cancel();
     g_controls_page = ControlsPage::overview;
     g_quit_armed = false;
@@ -1644,6 +1652,8 @@ void close_menu(const char *why, maximo::options::Screen next = maximo::options:
     SDL_ShowCursor(SDL_DISABLE);
     apply_mouse_mode();
     std::fprintf(stderr, "[menu] the quick menu closes (%s) after %.1f s; the game goes on\n", why, (SDL_GetTicks() - g_menu_opened_ticks) / 1000.0);
+    f1sound::preview(false);
+    g_music_gain = 1.0f;
     g_menu_hold.store(false, std::memory_order_release);
 }
 
@@ -1732,9 +1742,16 @@ bool capture_event(const SDL_Event &e) {
 }
 
 // what an entry does; step is -1 or 1 for left and right (Enter and a click go forward)
+void update_game_volume() {
+    f1sound::volume(g_game_settings.effects);
+    // shortcut: music that was at 0 is heard only after F1 closes; send the volume to the sound program itself if that bothers anyone
+    g_music_gain = g_music_was ? static_cast<float>(g_game_settings.music) / static_cast<float>(g_music_was) : 1.0f;
+}
+
 void menu_command(quickmenu::Selection choice) {
     using quickmenu::Command;
     const int step = choice.step;
+    g_menu_did = choice.command;
     if (choice.command != Command::quit) g_quit_armed = false;
     switch (choice.command) {
     case Command::none: menu_paint(); return;
@@ -1887,11 +1904,13 @@ void menu_command(quickmenu::Selection choice) {
         auto &volume = choice.command == Command::game_music ? g_game_settings.music : g_game_settings.effects;
         volume = std::clamp(volume + 5 * step, 0, 100);
         maximo::options::change(g_game_settings);
+        update_game_volume();
         break;
     }
     case Command::game_vibration: g_game_settings.vibration = !g_game_settings.vibration; maximo::options::change(g_game_settings); break;
     case Command::game_defaults:
         if (maximo::options::defaults(g_game_settings)) maximo::options::change(g_game_settings);
+        update_game_volume();
         break;
     case Command::game_adjust: close_menu("SCREEN ADJUST", maximo::options::Screen::adjust); return;
     case Command::game_tv: close_menu("TV ADJUST", maximo::options::Screen::tv); return;
@@ -2116,6 +2135,24 @@ bool menu_event(const SDL_Event &e) {
     }
 }
 
+// The sounds that the game's OPTIONS made: passing over an entry, choosing one, the effects volume.
+bool menu_event_with_sound(const SDL_Event &e) {
+    using quickmenu::Command;
+    const bool was_open = g_menu.is_open();
+    const auto tab = g_menu.tab();
+    const int selected = g_menu.selected();
+    g_menu_did = Command::none;
+    const bool taken = menu_event(e);
+    const bool open = g_menu.is_open();
+    if (g_menu_did == Command::game_effects) {
+        static Uint32 last = 0;  // the game leaves 15 frames between them
+        if (const Uint32 now = SDL_GetTicks(); now - last >= 250) f1sound::play(f1sound::Sound::level), last = now;
+    } else if (open != was_open || (g_menu_did != Command::none && g_menu_did != Command::game_music)) f1sound::play(f1sound::Sound::confirm);
+    else if (open && (g_menu.tab() != tab || g_menu.selected() != selected)) f1sound::play(f1sound::Sound::move);
+    f1sound::preview(open && g_menu.selected_command() == Command::game_effects);
+    return taken;
+}
+
 void show_notice() {
     ps2::QuickNotice n;
     if (ps2::quick_notice(n)) {
@@ -2316,7 +2353,7 @@ void poll() {
         }
         note_device(e);
         remember_l2_event(e);
-        if (menu_event(e) || weapon_wheel_event(e) || (g_menu_mouse_enabled && menu_mouse_event(e))) continue;
+        if (menu_event_with_sound(e) || weapon_wheel_event(e) || (g_menu_mouse_enabled && menu_mouse_event(e))) continue;
         if (e.type == SDL_KEYDOWN && e.key.keysym.scancode == SDL_SCANCODE_F11 && !e.key.repeat) toggle_fullscreen();
         // F1 the quick menu (menu_event), F5 quick save, F8 quick load, F9 "something is wrong here" (the game's own buttons: keys.ini,
         // host/keymap.cpp); a help key of the player's own shows the key card at once
@@ -2672,11 +2709,13 @@ void on_vblank() {
     if (g_frame_log.file) g_frame_log.frame(0.0, 0.0, queued_ms());
     if (g_menu.is_open()) {  // the quick menu: this thread is the window's too, so it answers the window while the game waits
         const double since = audio_seconds();
+        const bool music = maximo::options::music_playing();
         while (g_menu.is_open()) {
             poll();
-            SDL_Delay(10);
+            if (music && !no_limit()) ps2::run_sound_frame(), pace();
+            else SDL_Delay(10);
         }
-        if (g_pipe) g_pipe->note_wait(audio_seconds() - since);  // the wait is no slowness of the game: no stretched sound after it
+        if (g_pipe && !music) g_pipe->note_wait(audio_seconds() - since);  // the wait is no slowness of the game: no stretched sound after it
         g_last = 0;
     }
 }
@@ -2685,8 +2724,12 @@ void on_vblank() {
 void hold_for_menu() {
     if (!g_menu_hold.load(std::memory_order_acquire)) return;
     const double since = audio_seconds();
-    while (g_menu_hold.load(std::memory_order_acquire)) std::this_thread::sleep_for(std::chrono::milliseconds(2));
-    if (g_pipe) g_pipe->note_wait(audio_seconds() - since);  // the wait is no slowness of the game: no stretched sound after it
+    const bool music = maximo::options::music_playing();
+    while (g_menu_hold.load(std::memory_order_acquire)) {
+        if (music && !no_limit()) ps2::run_sound_frame(), pace();
+        else std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    }
+    if (g_pipe && !music) g_pipe->note_wait(audio_seconds() - since);  // the wait is no slowness of the game: no stretched sound after it
     g_last = 0;
 }
 
@@ -2805,6 +2848,13 @@ void mix_beep(std::int16_t *samples, std::size_t frames) {
 void queue_audio(const std::int16_t *samples, std::size_t frames) {
     const double now = audio_seconds();
     g_pushlog.add(0, static_cast<int>(frames), now);
+    if (const float gain = g_music_gain; gain != 1.0f) {
+        static std::vector<std::int16_t> scaled;
+        scaled.resize(frames * 2);
+        for (std::size_t i = 0; i < scaled.size(); ++i) scaled[i] = static_cast<std::int16_t>(std::clamp(samples[i] * gain, -32768.0f, 32767.0f));
+        g_pipe->push(scaled.data(), frames, now);
+        return;
+    }
     g_pipe->push(samples, frames, now);
 }
 
@@ -2817,7 +2867,10 @@ void audio_callback(void *, Uint8 *stream, int length) {
         ps2::crash::enter_thread(ps2::crash::Thread::Sound);
     }
     ps2::crash::test_poll(ps2::crash::Thread::Sound);
-    g_pipe->render(reinterpret_cast<std::int16_t *>(stream), static_cast<std::size_t>(length) / 4, audio_seconds(), mix_beep);
+    g_pipe->render(reinterpret_cast<std::int16_t *>(stream), static_cast<std::size_t>(length) / 4, audio_seconds(), [](std::int16_t *samples, std::size_t frames) {
+        mix_beep(samples, frames);
+        f1sound::mix(samples, frames);
+    });
 }
 
 void write_audio_dumps() {

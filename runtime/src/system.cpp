@@ -1293,6 +1293,7 @@ void set_pad_connected(int pad, bool connected) {
 // For tests without a running emulation (host/pad_test.cpp): take over the host's pad state now, as the next frame boundary would.
 void latch_pads_now() { latch_pads(); }
 std::uint16_t pad_rumble(int pad) { return iop::sio2::rumble(pad); }
+void run_sound_frame() { iop::run(frame_cycles()); }
 void set_audio_sink(std::function<void(const std::int16_t *, std::size_t)> sink) { iop::spu2::set_sink(std::move(sink)); }
 
 

@@ -20,5 +20,6 @@ using ReadFile = std::function<bool(const std::string &path, std::vector<std::ui
 
 bool load(Art &out, const ReadFile &read);  // false: another game or an unknown file, out is untouched
 bool load(Art &out);                        // from the open disc
+bool read_disc(const std::string &path, std::vector<std::uint8_t> &out);  // up to 1 MiB
 
 }  // namespace f1art

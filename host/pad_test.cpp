@@ -10,6 +10,7 @@
 #include "iop/sio2.hpp"
 #include "ps2/system.hpp"
 #include "f1_game_art.hpp"
+#include "f1_sounds.hpp"
 #include "f1_text.hpp"
 #include "maximo_options.hpp"
 #include "ps2/memory.hpp"
@@ -290,6 +291,35 @@ int settings_test(const std::string &path) {
         check(!f1art::load(art, disc) && art.font.w == 512, "a file of another format is refused and the pictures stay");
         letters.clear();
         check(!f1art::load(art, disc), "a missing file is refused");
+    }
+    {
+        // The sounds of the game's OPTIONS: a bank with the four of them, one block of ADPCM each.
+        std::vector<std::uint8_t> bank(32 + 4 * 24 + 16 + 4 * 16);
+        const auto put = [&](std::size_t at, std::uint32_t v) { std::memcpy(bank.data() + at, &v, 4); };
+        put(4, 4);
+        for (std::uint32_t i = 0; i < 4; ++i) {
+            constexpr std::uint32_t kIds[] = {0x40, 0x41, 0x1C5, 0x1C7};
+            put(32 + i * 24, kIds[i]), put(36 + i * 24, i * 16), put(40 + i * 24, 4096 << 16 | 4096), put(48 + i * 24, 75);
+            const std::size_t block = 32 + 4 * 24 + 16 + i * 16;
+            bank[block + 1] = i == 3 ? 7 : 1, bank[block + 2] = 1;  // its first sample is 4096, the others 0
+        }
+        const auto disc = [&](const std::string &, std::vector<std::uint8_t> &out) { return !(out = bank).empty(); };
+        std::int16_t out[128] = {};
+        check(f1sound::load(disc), "the F1 sounds load from a known bank");
+        f1sound::mix(out, 64);
+        check(!out[0] && !out[56], "the F1 menu is silent until something happens in it");
+        f1sound::play(f1sound::Sound::move), f1sound::mix(out, 64);
+        check(out[0] > 0 && out[1] == out[0] && !out[2] && !out[56], "a sound of F1 plays once, on both sides");
+        std::fill(std::begin(out), std::end(out), std::int16_t{0});
+        f1sound::preview(true), f1sound::mix(out, 64), f1sound::preview(false);
+        check(out[0] > 0 && out[56] == out[0], "the effects volume's own sound goes on");
+        std::fill(std::begin(out), std::end(out), std::int16_t{0});
+        f1sound::volume(0), f1sound::play(f1sound::Sound::move), f1sound::mix(out, 64), f1sound::volume(100);
+        check(!out[0], "the effects volume counts for F1 too");
+        put(36, 0xFFFFFF0);
+        check(!f1sound::load(disc), "a bank that points outside itself is refused");
+        bank.resize(20);
+        check(!f1sound::load(disc), "a cut bank is refused");
     }
     {
         // The game's own options as F1 reads them from its memory (MemorySetting, 10 bytes; the default ones are in the program).

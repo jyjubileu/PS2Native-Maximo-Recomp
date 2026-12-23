@@ -77,7 +77,10 @@ bool texture(const std::vector<std::uint8_t> &file, std::size_t at, int log_w, i
     return true;
 }
 
+}  // namespace
+
 bool read_disc(const std::string &path, std::vector<std::uint8_t> &out) {
+    if (!ps2::disc::is_open()) return false;
     const auto entry = ps2::disc::find(path);
     if (!entry || entry->directory || !entry->size || entry->size > (1u << 20)) return false;
     const std::uint32_t sectors = (entry->size + ps2::disc::kSector - 1) / ps2::disc::kSector;
@@ -86,8 +89,6 @@ bool read_disc(const std::string &path, std::vector<std::uint8_t> &out) {
     out.resize(entry->size);
     return true;
 }
-
-}  // namespace
 
 bool load(Art &out, const ReadFile &read) {
     std::vector<std::uint8_t> screen, letters;
@@ -99,6 +100,6 @@ bool load(Art &out, const ReadFile &read) {
     return true;
 }
 
-bool load(Art &out) { return ps2::disc::is_open() && load(out, read_disc); }
+bool load(Art &out) { return load(out, read_disc); }
 
 }  // namespace f1art

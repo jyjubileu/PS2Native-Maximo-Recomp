@@ -86,6 +86,7 @@ bool current(Settings &out) {
     out = *g_change;
     return true;
 }
+bool music_playing() { Settings s; return read(kStored, s) && ps2::ld32(kSound + 0x1C) && !ps2::ld32(kSound + 0x2E50); }  // the music; the voice stream
 bool defaults(Settings &out) { return read(kDefault, out); }
 void change(const Settings &to) {
     std::lock_guard lock(g_mutex);

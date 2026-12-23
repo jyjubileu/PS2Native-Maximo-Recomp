@@ -53,6 +53,8 @@ public:
     void open();
     void close() { open_ = false; }
     Tab tab() const { return tab_; }
+    int selected() const { return selected_; }
+    Command selected_command() const { return selected_ < static_cast<int>(view_.rows.size()) ? view_.rows[selected_].command : Command::none; }
     void switch_tab(int step);
     void show_game() { set_tab(Tab::game); }
     bool animated() const { return animated_; }  // the background moves: draw it again and again
