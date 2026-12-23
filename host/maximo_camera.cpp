@@ -2,6 +2,7 @@
 
 #include "maximo_menu_mouse.hpp"
 #include "ps2/cpu.hpp"
+#include "ps2/generated.hpp"
 #include "ps2/luz.hpp"
 #include "ps2/memory.hpp"
 #include "ps2/system.hpp"
@@ -30,7 +31,12 @@ constexpr std::uint32_t kHeadcamSite = 0x00177BF8;  // UpdateCameraPos, head cam
 constexpr std::uint32_t kStartCut = 0x0017C700;     // CameraCutManager::StartCutCamera
 constexpr std::uint32_t kInit = 0x001793C0, kReset = 0x00179600;  // CameraFollow::Init / Reset
 constexpr std::uint32_t kMouse = 0x00178D0C;  // after ProcessPlayerIO returns in CameraFollow::Update
-constexpr std::uint32_t kSites[] = {kMouse, kApply, kL1, kHeadcamSite, kStartCut, kInit, kReset};
+constexpr std::uint32_t kTargetIn = 0x00178D74;   // CameraFollow::Update, before UpdateTargetPos when v0 != 0
+constexpr std::uint32_t kTargetOut = 0x00178D84;  // UpdateTargetPos returned
+constexpr std::uint32_t kOrbitIn = 0x00177BB0;   // CameraFollow::UpdateCameraPos, entry
+constexpr std::uint32_t kNoPush = 0x00177C34;    // UpdateCameraPos: the eye has moved, the native collision is next
+constexpr std::uint32_t kOrbitOut = 0x001780B8;  // UpdateCameraPos: the native collision is over, the look direction and the view matrix are next
+constexpr std::uint32_t kSites[] = {kMouse, kApply, kL1, kHeadcamSite, kStartCut, kInit, kReset, kTargetIn, kTargetOut, kOrbitIn, kNoPush, kOrbitOut};
 
 constexpr float kDegPerFrame = 1.5f, kDeadZone = 0.3f, kMinDeg = -30.0f, kMaxDeg = 60.0f;
 // The view matrix rows are in the game's row vector convention (v_view = [v_world 1] * M, rows of 16 bytes in memory; row 3 is the
@@ -74,6 +80,141 @@ void apply(std::uint32_t follow, std::uint32_t view) {
     for (int j = 0; j < 3; ++j) m[12 + j] = d[j] + tv[j];
     for (int r = 0; r < 4; ++r)
         for (int j = 0; j < 3; ++j) put(view + 16 * r + 4 * j, m[4 * r + j]);
+}
+
+// The modern camera against the walls. The native collision puts the eye back where it was (the turn is lost) and blocks the stick while
+// Maximo is within 2 units of a wall. Here the game moves a free eye that ignores the walls, and the eye it shows is that one, tilted by
+// the pitch and brought towards the target up to what is in the way, so every direction stays open.
+constexpr float kNear = 1.0f, kSide = 0.5f, kGap = 0.35f;  // shortest distance; half size kept clear around the eye; gap to the wall (the game's units)
+constexpr float kBack = 0.12f, kIn = 0.3f;                  // share of the way out, and in ahead of a corner, done per frame
+constexpr int kHold = 12, kRamp = 12;                       // after a wall pushed the eye in: frames without going back out, then frames to reach full speed
+constexpr float kLevel = 0.15f;                             // share of the change of height, as an angle, followed per frame
+constexpr float kAhead = 30.0f;                             // degrees to each side where a corner starts to bring the eye in
+constexpr float kMaxElevation = 80.0f, kDeg = 3.14159265358979f / 180.0f;
+constexpr std::uint32_t kWalls = 0x00345F70, kFindIntersect = 0x001714A0, kCameraWalls = 2;  // the BGCollision, its ray test, the mask the camera uses
+constexpr std::uint32_t kNearWall = 25328;                                  // u8: the target is near a wall, no stick turn
+constexpr std::uint32_t kEyeBefore = 240;                                   // the eye SetHeadCam (0x00179220) kept to put back when the head camera ends
+constexpr std::uint32_t kAway = 320, kPlayerPos = 384, kPlayer = 276;       // distance the game wants; pointer to the position it follows; the Player (+56 its Physics, +180 there the ground's height)
+constexpr std::uint32_t kPush = 25184, kPushTimer = 25228, kPushOn = 25232;  // the native push out of a wall: vector, time left, u8 on
+
+struct Vec { float x, y, z; };
+Vec operator+(Vec a, Vec b) { return {a.x + b.x, a.y + b.y, a.z + b.z}; }
+Vec operator-(Vec a, Vec b) { return {a.x - b.x, a.y - b.y, a.z - b.z}; }
+Vec operator*(Vec a, float k) { return {a.x * k, a.y * k, a.z * k}; }
+float length(Vec a) { return std::sqrt(a.x * a.x + a.y * a.y + a.z * a.z); }
+Vec get(std::uint32_t a) { return {f32(a), f32(a + 4), f32(a + 8)}; }
+void put(std::uint32_t a, Vec v) { put(a, v.x), put(a + 4, v.y), put(a + 8, v.z); }
+
+Vec g_free{}, g_shown{};   // the eye without walls and the one left in CameraFollow+32
+bool g_orbit = false;      // both are valid
+float g_length = 0.0f;     // distance shown
+std::uint8_t g_near_wall = 0;
+int g_hold = -kRamp;       // > 0: held; 0 down to -kRamp: speeding up
+float g_level = 0.0f;      // elevation without the pitch, radians
+float g_away = 0.0f;
+float g_rest = 0.0f;       // height of the target with Maximo on the ground
+bool g_aiming = false;     // between kTargetIn and kTargetOut
+bool g_restarted = false;  // for the trace
+bool g_running = false;     // this UpdateCameraPos is ours
+
+bool showing(std::uint32_t follow) {  // false once the game itself moved the eye (reset, camera box, loaded state): start again from its eye
+    const Vec e = get(follow + kEye);
+    return g_orbit && e.x == g_shown.x && e.y == g_shown.y && e.z == g_shown.z;
+}
+
+// Share of the way from a to b that is free (1 = all of it): the game's own ray test, on scratch below the stack, with every register put back.
+float clear_share(ps2::Cpu &c, std::uint32_t depth, Vec a, Vec b) {
+    static ps2::Cpu saved;
+    saved = c;
+    constexpr std::uint32_t kReturn = kOrbitOut;
+    const std::uint32_t sp = (c.r[29].w[0] - 64u) & ~15u;
+    put(sp, a), put(sp + 12, 1.0f), put(sp + 16, b), put(sp + 28, 1.0f);
+    ps2::set32(c.r[29], sp);
+    ps2::set32(c.r[4], kWalls), ps2::set32(c.r[5], sp), ps2::set32(c.r[6], sp + 16), ps2::set32(c.r[7], kCameraWalls), ps2::set32(c.r[8], 0);
+    ps2::set32(c.r[31], kReturn);
+    c.budget = 1 << 30;  // never preempted in the middle
+    ps2::call(c, kFindIntersect, depth + 1);
+    for (int i = 0; i < 1000 && c.pc != kReturn && !(c.pc & ps2::kUnwind); ++i) ps2::dispatch(c, 0, depth + 1);  // only near kMaxDepth
+    const bool hit = c.pc == kReturn && c.r[2].w[0] != 0;
+    const float share = hit ? length(get(sp + 16) - a) / std::max(length(b - a), 1e-3f) : 1.0f;
+    c = saved;
+    return std::min(share, 1.0f);
+}
+
+bool ours(std::uint32_t follow) { return modern() && ps2::ld32(kCamera + kMode) == 0 && ps2::ld32(follow + kHeadcam) != 1; }
+
+// UpdateTargetPos moves the target up and down to keep both Maximo's head and his feet on the screen. With the eye close to him they do not fit,
+// and the target went up and down every few frames. The game leaves that out up to kClose away, by the distance it wants, so it gets the one
+// shown; the target then follows a jump or a fall by how far Maximo is from the target, which settles.
+constexpr float kClose = 8.0f;
+void aim_in(std::uint32_t follow) {
+    g_away = f32(follow + kAway);
+    if (showing(follow)) put(follow + kAway, std::min(g_away, g_length));
+}
+
+void aim_out(std::uint32_t follow) {
+    put(follow + kAway, g_away);
+    if (!showing(follow) || g_length > kClose) return;
+    const float off = f32(ps2::ld32(follow + kPlayerPos) + 4) + 5.0f - f32(follow + kTarget + 4), band = std::clamp(0.3f * g_length, 0.5f, 3.0f);
+    if (std::fabs(off) <= band) return;
+    put(follow + kTarget + 4, f32(follow + kTarget + 4) + (off - std::copysign(band, off)) * 0.25f);
+}
+
+void orbit_in(std::uint32_t follow) {
+    g_restarted = !showing(follow);
+    if (g_restarted) {
+        g_free = get(follow + kEye);
+        const Vec v = g_free - get(follow + kTarget);
+        g_length = length(v);
+        g_level = std::asin(v.y / std::max(g_length, 1e-3f));
+        g_rest = f32(follow + kTarget + 4);
+        g_hold = -kRamp;
+    }
+    g_orbit = true;
+    put(follow + kEye, g_free);
+    g_near_wall = ps2::ld8(follow + kNearWall);
+    ps2::st8(follow + kNearWall, 0);
+}
+
+void orbit_out(ps2::Cpu &c, std::uint32_t depth, std::uint32_t follow) {
+    ps2::st8(follow + kNearWall, g_near_wall);
+    const float rate = f32(follow + kPitchRate);
+    if (std::fabs(rate) > kDeadZone) g_pitch_deg = std::clamp(g_pitch_deg - kDegPerFrame * rate, kMinDeg, kMaxDeg);
+    g_free = get(follow + kEye);
+    const Vec target = get(follow + kTarget), v = g_free - target;
+    const float full = length(v), flat = std::hypot(v.x, v.z);
+    if (full < kNear || flat < 1e-3f) {
+        g_orbit = false;
+        return;
+    }
+    // The free eye keeps to the ground, not to a jump: close to Maximo its angle is taken from where the target is when he stands.
+    const float ground = f32(ps2::ld32(ps2::ld32(follow + kPlayer) + 56) + 180);
+    if (g_length > kClose) g_rest += (target.y - g_rest) * kLevel;
+    else if (ground > -999.0f) g_rest += (ground + 5.0f - g_rest) * 0.05f;  // the pace of the game's own height
+    g_level += (std::asin(std::clamp((g_free.y - g_rest) / full, -1.0f, 1.0f)) - g_level) * kLevel;
+    const float up = std::clamp(g_level + g_pitch_deg * kDeg, -kMaxElevation * kDeg, kMaxElevation * kDeg);
+    const Vec dir{v.x / flat * std::cos(up), std::sin(up), v.z / flat * std::cos(up)};
+    const Vec side{-v.z / flat * kSide, 0.0f, v.x / flat * kSide}, over = Vec{-v.x / flat * std::sin(up), std::cos(up), -v.z / flat * std::sin(up)} * kSide;
+    const Vec eye = target + dir * full;
+    float share = clear_share(c, depth, target, eye);
+    for (const Vec &corner : {side, side * -1.0f, over, over * -1.0f}) share = std::min(share, clear_share(c, depth, target, eye + corner));
+    float room = share < 1.0f ? share * full - kGap : full;
+    float soft = full;  // corners the turn may reach soon count in part, so the eye is already close when it gets there
+    for (const float deg : {-20.0f, -10.0f, 10.0f, 20.0f}) {
+        const float c0 = std::cos(deg * kDeg), s0 = std::sin(deg * kDeg);
+        const float s1 = clear_share(c, depth, target, target + Vec{dir.x * c0 - dir.z * s0, dir.y, dir.x * s0 + dir.z * c0} * full);
+        soft = std::min(soft, full * (1.0f - (1.0f - s1) * (1.0f - std::fabs(deg) / kAhead)));
+    }
+    if (room < g_length) g_hold = kHold;
+    else if (g_hold > -kRamp) --g_hold;
+    const float ease = soft < g_length ? kIn : kBack * static_cast<float>(std::max(0, -g_hold)) / kRamp;
+    g_length = std::clamp(std::min(room, g_length + (soft - g_length) * ease), kNear, full);
+    static const bool trace = [] { const char *v = std::getenv("PS2_CAMERA_LOG"); return v && v[0] == '2'; }();
+    if (trace)
+        std::fprintf(stderr, "[orbit] %llu full %.3f room %.3f soft %.3f length %.3f up %.2f yaw %.2f target %.3f %.3f %.3f restart %d\n", static_cast<unsigned long long>(ps2::frames_run()),
+                     full, room, soft, g_length, up / kDeg, std::atan2(v.x, v.z) / kDeg, target.x, target.y, target.z, g_restarted ? 1 : 0);
+    g_shown = target + dir * g_length;
+    put(follow + kEye, g_shown);
 }
 
 constexpr float kDegPerPixel = 0.15f;  // yaw and pitch at 100%
@@ -122,9 +263,10 @@ void mouse_look() {
         return;
     }
     const float a = kYawSign * dx * deg * 3.14159265358979f / 180.0f, c = std::cos(a), s = std::sin(a);
-    const float ex = f32(follow + kEye) - f32(follow + kTarget), ez = f32(follow + kEye + 8) - f32(follow + kTarget + 8);
-    put(follow + kEye, f32(follow + kTarget) + ex * c - ez * s);
-    put(follow + kEye + 8, f32(follow + kTarget + 8) + ex * s + ez * c);
+    const Vec t = get(follow + kTarget), e = (modern() && showing(follow) ? g_free : get(follow + kEye)) - t;
+    const Vec turned{t.x + e.x * c - e.z * s, t.y + e.y, t.z + e.x * s + e.z * c};
+    if (modern() && showing(follow)) g_free = turned;
+    else put(follow + kEye, turned);
     g_pitch_deg = std::clamp(g_pitch_deg + dy * deg, kMinDeg, kMaxDeg);  // mouse down = stick down = camera up
 }
 
@@ -139,7 +281,7 @@ void set_mouse_sensitivity(int percent) { g_sensitivity.store(percent, std::memo
 
 bool modern() { return ps2::camera_modern(); }
 
-void reset() { g_pitch_deg = 0.0f; }
+void reset() { g_pitch_deg = 0.0f; }  // the free eye resets itself (showing)
 
 static bool g_scripted = false;  // the last RenderWorld was a cut scene's
 
@@ -199,7 +341,7 @@ void note_cut_camera(std::uint32_t sp) {
     ps2::luz::set_cut_camera(v);
 }
 
-void hook(ps2::Cpu &c, std::uint32_t, std::uint32_t site) {
+void hook(ps2::Cpu &c, std::uint32_t depth, std::uint32_t site) {
     log_first(site);
     if (site == kMouse) {
         mouse_look();
@@ -211,6 +353,37 @@ void hook(ps2::Cpu &c, std::uint32_t, std::uint32_t site) {
         reset();
     }
     switch (site) {
+    case kTargetIn:
+        g_aiming = c.r[2].w[0] != 0 && ours(c.r[16].w[0]);
+        if (g_aiming) aim_in(c.r[16].w[0]);
+        break;
+    case kTargetOut:
+        if (g_aiming) aim_out(c.r[16].w[0]);
+        g_aiming = false;
+        break;
+    case kOrbitIn:
+        g_running = ours(c.r[4].w[0]);
+        if (g_running) {
+            orbit_in(c.r[4].w[0]);
+        } else {  // head camera or classic from now on: the game gets its eye back, without the pitch
+            const std::uint32_t follow = c.r[4].w[0];
+            if (showing(follow)) {
+                put(follow + kEye, g_free);
+                if (ps2::ld32(follow + kHeadcam) == 1) put(follow + kEyeBefore, g_free);
+            }
+            g_orbit = false;
+        }
+        break;
+    case kNoPush:
+        if (g_running) {  // an empty push that ends now: the game skips its own collision
+            const std::uint32_t follow = c.r[16].w[0];
+            put(follow + kPush, Vec{}), put(follow + kPush + 12, 0.0f), put(follow + kPushTimer, 0.0f);
+            ps2::st8(follow + kPushOn, 1);
+        }
+        break;
+    case kOrbitOut:
+        if (g_running) orbit_out(c, depth, c.r[16].w[0]);
+        break;
     case kL1:
         if (c.r[2].w[0] != 0) reset();
         break;
@@ -227,9 +400,7 @@ void hook(ps2::Cpu &c, std::uint32_t, std::uint32_t site) {
             reset();
             break;
         }
-        const float y = f32(follow + kPitchRate);
-        if (modern() && std::fabs(y) > kDeadZone) g_pitch_deg = std::clamp(g_pitch_deg - kDegPerFrame * y, kMinDeg, kMaxDeg);
-        const bool tilted = std::fabs(g_pitch_deg) > 1e-4f;
+        const bool tilted = !g_orbit && std::fabs(g_pitch_deg) > 1e-4f;  // the modern eye already has the pitch in it
         ps2::luz::set_camera_tilted(tilted);
         if (tilted) apply(follow, c.r[29].w[0] + 288u);
         break;

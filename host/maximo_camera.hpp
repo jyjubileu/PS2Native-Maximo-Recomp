@@ -15,8 +15,9 @@ bool modern();
 // Called by the generated code of the camera (cmake/maximo-camera.cmake, SLES_517.59 PAL, ReverseEngineering/Controle/CAMERA-03-NATIVA.md)
 // at the labels listed in kHookSites (host/maximo_camera.cpp). `site` is the label address. The native camera already turns with the
 // right stick X, reorients on L1 and has the R3 head camera; what the hook adds, only when modern() is true, is the third person pitch:
-// accumulated from the right stick Y (CameraFollow+428) or, in both modes, from the mouse, and applied to the view matrix (CameraFollow+96) just before it goes to
-// Camera::SetViewMatrix. Classic mode without a mouse: the game is unchanged. No guest code is called.
+// accumulated from the right stick Y (CameraFollow+428) or, in both modes, from the mouse, and applied to the eye (modern) or to the view matrix just before
+// Camera::SetViewMatrix (classic), and the walls: the modern eye comes closer to Maximo instead of stopping, so it turns every way next to
+// a wall (orbit_in / orbit_out). Classic mode without a mouse: the game is unchanged. Only the modern camera calls guest code (the game's ray test).
 void hook(ps2::Cpu &c, std::uint32_t depth, std::uint32_t site);
 
 // Direct mouse look: mouse_motion() takes relative pixels from the window thread; the hook turns them into yaw and pitch once per frame
