@@ -10,6 +10,7 @@
 #include <set>
 #include <unordered_map>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace ps2 {
@@ -37,6 +38,7 @@ struct Instance {
     const ModuleInfo *module;
     int rank;
     const SoftIndex *soft = nullptr;
+    std::uint32_t epoch = 0;  // the g_code_epoch all of its words were last compared at
 };
 
 // Every module there is: the ones the build was translated with and the ones translated while the game ran (ee_live.cpp, added by
@@ -62,17 +64,27 @@ bool loaded_at(const ModuleInfo &m, std::uint32_t base) {
     return true;
 }
 
-// The word a call checks turns with each call, so every translated code word
-// is proven again within check_count calls: one word per call keeps calls
-// cheap while even a one word change of the image is caught in time.
+// The word a call checks turns with each call: one word per call keeps calls cheap. That alone let the last level's code run for thousands
+// of calls after the next level's overlay took its window (Maximo stopped with "missing code at 0x0000000C" while a level loaded), so the
+// first call of each epoch (code_may_have_changed) compares all the words.
 std::uint32_t g_spot_cursor = 0;
+std::uint32_t g_code_epoch = 1;
 
-const Instance *in_place(const Instance &i) {
-    static const bool full = std::getenv("PS2_WINDOW_FULL") != nullptr;
+// PS2_WINDOW_FULL=1 compares all the words in every call; =log only says when a call would have run code that is not in memory any more.
+const Instance *in_place(Instance &i) {
+    static const char *mode = std::getenv("PS2_WINDOW_FULL");
+    static const bool log = mode && std::string_view(mode) == "log", full = mode && !log;
     if (full || !i.module->fixed_base) return loaded_at(*i.module, i.base) ? &i : nullptr;
     if (!i.module->check_count) return &i;
+    if (i.epoch != g_code_epoch) {
+        i.epoch = g_code_epoch;
+        return loaded_at(*i.module, i.base) ? &i : nullptr;
+    }
     const std::uint32_t c = g_spot_cursor++ % i.module->check_count;
-    return ld32(i.base + i.module->checks[2 * c]) == i.module->checks[2 * c + 1] ? &i : nullptr;
+    const bool same = ld32(i.base + i.module->checks[2 * c]) == i.module->checks[2 * c + 1];
+    if (log && same && !loaded_at(*i.module, i.base))
+        std::fprintf(stderr, "[ee] stale code served: %s at frame %llu\n", i.module->name, static_cast<unsigned long long>(frame_count()));
+    return same ? &i : nullptr;
 }
 
 // Adds an instance, keeping g_instances in order of rank (higher first, the earlier one first among equals): the first one in place that
@@ -80,7 +92,7 @@ const Instance *in_place(const Instance &i) {
 Instance *add_instance(std::uint32_t base, const ModuleInfo *m, int rank, const SoftIndex *soft = nullptr) {
     auto at = g_instances.begin();
     while (at != g_instances.end() && at->rank >= rank) ++at;
-    return &*g_instances.insert(at, Instance{base, m, rank, soft && !soft->groups.empty() ? soft : nullptr});
+    return &*g_instances.insert(at, Instance{base, m, rank, soft && !soft->groups.empty() ? soft : nullptr, g_code_epoch});
 }
 
 const UnitInfo *module_unit(const ModuleInfo &m, std::uint32_t offset) {
@@ -111,7 +123,7 @@ const Instance *instance_for(std::uint32_t pc, bool needs_entry = false) {
     const UnitInfo *unit = nullptr;
     bool serving = false;  // a module in place covers pc, but has no code for it
     for (std::size_t k = 0; k < g_instances.size(); ++k) {
-        const Instance &i = g_instances[k];
+        Instance &i = g_instances[k];
         if (pc - i.base >= i.module->size) continue;
         if (!in_place(i)) {
             g_instances.erase(g_instances.begin() + static_cast<std::ptrdiff_t>(k));
@@ -210,6 +222,8 @@ void add_modules_ranked(const ModuleInfo *modules, std::uint32_t count, int rank
     if (rank > g_max_rank) g_max_rank = rank;
     if (rank > 0) g_instances.clear();
 }
+
+void code_may_have_changed() { ++g_code_epoch; }
 
 bool window_module_in_place(std::uint32_t pc) { return instance_for(pc) != nullptr; }
 

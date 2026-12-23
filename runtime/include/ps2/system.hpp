@@ -72,6 +72,7 @@ struct Options {
     std::function<void()> on_memcard_saved;
     std::string save_state_path;
     std::uint64_t save_state_frame = 0;
+    std::vector<std::pair<std::uint64_t, std::string>> save_states;  // further --save-state options, by frame
     // for the keys of a window run (F5, F8, F9; docs/play-keys.md)
     bool disc_program = false;                            // boots from SYSTEM.CNF in --disc; also written to input recordings
     std::string program_path;                                  // the game's program, set by the host
@@ -115,6 +116,7 @@ std::uint64_t scheduled_at(int event);
 bool preempt(Cpu &c);
 
 bool has_code(std::uint32_t pc);
+void code_may_have_changed();  // the next call into each code window compares all of its words with memory (dispatch.cpp)
 void raise_intc(unsigned cause);
 void request_reschedule();
 void request_iop_sync();
