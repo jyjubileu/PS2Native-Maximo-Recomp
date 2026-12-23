@@ -23,6 +23,7 @@ add_executable(MaximoReX-Native WIN32
 target_include_directories(MaximoReX-Native PRIVATE "${REX_DEPS}/rmlui/include" "${RML_BACKENDS}")
 target_compile_definitions(MaximoReX-Native PRIVATE RMLUI_STATIC_LIB RMLUI_SDL_VERSION_MAJOR=3)
 target_link_libraries(MaximoReX-Native PRIVATE
-    "${REX_DEPS}/rmlui/lib/librmlui.a" "${REX_DEPS}/freetype/lib/libfreetype.a" SDL3::SDL3 opengl32)
+    "${REX_DEPS}/rmlui/lib/librmlui.a" "${REX_DEPS}/freetype/lib/libfreetype.a" SDL3::SDL3 opengl32
+    mfreadwrite mfplat mfuuid ole32)  # músicas do jogador (src/musica.hpp)
 # libc++ e o runtime do mingw estáticos: ao lado do exe só fica o SDL3.dll
 target_link_options(MaximoReX-Native PRIVATE -static -s)

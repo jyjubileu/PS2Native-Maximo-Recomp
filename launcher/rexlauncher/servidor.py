@@ -62,7 +62,8 @@ def escolher_pasta() -> str:
 def estado_geral() -> dict:
     return {
         "launcher": {"versao": ambiente.LAUNCHER_VERSAO, "canal": ambiente.LAUNCHER_CANAL,
-                     "distribuicao": str(ambiente.DIST_DIR or ""), "idioma": idioma.atual()},
+                     "distribuicao": str(ambiente.DIST_DIR or ""), "idioma": idioma.atual(),
+                     "musica": preferencias.carregar().get("musica") is not False},
         "instalacao": instalacao.estado(),
         "jogo": execucao.estado(),
         "saves": saves.estado(),
@@ -80,6 +81,7 @@ ROTAS_POST = {
     "/api/iso/escolher": lambda _: {"caminho": escolher_iso()},
     "/api/iso/verificar": lambda c: iso.iniciar_verificacao(str(c.get("caminho", "")).strip().strip('"')),
     "/api/idioma": lambda c: {"idioma": idioma.definir(str(c.get("idioma", "")))},
+    "/api/musica": lambda c: {"musica": preferencias.atualizar(musica=c.get("ligada") is True)["musica"]},
     "/api/config": lambda c: configuracoes.gravar(str(c.get("chave")), str(c.get("valor"))),
     "/api/menu_arte/escolher": lambda _: menu_arte.escolher(),
     "/api/pasta/escolher": lambda _: {"caminho": escolher_pasta()},

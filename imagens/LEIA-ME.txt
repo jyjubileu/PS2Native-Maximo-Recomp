@@ -1,0 +1,18 @@
+IMAGENS DA TELA INICIAL DO MAXIMO REX LAUNCHER
+
+Troque qualquer arquivo desta pasta por outro com o MESMO NOME (PNG) e reabra o launcher (ou aperte F5 com ele aberto).
+Cada arquivo ja esta recortado no enquadramento da sua caixa na tela: uma imagem com o mesmo tamanho (ou a mesma
+proporcao) ocupa exatamente o mesmo lugar. A tela tem 1670 x 894 pontos abaixo da barra de titulo.
+
+arquivo        tamanho original   caixa na tela (x, y, largura x altura)   se a proporcao for outra
+fundo.png      1350 x 894         320, 0, 1350 x 894                      recorta pelo centro
+esquerda.png   1086 x 1448        22, 7, 543 x 724                        estica (mantenha 3:4)
+centro.png     1568 x 1003        510, 85, 610 x 390                      estica (mantenha 1568:1003)
+direita.png    598 x 417          1085, 64, 585 x 408                     estica (mantenha 598:417)
+lua.png        320 x 175          960, 57, 320 x 175                      recorta pelo centro
+
+- A esquerda do fundo (x 0 a 320) e uma cor lisa com brilho vermelho; o fundo.png comeca em x 320.
+- A direita e a lua recebem bordas esfumadas pelo launcher; esquerda e centro recebem sombra.
+- Use PNG com transparencia para esquerda e centro (o que for transparente mostra o fundo).
+- Esta pasta fica fora da verificacao de integridade: editar estas imagens nao conta como arquivo alterado.
+- Para voltar ao original, copie de novo os arquivos desta pasta da distribuicao do launcher.

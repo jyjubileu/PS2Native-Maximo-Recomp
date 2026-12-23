@@ -94,6 +94,6 @@ def sincronizar(codigo: str | None = None) -> None:
     _ini["chave"] = None
 
 
-def t(chave: str, **vars) -> str:
+def t(chave: str, /, **vars) -> str:
     texto = catalogo(atual()).get(chave) or catalogo("pt-BR").get(chave) or chave
     return texto.format(**vars) if vars else texto

@@ -22,15 +22,11 @@ INI = """# Maximo Rex Settings
 renderer = auto
 sync = auto
 scale = 2
-sharp_2d = 0
-look = 0
 fullscreen = off
 fps = off
 anti_aliasing = fxaa
 cas = off
 cas_strength = 50
-area_reduction = on
-sharp_reduction = on
 aspect = 16:9
 language = english
 
@@ -54,9 +50,9 @@ ROTEIRO = [
     ("a", {"lista": "select:aspect@0"}),
     ("baixo", {"lista": "select:aspect@1"}),
     ("a", {"lista": "-", "valor": "4:3"}),
-    # 0.7.0: a grade de Gráficos tem 2 colunas (aspect|fmv_aspect, menu_aspect|camera_mode, fullscreen|texture_pack, sync|renderer...)
+    # 0.7.0: a grade de Gráficos tem 2 colunas (aspect|fmv_aspect, menu_aspect|scale, fullscreen|texture_pack, sync|renderer...)
     ("dir", {"foco": "select:fmv_aspect"}),
-    ("baixo", {"foco": "select:camera_mode"}),
+    ("baixo", {"foco": "select:scale"}),
     ("baixo", {"foco": "div:texture_pack"}),
     ("esq", {"foco": "div:fullscreen"}),
     ("a", {"foco": "div:fullscreen"}),

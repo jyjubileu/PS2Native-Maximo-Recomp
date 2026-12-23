@@ -14,6 +14,7 @@ PADRAO = {
     "iso": "",
     "iso_verificacao": None,   # {caminho, tamanho, mtime, estado, sha256, serial, volume}
     "destino": "",             # pasta de instalação escolhida
+    "musica": True,            # músicas da pasta Musica, tocadas pela janela
 }
 
 
