@@ -9,7 +9,10 @@
 #define SDL_MAIN_HANDLED
 #include "iop/sio2.hpp"
 #include "ps2/system.hpp"
+#include "f1_game_art.hpp"
 #include "f1_text.hpp"
+#include "maximo_options.hpp"
+#include "ps2/memory.hpp"
 #include "window.hpp"
 #include "settings.hpp"
 #include "ps2/os.hpp"
@@ -269,6 +272,47 @@ int settings_test(const std::string &path) {
         check(rexsettings::load(tex_path).anisotropic == 1, "an anisotropic that is no power of two falls back to off");
         std::ofstream(ps2::os::path(tex_path)) << "texture_pack = banana\n";
         check(!rexsettings::load(tex_path).texture_pack, "an unknown texture_pack falls back to off");
+    }
+    {
+        // The F1 menu's pictures come from the player's disc: a file that is not the known one leaves the other theme.
+        std::vector<std::uint8_t> screen(42452), letters(108320);
+        const auto head = [](std::vector<std::uint8_t> &file, std::size_t at, int w, int h, int format) {
+            file[at] = std::uint8_t(w), file[at + 1] = std::uint8_t(h), file[at + 2] = std::uint8_t(format);
+        };
+        head(screen, 60, 7, 7, 0x14), head(screen, 8584, 8, 7, 0x13), head(letters, 0xA5D4, 9, 8, 0x14);
+        const std::uint8_t color[4] = {200, 100, 50, 0x80};
+        std::copy(color, color + 4, letters.begin() + 0xA5D4 + 60 + 4);  // palette entry 1
+        letters[0xA5D4 + 60 + 256 + 16] = 1;                             // the first pixel uses it
+        const auto disc = [&](const std::string &name, std::vector<std::uint8_t> &out) {
+            out = name.find("FONT") != name.npos ? letters : screen;
+            return !out.empty();
+        };
+        f1art::Art art;
+        check(f1art::load(art, disc) && art.gears.w == 128 && art.frame.w == 256 && art.font.h == 256, "the F1 pictures load from known files");
+        check(art.font.rgba[0] == 0xFF3264C8u && art.font.rgba[1] == 0, "a pixel of the F1 letters takes its color from the palette");
+        letters.pop_back();
+        check(!f1art::load(art, disc), "a cut font file is refused");
+        letters.push_back(0), screen[8586] = 0;
+        check(!f1art::load(art, disc) && art.font.w == 512, "a file of another format is refused and the pictures stay");
+        letters.clear();
+        check(!f1art::load(art, disc), "a missing file is refused");
+    }
+    {
+        // The game's own options as F1 reads them from its memory (MemorySetting, 10 bytes; the default ones are in the program).
+        using namespace maximo::options;
+        constexpr std::uint8_t kGame[] = {7, 0, 0, 1, 40, 70, 0xFE, 0xFF, 4, 0};
+        const auto put = [&](std::uint32_t at, int music) {
+            for (std::uint32_t i = 0; i < 10; ++i) ps2::st8(at + i, i == 4 ? static_cast<std::uint8_t>(music) : kGame[i]);
+        };
+        Settings got;
+        check(!current(got) && !defaults(got), "no game in memory: F1 has no game options");
+        put(0x00253CA8, 50), put(0x003463D8, 40);
+        check(current(got) && got == Settings{false, true, 40, 70, -2, 4}, "the game's options are read from its memory");
+        check(defaults(got) && got.music == 50, "the game's default options are read");
+        put(0x003463D8, 101);
+        check(!current(got) && got.music == 50, "a volume out of range is refused");
+        change({true, false, 10, 20, 0, 0});
+        check(current(got) && got.music == 10, "a change shows before the game takes it");
     }
     {
         const auto fmv_path = path + "/fmv-aspect-roundtrip.ini";

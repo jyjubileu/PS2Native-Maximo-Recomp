@@ -221,7 +221,8 @@ void Menu::set_tab(Tab tab) {
 }
 
 void Menu::switch_tab(int step) {
-    set_tab(static_cast<Tab>((static_cast<int>(tab_) + step + 3) % 3));
+    constexpr int count = static_cast<int>(std::size(kTabs));
+    set_tab(static_cast<Tab>((static_cast<int>(tab_) + step + count) % count));
 }
 
 void Menu::move(int step) {
@@ -266,7 +267,7 @@ bool Menu::select_at(int x, int y) {
 }
 
 bool Menu::pointer_at(int x, int y, bool pressed) {
-    if (!medieval_ || !view_.settings) return false;
+    if (!themed_ || !view_.settings) return false;
     int button = -1;
     for (int i = 0; i < 3; ++i)
         if (buttons_[i].contains(x, y)) button = i;
@@ -291,11 +292,13 @@ int Menu::place_rows(int maximum) {
 }
 
 Selection Menu::click(int x, int y) {
-    for (int i = 0; i < 3; ++i) {
+    for (int i = 0; i < static_cast<int>(tabs_.size()); ++i) {
         if (tabs_[i].contains(x, y)) {
             set_tab(static_cast<Tab>(i));
             return {};
         }
+    }
+    for (int i = 0; i < 3; ++i) {
         if (view_.settings && buttons_[i].contains(x, y)) {
             selected_ = static_cast<int>(view_.rows.size()) + i;
             return choose();
@@ -318,8 +321,9 @@ void Menu::draw(int window_width, int window_height, View view, Picture &out, bo
     decrease_.clear();
     tabs_.fill({});
     buttons_.fill({});
-    medieval_ = draw_medieval(window_width, window_height, out, wide_canvas);
-    if (medieval_) return;
+    animated_ = draw_game(window_width, window_height, out, wide_canvas);
+    themed_ = animated_ || draw_medieval(window_width, window_height, out, wide_canvas);
+    if (themed_) return;
     out = {};
     if (window_width < 2 || window_height < 2) return;
     const int s = std::clamp(std::min(window_width / 464, window_height / 304), 1, 4);
@@ -349,8 +353,8 @@ void Menu::draw(int window_width, int window_height, View view, Picture &out, bo
     text(x, py + 9 * s, 2 * s, "Maximo Rex Settings", kText, w);
     text(x, py + 29 * s, s, view_.profile, kMuted, w);
 
-    const int tab_y = py + 46 * s, tab_w = w / 3;
-    for (int i = 0; i < 3; ++i) {
+    const int tab_y = py + 46 * s, tab_w = w / static_cast<int>(tabs_.size());
+    for (int i = 0; i < static_cast<int>(tabs_.size()); ++i) {
         const bool active = i == static_cast<int>(tab_);
         const auto &tab = tabs_[i] = {x + i * tab_w, tab_y, tab_w - 2 * s, 18 * s};
         fill(tab, active ? kSelected : kHeader);

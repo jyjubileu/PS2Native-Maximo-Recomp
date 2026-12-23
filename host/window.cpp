@@ -53,6 +53,7 @@
 #include "maximo_camera.hpp"
 #include "maximo_menu_aspect.hpp"
 #include "maximo_menu_mouse.hpp"
+#include "maximo_options.hpp"
 #include "f1_text.hpp"
 #include "quickmenu.hpp"
 #include "settings.hpp"
@@ -225,6 +226,7 @@ bool g_beep_on = true;
 // drawing the last picture with the panel over it. The game's controller ports get nothing while it is open, and after it a port gets
 // nothing until its buttons are all let go (the Enter or Cross that chose "Resume" must not reach the game).
 quickmenu::Menu g_menu;
+bool g_menu_by_pad = false;  // which buttons the menu's help line names
 maximo::WeaponWheel g_weapon_wheel;
 bool g_menu_mouse_enabled = false, g_menu_pointer = false;  // a recognized game menu is up: the mouse points and clicks instead of playing
 Uint32 g_menu_consumed_buttons = 0;  // mouse buttons pressed over a menu: the game does not see them until they are let go
@@ -260,6 +262,8 @@ ControlsPage g_controls_page = ControlsPage::overview;
 bool g_quit_armed = false;
 int g_key_capture = -1, g_pad_capture = -1;
 std::array<std::array<bool, 2>, 2> g_trigger_capture_ready{};
+maximo::options::Settings g_game_settings;  // the game's own OPTIONS, as F1 shows them
+bool g_game_ready = false;
 bool g_menu_redraw = false;  // show the picture again: the panel changed while the game sends none
 quickmenu::Picture g_menu_picture;
 SDL_Texture *g_menu_texture = nullptr;  // the panel for the SDL renderer (PS2_SDL_RENDERER=1)
@@ -1330,6 +1334,7 @@ quickmenu::View menu_view(int w, int h) {
     const auto render_now = std::string_view(renderer_name());
     v.profile += "  |  " + std::string(render_now) + "  " + std::to_string(render_now == "CPU" ? 1 : g_scale_now) + "x";
     v.settings = true;
+    v.pad = g_menu_by_pad;
     v.note = g_key_note;
     if (v.note.empty()) {
         if (g_key_capture >= 0) v.note = tr("Pressione uma tecla ou botão do mouse. Esc cancela.");
@@ -1519,6 +1524,24 @@ quickmenu::View menu_view(int w, int h) {
         }
         break;
     }
+    case Tab::game: {
+        const bool here = maximo::options::from_game();
+        const char *elsewhere = tr("Escolha OPTIONS no menu do jogo para usar esta tela.");
+        const char *at_once = tr("Vale ao fechar o menu, sem Aplicar. O jogo grava no cartão de memória ao salvar.");
+        const auto &s = g_game_settings;
+        v.rows = {
+            {Command::game_sound, tr("Som"), s.mono ? tr("Mono") : tr("Estéreo"), at_once, true, g_game_ready},
+            {Command::game_music, tr("Volume da música"), std::to_string(s.music) + "%", at_once, true, g_game_ready},
+            {Command::game_effects, tr("Volume dos efeitos"), std::to_string(s.effects) + "%", at_once, true, g_game_ready},
+            {Command::game_vibration, tr("Vibração do jogo"), s.vibration ? tr("Ligada") : tr("Desligada"),
+             tr("A opção do próprio jogo. A do controle fica em Controles."), true, g_game_ready},
+            {Command::game_adjust, tr("Posição da tela"), here ? tr("Abrir") : "", here ? tr("Abre a tela SCREEN ADJUST do jogo.") : elsewhere, false, here},
+            {Command::game_tv, tr("Ajuste da TV"), here ? tr("Abrir") : "", here ? tr("Abre a tela TV ADJUST do jogo.") : elsewhere, false, here},
+            {Command::game_controls, tr("Controles do jogo"), here ? tr("Abrir") : "", here ? tr("Abre a tela CONTROLS do jogo.") : elsewhere, false, here},
+            {Command::game_defaults, tr("Restaurar opções do jogo"), "", tr("Volta som, volumes, vibração e posição da tela ao padrão do jogo."), false, g_game_ready},
+        };
+        break;
+    }
     case Tab::system:
         v.rows = {
             {Command::resume, tr("Voltar ao jogo"), "F1", tr("Fecha o menu e continua a execução.")},
@@ -1614,6 +1637,11 @@ void open_menu(const char *why) {
     g_draft.fullscreen = fullscreen();
     if (g_draft.aspect < 0 && ps2::widescreen()) g_draft.aspect = 1;  // the shape of this run, when it was not saved
     g_menu.open();
+    if (maximo::options::wanted()) {
+        maximo::options::opened();
+        g_menu.show_game();
+    }
+    g_game_ready = maximo::options::current(g_game_settings);
     if (g_menu_mouse_enabled) maximo::menu_mouse().cancel();
     g_controls_page = ControlsPage::overview;
     g_quit_armed = false;
@@ -1634,9 +1662,10 @@ void open_menu(const char *why) {
     menu_paint();
 }
 
-void close_menu(const char *why) {
+void close_menu(const char *why, maximo::options::Screen next = maximo::options::Screen::none) {
     if (!g_menu.is_open()) return;
     g_menu.close();
+    maximo::options::closed(next);
     g_reset_fps_sample = true;
     g_block_input[0] = g_block_input[1] = true;
     menu_paint();  // takes the panel away (shown at once, before the game's next picture)
@@ -1903,6 +1932,21 @@ void menu_command(quickmenu::Selection choice) {
     case Command::ui_language:
         g_draft.ui_language = f1text::kLanguageCodes[(ui_language_index(g_draft.ui_language) + step + f1text::kLanguageCount) % f1text::kLanguageCount];
         break;
+    case Command::game_sound: g_game_settings.mono = !g_game_settings.mono; maximo::options::change(g_game_settings); break;
+    case Command::game_music:
+    case Command::game_effects: {
+        auto &volume = choice.command == Command::game_music ? g_game_settings.music : g_game_settings.effects;
+        volume = std::clamp(volume + 5 * step, 0, 100);
+        maximo::options::change(g_game_settings);
+        break;
+    }
+    case Command::game_vibration: g_game_settings.vibration = !g_game_settings.vibration; maximo::options::change(g_game_settings); break;
+    case Command::game_defaults:
+        if (maximo::options::defaults(g_game_settings)) maximo::options::change(g_game_settings);
+        break;
+    case Command::game_adjust: close_menu("SCREEN ADJUST", maximo::options::Screen::adjust); return;
+    case Command::game_tv: close_menu("TV ADJUST", maximo::options::Screen::tv); return;
+    case Command::game_controls: close_menu("CONTROLS", maximo::options::Screen::controls); return;
     case Command::quit:
         if (!g_quit_armed) {
             g_quit_armed = true;
@@ -1987,6 +2031,8 @@ bool menu_mouse_event(const SDL_Event &e) {
 
 bool menu_event(const SDL_Event &e) {
     using quickmenu::Command;
+    if (e.type == SDL_CONTROLLERBUTTONDOWN) g_menu_by_pad = true;
+    else if (e.type == SDL_KEYDOWN || e.type == SDL_MOUSEBUTTONDOWN) g_menu_by_pad = false;
     if (g_focus_suspended && (e.type == SDL_KEYDOWN || e.type == SDL_KEYUP || e.type == SDL_MOUSEBUTTONDOWN ||
                               e.type == SDL_MOUSEBUTTONUP || e.type == SDL_MOUSEMOTION || e.type == SDL_MOUSEWHEEL ||
                               e.type == SDL_CONTROLLERBUTTONDOWN || e.type == SDL_CONTROLLERBUTTONUP || e.type == SDL_CONTROLLERAXISMOTION)) return true;
@@ -2398,7 +2444,14 @@ void poll() {
     poll_port(1);
     if (g_weapon_wheel.view() != g_painted_wheel) menu_paint();
     show_notice();
+    if (maximo::options::wanted()) open_menu("OPTIONS in the game");
+    static Uint32 next_step = 0;
+    const bool step = g_menu.is_open() && g_menu.animated() && SDL_TICKS_PASSED(SDL_GetTicks(), next_step) &&
+                      !(SDL_GetWindowFlags(g_window) & SDL_WINDOW_MINIMIZED);
+    const Uint32 step_began = SDL_GetTicks();
+    if (step) menu_paint();
     if (g_menu_redraw) menu_show_again();
+    if (step) next_step = SDL_GetTicks() + std::max<Uint32>(30, 2 * (SDL_GetTicks() - step_began));  // a slow PC gets fewer steps
     if (ps2::hitch::on() && ps2::hitch::ms_since(after_events) > ps2::hitch::threshold_ms() / 3)
         std::fprintf(stderr, "[hitch] reading the controllers and the notice took %.1f ms%s", ps2::hitch::ms_since(after_events), "\n");
 }
@@ -3156,6 +3209,7 @@ int run_window(const std::function<int()> &emulate) {
                  renderer_name(), std::string_view(renderer_name()) == "CPU" ? 1 : g_scale_now);
     if (!g_gpu_present && !create_renderer()) return 1;
     g_menu_mouse_enabled = maximo::MenuMouse::install();
+    if (ps2::g_options.replay_path.empty()) maximo::options::attach();
     const bool threads = !std::getenv("PS2_ONE_THREAD") && !std::getenv("PS2_TIME") && ps2::g_options.frames_dir.empty();
     if (!threads) {
         ps2::g_options.on_vblank = on_vblank;
