@@ -1,5 +1,6 @@
 #include "keymap.hpp"
 
+#include "f1_text.hpp"
 #include "ps2/pace.hpp"
 
 #include <SDL.h>
@@ -29,11 +30,11 @@ constexpr Info kInfo[ActionCount] = {
     {"left_down", ""},
     {"left_left", ""},
     {"left_right", ""},
-    {"right_up", "right stick (God of War II: the evade roll; most games: the camera)"},
+    {"right_up", "right stick: the camera"},
     {"right_down", ""},
     {"right_left", ""},
     {"right_right", ""},
-    {"cross", "the four buttons on the right"},
+    {"cross", "in play: jump, throw the shield, horizontal and vertical slash"},
     {"circle", ""},
     {"square", ""},
     {"triangle", ""},
@@ -45,10 +46,19 @@ constexpr Info kInfo[ActionCount] = {
     {"r3", ""},
     {"start", "Start and Select"},
     {"select", ""},
-    {"roll", "roll: while it is held, the walk keys push the right stick as well, which is God of War's evade roll"},
-    {"rage", "one key that presses L3 and R3 together (God of War's rage)"},
-    {"help", "a key that shows the key card at once (none by default: F1 opens the quick menu, whose Keys entry shows the card)"},
-    {"menu", "another key for the quick menu (none by default: F1 opens it; on a controller: hold Select, then press Start, or press the Guide button)"},
+    {"walk", "held: walk instead of running"},
+    {"weapon_1", "the four weapons, and the next and previous one you have"},
+    {"weapon_2", ""},
+    {"weapon_3", ""},
+    {"weapon_4", ""},
+    {"weapon_next", ""},
+    {"weapon_previous", ""},
+    {"interact", "in play: open, talk, pull a lever (the attack keys do not)"},
+    {"confirm", "in menus and conversations"},
+    {"back", ""},
+    {"skip", "films and cut scenes"},
+    {"help", "a key that shows the key card at once (none by default: OPTIONS has it too)"},
+    {"menu", "another key for the quick menu (none by default: the game's OPTIONS opens it; on a controller: hold Select, then press Start, or press the Guide button)"},
 };
 
 constexpr int kScancodes = SDL_NUM_SCANCODES;
@@ -120,29 +130,14 @@ bool lookup(const std::string &text, int &input) {
 
 const char *action_name(int action) { return kInfo[action].name; }
 
-const char *look_name(int look) {
-    static const char *const names[kLookCount] = {"Crisp", "Crisp + smooth edges", "Soft", "Soft + smooth edges", "Sharp", "Sharp + smooth edges"};
-    return names[look < 0 || look >= kLookCount ? 0 : look];
-}
-
-const char *look_word(int look) {
-    static const char *const words[kLookCount] = {"crisp", "crisp_edges", "soft", "soft_edges", "sharp", "sharp_edges"};
-    return words[look < 0 || look >= kLookCount ? 0 : look];
-}
-
 namespace {
 // keys.ini text with its `name` line set to `line` (other lines untouched; the line is added at the end when missing). When the name
 // stands on several lines the last one is replaced, because the reader lets a later line win.
 
 }  // namespace
 
-const char *sharp_2d_word(int sharp) {
-    static const char *const kWords[] = {"soft", "sharp", "sharpest"};
-    return kWords[sharp >= 0 && sharp <= 2 ? sharp : 1];
-}
-
 bool is_reserved(int input) {
-    return input == SDL_SCANCODE_F1 || input == SDL_SCANCODE_F2 || input == SDL_SCANCODE_F5 || input == SDL_SCANCODE_F8 || input == SDL_SCANCODE_F9 || input == SDL_SCANCODE_F11;
+    return input == SDL_SCANCODE_F1 || input == SDL_SCANCODE_F5 || input == SDL_SCANCODE_F8 || input == SDL_SCANCODE_F9 || input == SDL_SCANCODE_F11;
 }
 
 Config defaults() {
@@ -151,20 +146,25 @@ Config defaults() {
     set(DpadUp, {SDL_SCANCODE_UP}), set(DpadDown, {SDL_SCANCODE_DOWN}), set(DpadLeft, {SDL_SCANCODE_LEFT}), set(DpadRight, {SDL_SCANCODE_RIGHT});
     set(LeftUp, {SDL_SCANCODE_W}), set(LeftDown, {SDL_SCANCODE_S}), set(LeftLeft, {SDL_SCANCODE_A}), set(LeftRight, {SDL_SCANCODE_D});
     set(RightUp, {SDL_SCANCODE_I}), set(RightDown, {SDL_SCANCODE_K}), set(RightLeft, {SDL_SCANCODE_J}), set(RightRight, {SDL_SCANCODE_L});
-    set(Cross, {SDL_SCANCODE_SPACE, SDL_SCANCODE_RETURN, SDL_SCANCODE_KP_ENTER});
-    set(Circle, {SDL_SCANCODE_E, kMouseMiddle});
+    set(Cross, {SDL_SCANCODE_SPACE});
+    set(Circle, {kMouseMiddle, SDL_SCANCODE_G});
     set(Square, {kMouseLeft});
     set(Triangle, {kMouseRight});
-    set(L1, {SDL_SCANCODE_LSHIFT, kMouseX2});
+    set(L1, {SDL_SCANCODE_R});
     set(R1, {SDL_SCANCODE_F});
     set(L2, {SDL_SCANCODE_Q});
-    set(R2, {SDL_SCANCODE_R});
+    set(R2, {SDL_SCANCODE_LSHIFT, kMouseX2});  // R2 is the block of this game
     set(L3, {SDL_SCANCODE_X});
     set(R3, {SDL_SCANCODE_C});
     set(Start, {SDL_SCANCODE_ESCAPE});
-    set(Select, {SDL_SCANCODE_TAB, SDL_SCANCODE_BACKSPACE});
-    set(Roll, {SDL_SCANCODE_LCTRL, kMouseX1});
-    set(Rage, {SDL_SCANCODE_V});
+    set(Select, {SDL_SCANCODE_TAB});
+    set(Walk, {SDL_SCANCODE_LCTRL});
+    for (int i = 0; i < 4; ++i) c.inputs[Weapon1 + i] = {SDL_SCANCODE_1 + i};
+    set(WeaponNext, {kWheelDown}), set(WeaponPrevious, {kWheelUp});
+    set(Interact, {SDL_SCANCODE_E});
+    set(Confirm, {SDL_SCANCODE_E, SDL_SCANCODE_RETURN, SDL_SCANCODE_KP_ENTER});
+    set(Back, {SDL_SCANCODE_ESCAPE, SDL_SCANCODE_BACKSPACE});
+    set(Skip, {SDL_SCANCODE_ESCAPE});
     set(Help, {});  // H used to be the key card; it was easy to hit by mistake, F1 opens the quick menu now
     set(Menu, {});
     return c;
@@ -241,28 +241,11 @@ void parse(const std::string &text, Config &config, std::vector<std::string> &pr
             else config.mouse_deadzone = v / 100.0;
             continue;
         }
-        if (name == "look") {
-            const std::string v = squash(value);
-            int found = -1;
-            for (int i = 0; i < kLookCount; ++i)
-                if (v == squash(look_word(i)) || v == std::to_string(i)) found = i;
-            if (found < 0) bad("look is sharp edges, sharp, crisp, crisp edges, soft or soft edges, ignored");
-            else config.look = found;
-            continue;
-        }
+        if (name == "look" || name == "sharp2d" || name == "roll" || name == "rage") continue;  // choices of older versions
         if (name == "scale") {
             const std::string v = squash(value);
             if (v == "1" || v == "2" || v == "3" || v == "4") config.scale = v[0] - '0';
             else bad("scale is 1, 2, 3 or 4, ignored");
-            continue;
-        }
-        if (name == "sharp2d") {
-            const std::string v = squash(value);
-            int found = -1;
-            for (int i = 0; i < 3; ++i)
-                if (v == squash(sharp_2d_word(i)) || v == std::to_string(i)) found = i;
-            if (found < 0) bad("sharp_2d is soft, sharp or sharpest, ignored");
-            else config.sharp_2d = found;
             continue;
         }
         if (name == "pace") {
@@ -311,6 +294,59 @@ void parse(const std::string &text, Config &config, std::vector<std::string> &pr
         }
         config.inputs[it->second] = inputs;
     }
+    // A file from before the actions (it has no `interact` line) holds the older defaults: the lines the player never changed follow the new ones.
+    if (text.find("interact") != std::string::npos) return;
+    const Config now = defaults();
+    const auto follow = [&](int action, const std::vector<int> &old) {
+        if (config.inputs[action] == old) config.inputs[action] = now.inputs[action];
+    };
+    follow(Cross, {SDL_SCANCODE_SPACE, SDL_SCANCODE_RETURN, SDL_SCANCODE_KP_ENTER});
+    follow(Circle, {SDL_SCANCODE_E, kMouseMiddle});
+    follow(Select, {SDL_SCANCODE_TAB, SDL_SCANCODE_BACKSPACE});
+    if (config.inputs[L1] == std::vector<int>{SDL_SCANCODE_LSHIFT, kMouseX2} && config.inputs[R2] == std::vector<int>{SDL_SCANCODE_R})
+        std::swap(config.inputs[L1], config.inputs[R2]);
+}
+
+unsigned where(int action) {
+    switch (action) {
+    case Cross: case Circle: case Square: case Triangle: case Start: case Interact: return kPlay;
+    case Confirm: case Back: return kMenus;
+    case Skip: return kScenes;
+    case Select: return kPlay | kMenus;
+    default: return action >= Walk && action <= WeaponPrevious ? kPlay : kPlay | kMenus | kScenes;
+    }
+}
+
+std::string short_name(const Config &config, int action) {
+    if (config.inputs[action].empty()) return "";
+    const int input = config.inputs[action].front();
+    switch (input) {
+    case SDL_SCANCODE_ESCAPE: return "Esc";
+    case SDL_SCANCODE_RETURN: return "Enter";
+    case SDL_SCANCODE_LSHIFT: case SDL_SCANCODE_RSHIFT: return "Shift";
+    case SDL_SCANCODE_LCTRL: case SDL_SCANCODE_RCTRL: return "Ctrl";
+    case SDL_SCANCODE_LALT: case SDL_SCANCODE_RALT: return "Alt";
+    case kMouseLeft: return "Mouse 1";
+    case kMouseRight: return "Mouse 2";
+    case kMouseMiddle: return "Mouse 3";
+    case kMouseX1: return "Mouse 4";
+    case kMouseX2: return "Mouse 5";
+    default: break;
+    }
+    const std::string name = input_name(input);  // the game's font has pictures of buttons and colors in place of most signs
+    const auto plain = [](unsigned char c) { return c == ' ' || (c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z'); };
+    return std::all_of(name.begin(), name.end(), plain) ? name : "";
+}
+
+void yield_taken_keys(Config &config) {
+    for (int a = Walk; a < kChangeableCount; ++a)
+        std::erase_if(config.inputs[a], [&](int input) {
+            for (int older = 0; older < Walk; ++older) {
+                const auto &keys = config.inputs[older];
+                if ((where(a) & where(older)) && std::find(keys.begin(), keys.end(), input) != keys.end()) return true;
+            }
+            return false;
+        });
 }
 
 namespace {
@@ -335,8 +371,8 @@ std::string default_file_text() {
         "# Keys are written the English way: Space, Enter, Esc, Tab, Left Shift, Left Ctrl, Backspace, Up, Down, A, B, 1, 2, ...\n"
         "# and mean the place on the keyboard, whatever is printed there: on a German keyboard 'Z' is the key labelled Y.\n"
         "# Mouse: Left Mouse, Right Mouse, Middle Mouse, Mouse X1 and Mouse X2 (the two side buttons), Wheel Up, Wheel Down.\n"
-        "# F1, F2, F5, F8, F9 and F11 belong to the program (quick menu, picture look, quick save, quick load, problem report,\n"
-        "# full screen). On some laptops they need the Fn key: Fn + F1 opens the quick menu.\n"
+        "# F1, F2, F5, F8, F9 and F11 belong to the program and cannot be used here (F9 writes a problem report, F11 is\n"
+        "# full screen). On some laptops they need the Fn key.\n"
         "# A line that cannot be read is ignored and written to the log (logs folder); the rest still works.\n"
         "\n";
     for (int a = 0; a < ActionCount; ++a) {
@@ -352,21 +388,9 @@ std::string default_file_text() {
         "mouse_speed = 1\n"
         "mouse_invert = off\n"
         "mouse_deadzone = 0\n"
-        "\n# How the picture is enlarged to the window (F2 and the F1 menu save their changes in rex-settings.ini):\n"
-        "#   sharp_edges   sharp, and the jagged stairs along edges are smoothed (the default)\n"
-        "#   sharp         a cubic enlargement plus light sharpening: text and the health bar keep their edges\n"
-        "#   crisp         hard pixels, only their borders blend\n"
-        "#   crisp_edges   crisp, and the jagged stairs along edges are smoothed\n"
-        "#   soft          a smooth blend, like an old TV\n"
-        "#   soft_edges    soft, and the jagged stairs along edges are smoothed\n"
-        "look = " + std::string(look_word(kDefaultLook)) + "\n"
         "\n# The inner resolution: 1, 2, 3 or 4 times the console's (sharper, and more work for the graphics chip). Used when the game\n"
-        "# starts; the quick menu (F1) writes it here. The environment variable PS2_SCALE, when it is set, wins over this line.\n"
+        "# starts; the menu of OPTIONS writes it here. The environment variable PS2_SCALE, when it is set, wins over this line.\n"
         "# scale = 1\n"
-        "\n# Text, icons and menus drawn at the console's own size, when the inner resolution is above 1: soft (plain bilinear, as\n"
-        "# before), sharp (the default: each texel keeps its colour, its edges stay smooth) or sharpest. Used when the game starts;\n"
-        "# the quick menu (F1) writes it here. PS2_SHARP_2D (0, 1, 2), when it is set, wins over this line.\n"
-        "# sharp_2d = sharp\n"
         "\n# The picture pace, for a game that runs too fast because it moves on once per picture: 30 holds it to one new picture every\n"
         "# second TV refresh, as a real PS2 shows it (20: every third). 60 or off turns it off, also for a game the program paces by\n"
         "# itself. Used when the game starts. PS2_PACE, when it is set, wins over this line.\n"
@@ -378,41 +402,83 @@ std::string card_text(const Config &c) {
     std::string t = "The game window must be in front.\n\n";
     const auto line = [&](const std::string &label, const std::string &keys) { t += label + ":  " + keys + "\n"; };
     line("Walk (up, left, down, right)", list(c, LeftUp) + ", " + list(c, LeftLeft) + ", " + list(c, LeftDown) + ", " + list(c, LeftRight));
-    std::string roll;
-    for (int input : c.inputs[Roll]) roll += (roll.empty() ? "" : " or ") + input_name(input);
-    line("Roll (evade)", roll.empty() ? "none" : "hold " + roll + " and press a walk key");
-    line("Cross (jump, confirm)", list(c, Cross));
-    line("Square (light attack)", list(c, Square));
-    line("Triangle (heavy attack, back)", list(c, Triangle));
-    line("Circle (grab)", list(c, Circle));
-    line("L1 (block)", list(c, L1));
-    line("R1 (use, open, climb)", list(c, R1));
-    line("L2 (magic)", list(c, L2));
-    line("R2 (sub-weapon)", list(c, R2));
-    line("Rage (L3 and R3 together)", list(c, Rage));
-    line("Start (pause, press start)", list(c, Start));
-    line("Select", list(c, Select));
+    line("Cross (jump)", list(c, Cross));
+    line("Square (horizontal slash)", list(c, Square));
+    line("Triangle (vertical slash)", list(c, Triangle));
+    line("Circle (throw shield)", list(c, Circle));
+    line("L1 (reset camera)", list(c, L1));
+    line("R1 (summon Grim)", list(c, R1));
+    line("L2 (weapon change)", list(c, L2));
+    line("R2 (block)", list(c, R2));
+    line("Interact", list(c, Interact));
+    line("Confirm, back (menus)", list(c, Confirm) + "; " + list(c, Back));
+    line("Skip a scene", list(c, Skip));
+    line("Start (pause)", list(c, Start));
+    line("Select (inventory)", list(c, Select));
+    line("Walk slowly (held)", list(c, Walk));
+    line("Weapons 1 to 4", list(c, Weapon1) + ", " + list(c, Weapon2) + ", " + list(c, Weapon3) + ", " + list(c, Weapon4));
+    line("Next, previous weapon", list(c, WeaponNext) + ", " + list(c, WeaponPrevious));
     line("D-pad (menus)", list(c, DpadUp) + ", " + list(c, DpadDown) + ", " + list(c, DpadLeft) + ", " + list(c, DpadRight));
     line("L3, R3 (sticks pressed in)", list(c, L3) + ", " + list(c, R3));
-    t += "\nF1: the quick menu (save, load, picture look, resolution, full screen, show or change keys, quit)";
+    t += "\nOPTIONS in the game: the menu (resolution, full screen, show or change keys, quit)";
     if (!c.inputs[Menu].empty()) t += "; also " + list(c, Menu);
     t += "\nOn a controller: hold Select, then press Start (or press the Guide button)\n";
-    t += "F5 quick save   F8 quick load   F9 something is wrong   F11 full screen\n";
-    t += "F2 picture look, now: " + std::string(look_name(c.look < 0 ? kDefaultLook : c.look)) + " (sharp + smooth edges, sharp, crisp, crisp + smooth edges, soft, soft + smooth edges)\n";
-    t += "On some laptops the F keys need the Fn key held down: Fn + F1 opens the quick menu. The buttons below work without Fn.\n";
+    if (test_keys()) t += "F1 menu   F5 quick save   F8 quick load   ";
+    t += "F9 something is wrong   F11 full screen\n";
+    t += "On some laptops the F keys need the Fn key held down.\n";
     if (!c.inputs[Help].empty()) t += "This card at once: " + list(c, Help) + "\n";
     return t;
 }
 
-const char *action_label(int action) {
-    static const char *const labels[kChangeableCount] = {
-        "D-pad Up", "D-pad Down", "D-pad Left", "D-pad Right", "Left stick Up", "Left stick Down", "Left stick Left", "Left stick Right",
-        "Right stick Up", "Right stick Down", "Right stick Left", "Right stick Right", "Cross", "Circle", "Square", "Triangle",
-        "L1", "R1", "L2", "R2", "L3", "R3", "Start", "Select", "Roll", "Rage (L3 + R3)"};
-    return action >= 0 && action < kChangeableCount ? labels[action] : action_name(action);
+bool test_keys() {
+    const char *v = std::getenv("REX_TESTE");
+    return v && std::string_view(v) == "1";
 }
 
-std::string keys_text(const Config &config, int action) { return list(config, action); }
+const char *action_label(int action) {
+    static const char *const labels[kChangeableCount] = {
+        "D-pad cima", "D-pad baixo", "D-pad esquerda", "D-pad direita",
+        "Andar para a frente", "Andar para trás", "Andar para a esquerda", "Andar para a direita",
+        "Câmera para cima", "Câmera para baixo", "Câmera para a esquerda", "Câmera para a direita",
+        "Pular", "Arremessar escudo", "Golpe horizontal", "Golpe vertical",
+        "Realinhar câmera", "Chamar o Grim", "Trocar arma", "Defender", "L3", "Primeira pessoa", "Pausa", "Inventário",
+        "Andar devagar (segurar)", "Arma 1", "Arma 2", "Arma 3", "Arma 4", "Próxima arma", "Arma anterior",
+        "Interagir", "Confirmar (menus)", "Voltar (menus)", "Pular cena"};
+    return action >= 0 && action < kChangeableCount ? f1text::tr(labels[action]) : action_name(action);
+}
+
+namespace {
+
+std::string shown_name(int input) {  // input_name() is English, as keys.ini is written
+    switch (input) {
+    case kMouseLeft: return f1text::tr("Mouse esquerdo");
+    case kMouseRight: return f1text::tr("Mouse direito");
+    case kMouseMiddle: return f1text::tr("Mouse do meio");
+    case kMouseX1: return f1text::tr("Mouse lateral 1");
+    case kMouseX2: return f1text::tr("Mouse lateral 2");
+    case kWheelUp: return f1text::tr("Rodinha para cima");
+    case kWheelDown: return f1text::tr("Rodinha para baixo");
+    case SDL_SCANCODE_SPACE: return f1text::tr("Espaço");
+    case SDL_SCANCODE_LSHIFT: return f1text::tr("Shift esquerdo");
+    case SDL_SCANCODE_RSHIFT: return f1text::tr("Shift direito");
+    case SDL_SCANCODE_LCTRL: return f1text::tr("Ctrl esquerdo");
+    case SDL_SCANCODE_RCTRL: return f1text::tr("Ctrl direito");
+    case SDL_SCANCODE_KP_ENTER: return f1text::tr("Enter do numérico");
+    case SDL_SCANCODE_UP: return f1text::tr("Seta para cima");
+    case SDL_SCANCODE_DOWN: return f1text::tr("Seta para baixo");
+    case SDL_SCANCODE_LEFT: return f1text::tr("Seta para a esquerda");
+    case SDL_SCANCODE_RIGHT: return f1text::tr("Seta para a direita");
+    default: return input_name(input);
+    }
+}
+
+}  // namespace
+
+std::string keys_text(const Config &config, int action) {
+    std::string out;
+    for (int input : config.inputs[action]) out += (out.empty() ? "" : ", ") + shown_name(input);
+    return out.empty() ? f1text::tr("Nenhuma") : out;
+}
 
 namespace {
 
@@ -430,12 +496,12 @@ bool assign_input(Config &config, int action, int input, std::vector<int> &chang
     changed.clear();
     if (action < 0 || action >= kChangeableCount) return false;
     if (is_reserved(input)) {
-        message = input_name(input) + " belongs to the program. Press another key.";
+        message = f1text::tr("Esta tecla é do programa. Pressione outra.");
         return false;
     }
     const std::vector<int> old = config.inputs[action];
     if (old.size() == 1 && old[0] == input) {
-        message = std::string(action_label(action)) + " already has " + input_name(input) + ".";
+        message = std::string(action_label(action)) + ": " + shown_name(input) + ".";
         return true;
     }
     // what moves to the other button: the keys this line had (without the one it takes)
@@ -446,7 +512,7 @@ bool assign_input(Config &config, int action, int input, std::vector<int> &chang
     changed.push_back(action);
     std::string swapped;
     for (int other = 0; other < ActionCount; ++other) {
-        if (other == action) continue;
+        if (other == action || !(where(other) & where(action))) continue;
         std::vector<int> &keys = config.inputs[other];
         if (std::find(keys.begin(), keys.end(), input) == keys.end()) continue;
         keys.erase(std::remove(keys.begin(), keys.end(), input), keys.end());
@@ -454,12 +520,9 @@ bool assign_input(Config &config, int action, int input, std::vector<int> &chang
             for (int k : moved)
                 if (std::find(keys.begin(), keys.end(), k) == keys.end()) keys.push_back(k);
         changed.push_back(other);
-        std::string what;
-        for (int k : moved)
-            if (std::find(keys.begin(), keys.end(), k) != keys.end()) what += (what.empty() ? "" : ", ") + input_name(k);
-        swapped += std::string(" ") + action_label(other) + (what.empty() ? " lost it." : " got " + what + ".");
+        swapped += std::string("  ") + action_label(other) + ": " + keys_text(config, other) + ".";
     }
-    message = std::string(action_label(action)) + " now has " + input_name(input) + "." + swapped;
+    message = std::string(action_label(action)) + ": " + shown_name(input) + "." + swapped;
     return true;
 }
 

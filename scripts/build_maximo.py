@@ -258,7 +258,7 @@ def main():
     # Every Maximo ReX build has the Maximo ReX boot (docs/maximo-rex/boot-moderno.md: no language screen and no 50/60 Hz
     # screen, NTSC 60 Hz always) and the HUD anchored to the real screen edges in 16:9 (docs/maximo-rex/hud-ancorada.md).
     run([*config, "-B", native, f"-DPS2_GENERATED={generated.as_posix()}", "-DPS2_MAXIMO_MODERN_BOOT=ON",
-         "-DPS2_MAXIMO_HUD_ANCHOR=ON", "-DPS2_MAXIMO_CAMERA=ON"])
+         "-DPS2_MAXIMO_HUD_ANCHOR=ON", "-DPS2_MAXIMO_CAMERA=ON", "-DPS2_MAXIMO_OPTIONS=ON"])
     run([args.cmake, "--build", native, "--parallel", args.jobs, "--target", "ps2run"])
     command = [str(native / ("ps2run" + EXE)), str(elf), "--disc", str(iso),
                "--game-dir", str(game), *run_options]

@@ -336,7 +336,7 @@ bool Menu::draw_medieval(int width, int height, Picture &out, bool wide_canvas) 
     const auto hit = [](Box r) -> Rect { return {r.x, r.y, r.w, r.h}; };
     constexpr auto ivory = color(255, 238, 202), active_text = color(255, 225, 155), muted = color(223, 190, 151);
     constexpr auto disabled = color(182, 156, 133), brass = color(177, 126, 69);
-    constexpr int body_x = 48, body_w = kW - 96, tab_w = (body_w - 24) / 3;
+    constexpr int body_x = 48, body_w = kW - 96, tab_w = (body_w - 24) / static_cast<int>(std::size(kTabs));
     // Rebuild the invariant plates only when the physical canvas changes.
     struct Background {
         int width = 0, height = 0;
@@ -371,7 +371,7 @@ bool Menu::draw_medieval(int width, int height, Picture &out, bool wide_canvas) 
                color(209, 132, 40));
     paint.text(box(202, 101, kW - 404, 37), 25, view_.profile, active_text, DT_CENTER, false);
 
-    for (int i = 0; i < 3; ++i) {
+    for (int i = 0; i < static_cast<int>(tabs_.size()); ++i) {
         const int x = body_x + 12 + i * tab_w;
         const auto region = box(x, 154, tab_w, 67);
         tabs_[i] = hit(region);
@@ -443,7 +443,7 @@ bool Menu::draw_medieval(int width, int height, Picture &out, bool wide_canvas) 
     keycap(530, 146, "Ctrl+Enter");
     keycap(687, 35, "Y");
     paint.text(box(735, 879, 250, 38), 22, f1text::tr("aplicar"), muted);
-    keycap(1004, 49, "F1");
+    keycap(1004, 49, "Esc");
     paint.text(box(1066, 879, 198, 38), 22, f1text::tr("fechar"), muted);
     paint.finish();
     return true;

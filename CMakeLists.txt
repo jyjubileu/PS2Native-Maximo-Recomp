@@ -39,6 +39,12 @@ if(PS2_MAXIMO_CAMERA AND NOT PS2_GENERATED)
     message(FATAL_ERROR "The modern camera needs generated Maximo PAL EE units")
 endif()
 
+# OFF for other games; scripts/build_maximo.py turns it on for every Maximo ReX build (cmake/maximo-options.cmake).
+option(PS2_MAXIMO_OPTIONS "Maximo ReX: OPTIONS of SLES_517.59 PAL opens the F1 menu, which holds the game's own options" OFF)
+if(PS2_MAXIMO_OPTIONS AND NOT PS2_GENERATED)
+    message(FATAL_ERROR "The game's OPTIONS in F1 need generated Maximo PAL EE units")
+endif()
+
 # ps2run.exe with no DLL next to it (SDL2 and winpthread linked in): the single-file pack (scripts/extract_disc.py bundle). The normal Windows build
 # keeps SDL2.dll beside the program.
 option(PS2_WIN_STATIC "Link ps2run.exe fully static, for the single-file pack" OFF)
@@ -90,6 +96,7 @@ else()
         recomp/r5900.cpp
         runtime/src/system.cpp
         runtime/src/rexao_settings.cpp
+        runtime/src/luz_settings.cpp
         runtime/src/kernel.cpp
         runtime/src/hw.cpp
         runtime/src/cop.cpp
@@ -107,6 +114,8 @@ else()
         runtime/src/ipu/idct.cpp
         runtime/src/ipu/ipu.cpp
         runtime/src/gs/gs.cpp
+        runtime/src/gs/luz_map.cpp
+        runtime/src/gs/gpu/luz.cpp
         runtime/src/gs/gif.cpp
         runtime/src/gs/queue.cpp
         runtime/src/gs/raster.cpp
@@ -272,6 +281,11 @@ if(EMSCRIPTEN OR EXISTS "${PS2_WGPU_DIR}/lib/libwgpu_native.a")
     add_custom_command(OUTPUT "${PS2_REXAO_WGSL}"
         COMMAND ${CMAKE_COMMAND} -DSRC=${CMAKE_SOURCE_DIR}/runtime/src/gs/gpu/rexao.wgsl -DOUT=${PS2_REXAO_WGSL} -DNAME=kRexAoShader -P ${CMAKE_SOURCE_DIR}/cmake/embed.cmake
         DEPENDS runtime/src/gs/gpu/rexao.wgsl cmake/embed.cmake)
+    # LUZ-01: the directional light's shadow map (luzmap.cpp, luz.wgsl; its own module)
+    set(PS2_LUZ_WGSL "${CMAKE_BINARY_DIR}/luz_wgsl.cpp")
+    add_custom_command(OUTPUT "${PS2_LUZ_WGSL}"
+        COMMAND ${CMAKE_COMMAND} -DSRC=${CMAKE_SOURCE_DIR}/runtime/src/gs/gpu/luz.wgsl -DOUT=${PS2_LUZ_WGSL} -DNAME=kLuzShader -P ${CMAKE_SOURCE_DIR}/cmake/embed.cmake
+        DEPENDS runtime/src/gs/gpu/luz.wgsl cmake/embed.cmake)
     # The experimental hardware drawing path (hwdraw*, hwcache*, hwstat*): off unless PS2_GPU_HW=1 is set. The browser build
     # compiles the three files as empty stubs and embeds none of its shaders.
     set(PS2_HW_SOURCES runtime/src/gs/gpu/hwdraw.cpp runtime/src/gs/gpu/hwstat.cpp runtime/src/gs/gpu/hwcache.cpp)
@@ -307,7 +321,7 @@ if(EMSCRIPTEN OR EXISTS "${PS2_WGPU_DIR}/lib/libwgpu_native.a")
             list(APPEND PS2_SMAA_LUTS "${output}")
         endforeach()
         target_sources(ps2runtime PRIVATE runtime/src/gs/gpu/gpu.cpp runtime/src/gs/gpu/texrep.cpp runtime/src/gs/gpu/tiles.cpp runtime/src/gs/gpu/postaa.cpp
-            runtime/src/gs/gpu/rexao.cpp "${PS2_REXAO_WGSL}"
+            runtime/src/gs/gpu/rexao.cpp "${PS2_REXAO_WGSL}" runtime/src/gs/gpu/luzmap.cpp "${PS2_LUZ_WGSL}"
             "${PS2_GS_WGSL}" "${PS2_BLIT_WGSL}" "${PS2_AA_WGSL}" ${PS2_SMAA_LUTS} ${PS2_HW_SOURCES})
     endif()
     target_compile_definitions(ps2runtime ${PS2_API} PS2_GPU)
@@ -394,9 +408,15 @@ if(NOT EMSCRIPTEN)
     # the decode cache's blocks (runtime/src/gs/gpu/gpu.cpp, for_cells) against the drawing program's address tables, no game needed: ninja ps2decodecachetest
     add_executable(ps2decodecachetest EXCLUDE_FROM_ALL tests/decode_cache.cpp)
     target_link_libraries(ps2decodecachetest PRIVATE ps2runtime)
+    # a code window whose image the game replaces (runtime/src/dispatch.cpp), no game needed: ninja ps2codewindowtest
+    add_executable(ps2codewindowtest EXCLUDE_FROM_ALL tests/code_window.cpp)
+    target_link_libraries(ps2codewindowtest PRIVATE ps2runtime)
     # the PCSX2-compatible texture identity (runtime/src/gs/gpu/texrep.cpp: names, XXH3 blocks, stale bits, resampling), no game needed: ninja ps2texreptest
     add_executable(ps2texreptest EXCLUDE_FROM_ALL tests/texrep_test.cpp)
     target_link_libraries(ps2texreptest PRIVATE ps2runtime)
+    # the stage light reader (runtime/src/gs/luz_map.cpp) against a synthetic RAM, no game needed: ninja ps2luztest
+    add_executable(ps2luztest EXCLUDE_FROM_ALL tests/luz_test.cpp)
+    target_link_libraries(ps2luztest PRIVATE ps2runtime)
     # the triangle set-up of the drawing thread (vectors, runtime/src/gs/gpu/setup.hpp) against the scalar arithmetic, bit for bit,
     # no game needed: ninja ps2drawsetuptest
     add_executable(ps2drawsetuptest EXCLUDE_FROM_ALL tests/draw_setup.cpp)
@@ -623,8 +643,11 @@ if(PS2_GENERATED)
     if(PS2_MAXIMO_CAMERA)
         include(cmake/maximo-camera.cmake)
     endif()
+    if(PS2_MAXIMO_OPTIONS)
+        include(cmake/maximo-options.cmake)
+    endif()
     add_library(ps2game STATIC ${PS2_UNITS})
-    target_sources(ps2game PRIVATE host/maximo_camera.cpp)
+    target_sources(ps2game PRIVATE host/maximo_camera.cpp host/maximo_options.cpp host/maximo_actions.cpp)
     target_include_directories(ps2game PRIVATE host)
     if(PS2_MAXIMO_MODERN_BOOT)
         target_sources(ps2game PRIVATE host/maximo_boot.cpp)
@@ -721,11 +744,11 @@ if(PS2_GENERATED)
             set_target_properties(ps2run PROPERTIES WIN32_EXECUTABLE ON)
         endif()
         # the game controller path tested with SDL's virtual controllers, no game needed: ninja -C build/native-<game> ps2padtest
-        add_executable(ps2padtest EXCLUDE_FROM_ALL host/pad_test.cpp host/window.cpp host/keymap.cpp host/quickmenu.cpp host/settings.cpp host/stretch.cpp host/maximo_weapons.cpp host/maximo_menu_mouse.cpp host/maximo_menu_aspect.cpp host/maximo_camera.cpp)
+        add_executable(ps2padtest EXCLUDE_FROM_ALL host/pad_test.cpp host/window.cpp host/keymap.cpp host/quickmenu.cpp host/settings.cpp host/stretch.cpp host/maximo_weapons.cpp host/maximo_menu_mouse.cpp host/maximo_menu_aspect.cpp host/maximo_camera.cpp host/maximo_options.cpp host/maximo_actions.cpp)
         target_include_directories(ps2padtest PRIVATE runtime/src)
         target_link_libraries(ps2padtest PRIVATE ps2runtime SDL2::SDL2)
         foreach(f1_target ps2run ps2padtest)
-            target_sources(${f1_target} PRIVATE host/quickmenu_medieval.cpp host/f1_text.cpp)
+            target_sources(${f1_target} PRIVATE host/quickmenu_medieval.cpp host/quickmenu_game.cpp host/f1_game_art.cpp host/f1_sounds.cpp host/f1_text.cpp)
         endforeach()
         if(WIN32)
             set(PS2_F1_ASSET_DIR "${CMAKE_SOURCE_DIR}/assets/ui/maximo_f1")

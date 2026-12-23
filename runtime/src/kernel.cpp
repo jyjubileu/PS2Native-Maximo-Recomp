@@ -909,6 +909,7 @@ void handle_syscall(Cpu &c, std::uint32_t pc) {
     case 0x4A: g_osd_config = ld32(arg(c, 0)); ret(c, 0); break;
     case 0x4B: st32(arg(c, 0), g_osd_config); ret(c, 0); break;
     case 0x64: case 0x68:
+        code_may_have_changed();
         // FlushCache(2) invalidates instructions; (3) invalidates both caches.
         // A rewritten window must be matched again before its native code runs.
         if (arg(c, 0) == 2 || arg(c, 0) == 3) invalidate_window_instances();

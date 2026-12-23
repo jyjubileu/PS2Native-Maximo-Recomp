@@ -8,18 +8,14 @@ struct Blit {
     height: u32,
     current: u32,
     previous: u32,
-    history: u32,
+    older: u32,
+    oldest: u32,
     out_width: u32,
     out_height: u32,
-    options: u32,
-    phase: i32,
-    align_source: u32,
-    older: u32,
-    motion_history: u32,
-    oldest: u32,
-    dual_history: u32,
+    row: i32,
+    previous_row: i32,
+    weave: u32,
     uv_y: f32,
-    padding: u32,
 }
 
 @group(0) @binding(0) var<storage, read> pixels: array<u32>;
@@ -45,76 +41,35 @@ fn texel(base: u32, x: i32, y: i32) -> vec4<f32> {
     return unpack4x8unorm(pixels[base + cy * blit.width + cx]);
 }
 
-// Three ways to enlarge the picture to the window (bit 2 below). Sharp (the default of bit 1 = 0): every PS2 pixel stays a hard square and only
-// its border blends, the way an emulator shows it. Soft (bit 1): a plain smooth blend between neighbouring pixels everywhere,
-// which is closest to what a TV did to the picture. Sharp (bit 2): see sharp_scene.
-fn sample(base: u32, uv: vec2<f32>) -> vec4<f32> {
-    let size = vec2<f32>(f32(blit.width), f32(blit.height));
-    let t = uv * size;
-    var p: vec2<f32>;
-    if ((blit.options & 6u) != 0u) {
-        p = t - 0.5;
-    } else {
-        let scale = max(floor(vec2<f32>(f32(blit.out_width), f32(blit.out_height)) / size), vec2<f32>(1.0));
-        let d = fract(t) - 0.5;
-        let region = 0.5 - 0.5 / scale;
-        p = floor(t) + (d - clamp(d, -region, region)) * scale;
-    }
-    let origin = floor(p);
-    let f = p - origin;
-    let x = i32(origin.x);
-    let y = i32(origin.y);
-    let top = mix(texel(base, x, y), texel(base, x + 1, y), f.x);
-    let bottom = mix(texel(base, x, y + 1), texel(base, x + 1, y + 1), f.x);
-    return mix(top, bottom, f.y);
-}
-
-fn fields_aligned() -> bool {
-    return (blit.options & 16u) != 0u && blit.align_source != 0u;
-}
-
-fn uses_history() -> bool {
-    if (blit.history == 0u || (blit.options & 8u) != 0u) { return false; }
-    return !fields_aligned() || blit.phase != 0;
-}
-
-fn motion_fields() -> bool {
-    return (blit.options & 32u) != 0u && blit.motion_history != 0u;
-}
-
-fn dual_motion_fields() -> bool {
-    return (blit.options & 128u) != 0u && blit.dual_history != 0u;
-}
-
-// Compare equal parities to avoid treating fixed differences between field phases as motion.
-// In 8-bit colour codes, keep the original average through 6 and fade its history weight to zero at 24.
+// In 8-bit colour codes: up to 2 the previous field is used in full, from 8 up not at all (looser limits left fine stripes on what moved slowly).
 fn motion_difference(a: vec3<f32>, b: vec3<f32>) -> f32 {
     let difference = abs(a - b);
     return max(difference.r, max(difference.g, difference.b));
 }
 
-fn motion_blend(current: vec3<f32>, previous: vec3<f32>, motion: f32) -> vec3<f32> {
-    let weight = 0.5 * (1.0 - smoothstep(6.0 / 255.0, 24.0 / 255.0, motion));
-    if (weight == 0.5) { return (current + previous) * 0.5; }
-    return mix(current, previous, weight);
+// The picture is the current field moved to where the game drew it (blit.row: opposite fields are half a field line apart), never
+// averaged with another one: an average is what blurred everything that moved. At even internal scales both fields sample the same
+// points, so nothing else is needed. At odd ones the samples of the two fields lie between each other (blit.weave): where the picture
+// is still, the previous field fills its own rows. Motion is looked for between fields of equal parity, in both parities.
+fn scene_texel(x: i32, y: i32) -> vec3<f32> {
+    let current = texel(blit.current, x, y + blit.row).rgb;
+    let previous_y = y + blit.previous_row;
+    if (blit.weave == 0u || (previous_y & 1) != 0) { return current; }
+    let previous = texel(blit.previous, x, previous_y).rgb;
+    let motion = max(motion_difference(current, texel(blit.older, x, y + blit.row).rgb),
+                     motion_difference(previous, texel(blit.oldest, x, previous_y).rgb));
+    return mix(previous, current, smoothstep(2.0 / 255.0, 8.0 / 255.0, motion));
 }
 
 fn scene(uv: vec2<f32>) -> vec3<f32> {
-    if (!uses_history()) { return sample(blit.current, uv).rgb; }
-    if (fields_aligned()) {
-        let offset = vec2<f32>(0.0, f32(blit.phase) * 0.5 / f32(blit.height));
-        let current = sample(blit.current, uv + offset).rgb;
-        let previous = sample(blit.previous, uv - offset).rgb;
-        if (motion_fields()) {
-            var motion = motion_difference(current, sample(blit.older, uv + offset).rgb);
-            if (dual_motion_fields()) {
-                motion = max(motion, motion_difference(previous, sample(blit.oldest, uv - offset).rgb));
-            }
-            return motion_blend(current, previous, motion);
-        }
-        return (current + previous) * 0.5;
-    }
-    return (sample(blit.current, uv).rgb + sample(blit.previous, uv).rgb) * 0.5;
+    let p = uv * vec2<f32>(f32(blit.width), f32(blit.height)) - 0.5;
+    let origin = floor(p);
+    let f = p - origin;
+    let x = i32(origin.x);
+    let y = i32(origin.y);
+    let top = mix(scene_texel(x, y), scene_texel(x + 1, y), f.x);
+    let bottom = mix(scene_texel(x, y + 1), scene_texel(x + 1, y + 1), f.x);
+    return mix(top, bottom, f.y);
 }
 
 // Catmull-Rom weights (the cubic that passes through every source pixel and has a little overshoot at edges) for the four source
@@ -139,11 +94,11 @@ fn row4(a: vec3<f32>, b: vec3<f32>, c: vec3<f32>, d: vec3<f32>, w: vec4<f32>) ->
     return a * w.x + b * w.y + c * w.z + d * w.w;
 }
 
-// Sharp look: a Catmull-Rom cubic enlargement (text and the health bar keep their edges, unlike a plain blend), then a light
+// A Catmull-Rom cubic enlargement (text and the health bar keep their edges, unlike a plain blend), then a light
 // contrast-adaptive sharpening: the pixel is pushed away from the average of its four neighbours on the screen, less where the
 // neighbourhood is already near black or white (so that edges do not get halos). Written from the public description of the idea
 // (the amount follows how much room there is to the nearest of 0 and 1), not from any source code.
-// The 4x4 source pixels around the position are read once (16 reads; the soft look reads 4) into named variables (an array that is
+// The 4x4 source pixels around the position are read once (16 reads) into named variables (an array that is
 // indexed while running was slower on the Intel chip), and the cubic and the four neighbour blends are all taken from them.
 fn sharp_scene(uv: vec2<f32>) -> vec3<f32> {
     let size = vec2<f32>(f32(blit.width), f32(blit.height));
@@ -192,32 +147,6 @@ fn sharp_scene(uv: vec2<f32>) -> vec3<f32> {
 
 fn luma(c: vec3<f32>) -> f32 { return dot(c, vec3<f32>(0.299, 0.587, 0.114)); }
 
-// Each field moves by half the phase towards a common centre. Odd internal scales
-// require interpolation at half a texel. Clamp at the texture boundaries.
-fn phase_texel(base: u32, x: i32, y: i32, phase: i32) -> vec3<f32> {
-    let row = y + (phase >> 1u);
-    let c = texel(base, x, row).rgb;
-    if ((phase & 1) == 0) { return c; }
-    return (c + texel(base, x, row + 1).rgb) * 0.5;
-}
-
-fn scene_texel(x: i32, y: i32) -> vec3<f32> {
-    if (!uses_history()) { return texel(blit.current, x, y).rgb; }
-    if (fields_aligned()) {
-        let current = phase_texel(blit.current, x, y, blit.phase);
-        let previous = phase_texel(blit.previous, x, y, -blit.phase);
-        if (motion_fields()) {
-            var motion = motion_difference(current, phase_texel(blit.older, x, y, blit.phase));
-            if (dual_motion_fields()) {
-                motion = max(motion, motion_difference(previous, phase_texel(blit.oldest, x, y, -blit.phase)));
-            }
-            return motion_blend(current, previous, motion);
-        }
-        return (current + previous) * 0.5;
-    }
-    return (texel(blit.current, x, y).rgb + texel(blit.previous, x, y).rgb) * 0.5;
-}
-
 fn edge_aa(uv: vec2<f32>, center: vec3<f32>) -> vec3<f32> {
     // Fast approximate edge AA, evaluated in image space. Flat regions return
     // unchanged, while edge direction controls subpixel reconstruction.
@@ -244,8 +173,7 @@ fn edge_aa(uv: vec2<f32>, center: vec3<f32>) -> vec3<f32> {
     if (min(ax, ay) < max(max(ax, ay) * EDGE_SLANT, reduce)) { return center; }
     direction = clamp(direction / (min(ax, ay) + reduce), vec2<f32>(-EDGE_REACH), vec2<f32>(EDGE_REACH)) * texel_step;
     // The blends along the edge are taken from the plain smooth blend (4 reads each; the cubic would cost 16 each), and what they change
-    // against the plain blend at this pixel is added to `center`. For the soft and crisp looks `center` is that blend itself, so the
-    // result is the blend along the edge; for Sharp the cubic and the sharpening stay (text stays crisp) and the stairs are smoothed on top.
+    // against the plain blend at this pixel is added to `center`: the cubic and the sharpening stay (text stays crisp).
     let plain = scene(uv);
     let a = 0.5 * (scene(uv - direction / 6.0) + scene(uv + direction / 6.0));
     let b = a * 0.5 + 0.25 * (scene(uv - direction * 0.5) + scene(uv + direction * 0.5));
@@ -253,30 +181,33 @@ fn edge_aa(uv: vec2<f32>, center: vec3<f32>) -> vec3<f32> {
     return center + (select(b, a, lb < low || lb > high) - plain);
 }
 
-// A plain smooth blend of the four source pixels around p (in source pixels, from the corner of the first).
-fn smooth_at(p: vec2<f32>) -> vec3<f32> {
-    let origin = floor(p);
-    let f = p - origin;
-    let x = i32(origin.x);
-    let y = i32(origin.y);
-    let top = mix(scene_texel(x, y), scene_texel(x + 1, y), f.x);
-    let bottom = mix(scene_texel(x, y + 1), scene_texel(x + 1, y + 1), f.x);
-    return mix(top, bottom, f.y);
-}
-
-// A picture bigger than the window (an upscaled one in a smaller window): the looks above enlarge, and reading a few source pixels
+// A picture bigger than the window (an upscaled one in a smaller window): sharp_scene enlarges, and reading a few source pixels
 // per screen pixel skips the rest, which put jagged steps along thin edges such as text. Here every screen pixel is the average of
 // the source area it covers (2 to 6 smooth reads each way), the clean reduction that upscaling is for; it needs no edge smoothing.
+// Only used where area_scene cannot be (one axis reduced and the other enlarged).
+// The n x n smooth reads overlap, and a smooth read gives each source pixel the tent weight max(0, 1 - distance) on each axis, so
+// each source pixel is read once here with its weights summed per axis (same sum; 9-16 reads at 4x instead of 36).
+fn tent_sum(first: f32, step: f32, n: i32, pixel: f32) -> f32 {
+    var w = 0.0;
+    for (var i = 0; i < n; i = i + 1) { w = w + max(0.0, 1.0 - abs(first + f32(i) * step - pixel)); }
+    return w;
+}
+
 fn reduced_scene(uv: vec2<f32>) -> vec3<f32> {
     let size = vec2<f32>(f32(blit.width), f32(blit.height));
     let footprint = size / vec2<f32>(f32(blit.out_width), f32(blit.out_height));
     let n = vec2<i32>(clamp(ceil(footprint) + 1.0, vec2<f32>(2.0), vec2<f32>(6.0)));
-    let centre = uv * size - 0.5;
+    let step = footprint / vec2<f32>(n);
+    let first = uv * size - 0.5 + (0.5 / vec2<f32>(n) - 0.5) * footprint;
+    let lo = vec2<i32>(floor(first));
+    let hi = vec2<i32>(floor(first + step * vec2<f32>(n - 1))) + 1;
     var sum = vec3<f32>(0.0);
-    for (var j = 0; j < n.y; j = j + 1) {
-        for (var i = 0; i < n.x; i = i + 1) {
-            let offset = ((vec2<f32>(f32(i), f32(j)) + 0.5) / vec2<f32>(n) - 0.5) * footprint;
-            sum = sum + smooth_at(centre + offset);
+    for (var y = lo.y; y <= hi.y; y = y + 1) {
+        let wy = tent_sum(first.y, step.y, n.y, f32(y));
+        if (wy == 0.0) { continue; }
+        for (var x = lo.x; x <= hi.x; x = x + 1) {
+            let wx = tent_sum(first.x, step.x, n.x, f32(x));
+            if (wx != 0.0) { sum = sum + scene_texel(x, y) * (wx * wy); }
         }
     }
     return sum / f32(n.x * n.y);
@@ -302,24 +233,20 @@ fn area_scene(uv: vec2<f32>, size: vec2<f32>, footprint: vec2<f32>) -> vec3<f32>
     return sum / (extent.x * extent.y);
 }
 
-fn compose(uv: vec2<f32>, legacy_edges: bool) -> vec4<f32> {
+fn compose(uv: vec2<f32>, smooth_edges: bool) -> vec4<f32> {
     var c: vec3<f32>;
     if (blit.width > blit.out_width + blit.out_width / 16u || blit.height > blit.out_height + blit.out_height / 16u) {
-        if ((blit.options & 64u) != 0u) {
-            let size = vec2<f32>(f32(blit.width), f32(blit.height));
-            let footprint = size / vec2<f32>(f32(blit.out_width), f32(blit.out_height));
-            if (all(footprint >= vec2<f32>(1.0)) && all(footprint <= vec2<f32>(8.0))) {
-                return vec4<f32>(clamp(area_scene(uv, size, footprint), vec3<f32>(0.0), vec3<f32>(1.0)), 1.0);
-            }
+        let size = vec2<f32>(f32(blit.width), f32(blit.height));
+        let footprint = size / vec2<f32>(f32(blit.out_width), f32(blit.out_height));
+        if (all(footprint >= vec2<f32>(1.0)) && all(footprint <= vec2<f32>(8.0))) {
+            c = area_scene(uv, size, footprint);
+        } else {
+            c = reduced_scene(uv);
         }
-        return vec4<f32>(clamp(reduced_scene(uv), vec3<f32>(0.0), vec3<f32>(1.0)), 1.0);
-    }
-    if ((blit.options & 4u) != 0u) {
-        c = sharp_scene(uv);
     } else {
-        c = scene(uv);
+        c = sharp_scene(uv);
+        if (smooth_edges) { c = edge_aa(uv, c); }
     }
-    if (legacy_edges && (blit.options & 1u) != 0u) { c = edge_aa(uv, c); }
     return vec4<f32>(clamp(c, vec3<f32>(0.0), vec3<f32>(1.0)), 1.0);
 }
 

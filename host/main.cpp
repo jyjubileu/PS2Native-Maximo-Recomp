@@ -777,6 +777,7 @@ int main(int argc, char **argv) {
             const std::string spec = argv[++i];
             const auto colon = spec.find(':');
             if (colon == std::string::npos) return usage();
+            if (ps2::g_options.save_state_frame) ps2::g_options.save_states.emplace_back(ps2::g_options.save_state_frame, ps2::g_options.save_state_path);
             ps2::g_options.save_state_frame = std::strtoull(spec.substr(0, colon).c_str(), nullptr, 10);
             ps2::g_options.save_state_path = spec.substr(colon + 1);
         }

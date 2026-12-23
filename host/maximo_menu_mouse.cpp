@@ -87,10 +87,6 @@ std::vector<Menu> build() {
         const int hud[5] = {405, 461, 461, 519, 572};
         for (int c = 0; c < 5; ++c) m.items.push_back(cell(31 + c, 7 + c, -1, hud[c] - 25, c == 2 ? hud[c] - 25 : hud[c] + 25, 48, 22));
         m.wrap = 12;
-        t.push_back(m);
-        m.mode = 5;  // the same screen while an item's hint box is up (sword, shield, ...)
-        t.push_back(m);
-        m.mode = 3;  // and with the hint box of some items (Iron Key, Spark Aura)
         t.push_back(std::move(m));
     }
     {
@@ -179,7 +175,8 @@ const MenuMouse::Menu *MenuMouse::detect(int &idx) const {
     const auto mode = ps2::ld32(kMode);
     if (ps2::ld32(kNextMode) != mode) return nullptr;
     for (const Menu &m : menus()) {
-        if (m.mode != mode) continue;
+        // the "mode" is how many texts are on the screen: in the inventory it changes with the lines of each item's hint
+        if (m.cond == 3 ? mode == 0 : m.mode != mode) continue;
         // 0x3455d4: a level is loaded (0 on the map and the title screens; 0x32d1ec and 0x3454a0 keep their values after a quit)
         const bool level = ps2::ld32(0x003455d4) != 0;
         if (m.cond == 1 && (ps2::ld32(0x0032d1ec) != 1 || !level)) continue;
@@ -197,6 +194,7 @@ const MenuMouse::Menu *MenuMouse::detect(int &idx) const {
 }
 
 void MenuMouse::note(std::uint64_t frame, const Menu *m, int idx) {
+    back_.store(m ? m->back : 0);
     active_.store(m != nullptr);
     if (m == last_menu_ && idx == last_idx_) return;
     last_menu_ = m;
@@ -332,7 +330,7 @@ std::uint16_t MenuMouse::extra_buttons(std::uint16_t buttons, std::uint8_t left_
         events_.clear();
         return 0;
     }
-    if (req_.active && std::string(req_.menu->name) != m->name) req_ = {};  // by name: the inventory is two entries (modes 1 and 5)
+    if (req_.active && std::string(req_.menu->name) != m->name) req_ = {};
     for (const Event &ev : events_) handle(*m, idx, ev);
     events_.clear();
     return step(*m, idx, frame);
