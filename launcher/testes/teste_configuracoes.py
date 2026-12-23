@@ -78,6 +78,16 @@ ini = pasta / "rex-settings.ini"
 ok(ini.read_bytes() == b"# Maximo Rex Settings\naspect = 4:3\n", "ausente: gravar() cria o arquivo com a chave")
 ok(not (pasta / "rex-settings.ini.launcher-bak").exists(), "ausente: sem .launcher-bak (não havia original)")
 
+# (3a) jogo não instalado: sem a pasta dos saves as opções ficam travadas e a gravação pede a instalação
+saves["pasta"] = BASE / "sem-jogo" / "saves"
+try:
+    configuracoes.gravar("aspect", "4:3")
+    ok(False, "sem jogo: gravar() deveria recusar")
+except RuntimeError as e:
+    ok("Instale o jogo primeiro" in str(e) and configuracoes.ler()["sem_jogo"] and not saves["pasta"].exists(), "sem jogo: recusa e pede a instalação, sem criar a pasta")
+saves["pasta"] = pasta
+ok(not configuracoes.ler()["sem_jogo"], "com a pasta dos saves as opções ficam livres")
+
 # (3b) camera_mode (classic|modern): grava, lê de volta e recusa valor desconhecido
 configuracoes.gravar("camera_mode", "modern")
 ok(ini.read_bytes() == b"# Maximo Rex Settings\naspect = 4:3\ncamera_mode = modern\n", "camera_mode: gravar() acrescenta a chave")
@@ -100,6 +110,55 @@ try:
 except Exception:  # noqa: BLE001
     ok(configuracoes.ler()["valores"].get("menu_aspect") == "art", "menu_aspect: valor desconhecido recusado")
 ok(configuracoes.ler()["esquema"]["menu_aspect"]["valores"] == ["stretch", "pillarbox", "art"], "menu_aspect: esquema stretch|pillarbox|art")
+
+# (3d) as demais opções do menu do jogo: números, botões, teclas e a volta ao padrão
+def recusa(chave, valor):
+    antes = ini.read_bytes()
+    try:
+        configuracoes.gravar(chave, valor)
+    except ValueError:
+        return ini.read_bytes() == antes
+    return False
+
+
+c = configuracoes.ler()
+ok(all(d in vs for _, vs, d in configuracoes.ESQUEMA.values() if d != "65"), "todo padrão é um valor aceito")
+configuracoes.gravar("scale", "3")
+configuracoes.gravar("ao_intensity", "70")
+configuracoes.gravar("mouse_sensitivity", "150")
+c = configuracoes.ler()
+ok(c["valores"]["scale"] == "3" and c["valores"]["ao_intensity"] == "70" and c["valores"]["mouse_sensitivity"] == "150", "números gravados")
+ok(all(recusa(k, v) for k, v in (("look", "5"), ("sharp_2d", "1"), ("sharp_reduction", "on"), ("area_reduction", "on"), ("key.roll", "4"), ("key.rage", "4"))),
+   "opções e teclas que o jogo não usa mais são recusadas")
+ok(recusa("scale", "5") and recusa("cas_strength", "7") and recusa("pad.cross", "guide") and recusa("key.cross", "58") and recusa("key.voar", "4"),
+   "valores e chaves que o jogo não aceita são recusados sem tocar no arquivo")
+configuracoes.gravar("pad.cross", "b")
+c = configuracoes.ler()
+ok(c["controle"]["cross"] == "b" and c["controle"]["circle"] == "a", "botão em uso: os dois trocam, como no menu do jogo")
+configuracoes.gravar("pad.weapon_wheel", "16")
+ok(recusa("pad.square", "paddle1"), "o botão da roda de armas não pode ir para outra ação")
+configuracoes.gravar("key.dpad_up", "44")  # Espaço era do X
+c = configuracoes.ler()
+ok(c["teclas"]["dpad_up"] == [44] and c["teclas"]["cross"] == [82], "tecla em uso: o X perde o Espaço e fica com a seta")
+configuracoes.gravar("key.start", "8")  # E: disputa com Interagir (jogando), não com Confirmar (menus)
+c = configuracoes.ler()["teclas"]
+ok(c["start"] == [8] and c["interact"] == [41] and c["confirm"] == [8, 40, 88] and c["back"] == [41, 42] and c["skip"] == [41],
+   "a mesma tecla só troca entre ações que valem no mesmo momento")
+configuracoes.gravar("mouse_invert_y", "on")
+configuracoes.gravar("restaurar", "teclado")
+c = configuracoes.ler()
+ok(c["teclas"] == configuracoes.TECLAS and not {"mouse_invert_y", "mouse_sensitivity"} & set(c["valores"]) and c["controle"]["cross"] == "b", "restaurar teclado não mexe no controle")
+configuracoes.gravar("restaurar", "tudo")
+configuracoes.gravar("aspect", "16:9")
+ok(ini.read_bytes() == b"# Maximo Rex Settings\ndefault_keys = on\naspect = 16:9\n", "restaurar tudo devolve os padrões do jogo")
+ini.write_bytes(b"key.l1 = 8\nkey.roll = 224\nlook = 0\n")  # arquivo de uma versão antiga, com o E no L1
+c = configuracoes.ler()["teclas"]
+ok(c["l1"] == [8] and c["interact"] == [] and c["confirm"] == [40, 88] and "roll" not in c, "arquivo antigo: as ações novas cedem a tecla, como o jogo")
+ini.write_bytes(b"pad.cross = a\npad.circle = a\n")
+configuracoes.gravar("pad.square", "y")
+c = configuracoes.ler()["controle"]
+ok(c["square"] == "y" and c["triangle"] == "x" and c["circle"] == "b" and len({c[k] for k in configuracoes.BOTOES}) == 16,
+   "arquivo com botões repetidos: parte do mapa padrão, como o jogo")
 
 # (4) ACL que nega a leitura (como no REX-NATIVE-04: icacls /deny R)
 pasta = BASE / "acl" / "saves"

@@ -36,12 +36,10 @@ img { image-color: #ffffff; }
 .cena-fundo, .cena-brilho, .cena-lua, .cena-inimigos-caixa, .cena-duo, .cena-logo, .cena-chao { position: absolute;
 	transition: opacity 0.35s cubic-in-out; }
 .cena-fundo { left: 0; top: 0; width: 1670dp; height: 894dp; background-color: #140910; overflow: hidden; }
-/* fundo deslocado (+320, -40): só a parte visível da imagem 1670x942 (x 0-1350, y 40-934), sem depender de recorte */
-@spritesheet cena { src: ../ui/assets/fundo_atmosferico_recriado_sem_ui.png; fundo-visivel: 0px 40px 1350px 894px; }
-@spritesheet faixa { src: ../ui/assets/faixa_hero_completa.png; lua-castelo: 960px 2px 320px 175px; }
-@spritesheet inimigos { src: ../ui/assets/inimigos_direita_com_fundo.png; inimigos-cover: 17px 0px 598px 417px; }
+/* As artes da cena vêm de imagens\ (ao lado do MaximoReX-Native.exe), já recortadas no enquadramento de cada caixa: quem troca um
+   arquivo mantém a posição. fundo e lua com "cover": outra proporção é recortada, não esticada (imagens\LEIA-ME.txt). */
 @spritesheet cartao { src: ../ui/assets/cartao_atualizacao_referencia.png; miniatura: 19px 22px 212px 126px; }
-.cena-fundo-arte { position: absolute; left: 320dp; top: 0; width: 1350dp; height: 894dp; decorator: image(fundo-visivel fill); }
+.cena-fundo-arte { position: absolute; left: 320dp; top: 0; width: 1350dp; height: 894dp; decorator: image(../../imagens/fundo.png cover center center); }
 .cena-brilho { left: 0; top: 0; width: 1670dp; height: 894dp;
 	decorator: radial-gradient(520dp 420dp at 110dp 170dp, #d0141fa6, transparent 70%),
 	           radial-gradient(700dp 260dp at 300dp 110dp, #8e0f1a73, transparent 72%),
@@ -52,15 +50,15 @@ img { image-color: #ffffff; }
 	           radial-gradient(640dp 360dp at 1270dp 110dp, #1f3f9a47, transparent 72%),
 	           radial-gradient(900dp 150dp at 835dp 800dp, #c0142a59, transparent 70%),
 	           radial-gradient(1100dp 700dp at 835dp 420dp, transparent 60%, #0000005c 100%); }
-/* lua e castelo originais: recorte (960,2) da faixa_hero_completa, borda esfumada */
-.cena-lua { left: 960dp; top: 57dp; width: 320dp; height: 175dp; decorator: image(lua-castelo fill);
+/* lua e castelo, borda esfumada */
+.cena-lua { left: 960dp; top: 57dp; width: 320dp; height: 175dp; decorator: image(../../imagens/lua.png cover center center);
 	mask-image: radial-gradient(170dp 110dp at 150dp 60dp, #000 60%, transparent 100%); }
 .cena-inimigos-topo { position: absolute; left: 0; top: 0; width: 585dp; height: 408dp;
-	decorator: image(inimigos-cover fill); mask-image: linear-gradient(to bottom, #000 0%, #000 37%, transparent 47%); }
+	decorator: image(../../imagens/direita.png fill); mask-image: linear-gradient(to bottom, #000 0%, #000 37%, transparent 47%); }
 .cena-inimigos-caixa { left: 1085dp; top: 64dp; width: 585dp; height: 408dp;
 	mask-image: linear-gradient(to bottom, transparent 0%, #000 2.5%, #000 80%, transparent 100%); }
-/* object-fit: cover ancorado à direita/topo: recorte x 17-615 da imagem 615x417, escala 0.978 */
-.cena-inimigos { position: absolute; left: 0; top: 0; width: 585dp; height: 408dp; decorator: image(inimigos-cover fill);
+/* direita.png = recorte x 17-615 da arte 615x417 (o object-fit: cover original, ancorado à direita/topo); fill: mesmo resultado de antes */
+.cena-inimigos { position: absolute; left: 0; top: 0; width: 585dp; height: 408dp; decorator: image(../../imagens/direita.png fill);
 	mask-image: linear-gradient(to right, transparent 0%, transparent 13%, #000 31%); }
 /* +6% (683 -> 724), botas em y 660 e ponta da espada em x 30, como na referência launcher_aprovado_1670x942 */
 .cena-duo { left: 22dp; top: 7dp; width: 543dp; height: 724dp; z-index: 11; pointer-events: none;
@@ -188,6 +186,7 @@ select selectbox option:hover, select selectbox option:checked { background-colo
 .link { display: flex; align-items: center; margin-left: 22dp; padding: 6dp 8dp; border-radius: 6dp; cursor: pointer;
 	font-size: 18dp; transition: color 0.18s cubic-out; }
 .link img { width: 28dp; height: 28dp; margin-right: 12dp; image-color: #d8d0d4; }
+.link .nota { font-size: 28dp; margin-right: 10dp; position: relative; top: -5dp; }
 .link:hover { color: #ff7f8e; }
 .link:hover img { image-color: #ff7f8e; }
 .link.indisponivel { color: #8d868b; }
@@ -217,6 +216,12 @@ select selectbox option:hover, select selectbox option:checked { background-colo
 /* ---------- aba Jogar e componentes das páginas (REX-NATIVE-03, B2; ui/css/launcher.css da v0.3.2) ---------- */
 .oculto { display: none; }
 .pagina-cheia { overflow-y: auto; }
+.rolagem { height: 540dp; padding-right: 14dp; overflow-y: auto; }
+.pagina-cheia scrollbarvertical { width: 10dp; }
+.pagina-cheia scrollbarvertical slidertrack { background-color: #ffffff12; border-radius: 5dp; }
+.pagina-cheia scrollbarvertical sliderbar { width: 10dp; min-height: 40dp; background-color: #a70922; border-radius: 5dp; }
+.pagina-cheia scrollbarvertical sliderbar:hover, .pagina-cheia scrollbarvertical sliderbar:active { background-color: #e3263f; }
+.pagina-cheia scrollbarvertical sliderarrowdec, .pagina-cheia scrollbarvertical sliderarrowinc { width: 0; height: 0; }
 .pagina-cheia h2 { display: flex; align-items: center; font-size: 19dp; margin: 0 0 12dp; }
 .pagina-cheia h2 img { width: 22dp; height: 22dp; margin-right: 10dp; image-color: #ff5a6b; }
 .pagina-cheia h2.mt { margin-top: 22dp; }
@@ -302,17 +307,13 @@ input.text.desabilitado { opacity: 0.5; }
 
 /* ---------- abas Gráficos, Controles e Mods (REX-NATIVE-03, B3; launcher.css da v0.3.2) ---------- */
 .intro { margin: 0 0 16dp; }
+.pagina p.instale { display: none; margin: 0 0 16dp; color: #ead15e; }
 .grade-opcoes { display: flex; flex-wrap: wrap; justify-content: space-between; }
 .grade-opcoes .linha { width: 621dp; height: 46dp; }
 .grade-opcoes .linha .rotulo { flex: 1; }
 .grade-opcoes select, .grade-opcoes select selectbox { width: 230dp; }
-.somente-leitura .linha { color: #bbb6bc; }
-.somente-leitura .valor { color: #e9e4e6; font-size: 15dp; }
-.tabela { font-size: 14.5dp; }
-.tr { display: flex; border-bottom: 1dp #ffffff10; padding: 4dp 8dp; }
-.tr .td { flex: 1; }
-.tr.th { color: #bbb6bc; border-bottom: 1dp #413740; padding: 6dp 8dp; }
-#c-ajustes .dado .dt { width: 200dp; }
+.grade-opcoes .tecla { width: 230dp; justify-content: center; font-size: 15dp; white-space: nowrap; overflow: hidden; }
+.grade-opcoes .tecla.capturando { border-color: #f3dca0; color: #f3dca0; }
 .futuro-grande { margin: 0; padding: 26dp; font-size: 15dp; }
 .futuro-grande strong { font-size: 20dp; margin-bottom: 8dp; }
 

@@ -293,9 +293,9 @@ cod = ("import json,sys; sys.path.insert(0, r'%s'); from rexlauncher import inst
 r = subprocess.run([str(dist / "ferramentas" / "python" / "python.exe"), "-B", "-I", "-c", cod], capture_output=True, text=True, env=ENV)
 v = json.loads(r.stdout.strip().splitlines()[-1]) if r.returncode == 0 else {"faltando": ["erro"], "alterados": [], "avisos": []}
 ok(not v["faltando"] and not v["alterados"] and not v["avisos"], f"arquivos da distribuição íntegros depois de tudo (manifesto): {v}")
-geradas = sorted(p.name for p in dist.iterdir() if p.name not in ("MaximoReX-Native.exe", "SDL3.dll", "LEIA-ME.md", "licencas",
+geradas = sorted(p.name for p in dist.iterdir() if p.name not in ("MaximoReX-Native.exe", "SDL3.dll", "LEIA-ME.md", "licencas", "imagens",
                                                                     "ferramentas", "runtime", "launcher"))
-ok(geradas == ["ISO do jogo", "dados", "jogo"], f"gerado pela instalação e pelo launcher só em jogo\\ e dados\\ (+ a ISO do teste): {geradas}")
+ok(geradas == ["ISO do jogo", "Musica", "dados", "jogo"], f"gerado pela instalação e pelo launcher só em jogo\\, dados\\ e Musica\\ (+ a ISO do teste): {geradas}")
 ok(foto_local() == local_antes, "nada gravado em %LOCALAPPDATA%\\MaximoReX")
 ok(not list(dist.rglob("__pycache__")), "nenhum __pycache__")
 

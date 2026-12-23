@@ -101,7 +101,7 @@ def main() -> int:
         # on/off, um seletor informa "?" ou um valor real (nenhum seletor tem on/off)
         sel = [c for c in e["config"] if c["valor"] not in ("on", "off")]
         chaves = [c for c in e["config"] if c["valor"] in ("on", "off")]
-        ok(len(sel) == 6 and len(chaves) == 6, f"controles: 6 seletores e 6 chaves ({len(sel)} e {len(chaves)})")
+        ok(len(sel) == 38 and len(chaves) == 17, f"controles: 38 seletores e 17 chaves ({len(sel)} e {len(chaves)})")
         ok(sel and all(c["valor"] == "?" and c["texto"] == "Valor desconhecido" for c in sel),
            f"ilegível: seletores com 'Valor desconhecido' ({[(c['chave'], c['texto']) for c in sel]})")
         ok(sel and all(c["travado"] for c in sel), "ilegível: seletores travados")
@@ -129,6 +129,20 @@ def main() -> int:
         ok("fullscreen = on" in linhas, "legível: a gravação normal funciona (fullscreen = on)")
         ok([l for l in linhas if l.startswith("ao_")] == AO, "legível: ao_* preservadas")
         ok((saves / "rex-settings.ini.launcher-bak").read_bytes() == INI.encode("utf-8"), "legível: .launcher-bak = original")
+
+        # jogo não instalado (sem a pasta dos saves): tudo travado e o clique diz o que falta
+        saves.rename(saves.with_name("saves-fora"))
+        e = esperar(n, lambda e: e["E"]["config"].get("sem_jogo") is True)
+        ok(e["config"] and all(c["travado"] for c in e["config"]), "sem jogo: todos os controles travados")
+        pedidos = e["config_pedidos"]
+        for alvo in (".chave", "select", "[data-chave=aspect]"):
+            n.cmd(f"mouse {alvo} 0 0.5 0.5", 0.5)
+            e = n.cmd("estado")
+            ok("Instale o jogo primeiro" in e["aviso"] and e["config_pedidos"] == pedidos, f"sem jogo: clique em {alvo} pede a instalação ({e['aviso']})")
+        ok(n.cmd("caixas #g-instale")["caixas"], "sem jogo: aviso fixo na aba Gráficos")
+        saves.with_name("saves-fora").rename(saves)
+        e = esperar(n, lambda e: e["E"]["config"].get("sem_jogo") is False)
+        ok(not any(c["travado"] for c in e["config"]) and not n.cmd("caixas #g-instale")["caixas"], "instalado: controles livres e aviso some")
     finally:
         try:
             acl(ini, False)
