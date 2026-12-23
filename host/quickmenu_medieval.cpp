@@ -443,7 +443,7 @@ bool Menu::draw_medieval(int width, int height, Picture &out, bool wide_canvas) 
     keycap(530, 146, "Ctrl+Enter");
     keycap(687, 35, "Y");
     paint.text(box(735, 879, 250, 38), 22, f1text::tr("aplicar"), muted);
-    keycap(1004, 49, "F1");
+    keycap(1004, 49, "Esc");
     paint.text(box(1066, 879, 198, 38), 22, f1text::tr("fechar"), muted);
     paint.finish();
     return true;

@@ -16,8 +16,10 @@ enum Action {
     Cross, Circle, Square, Triangle,
     L1, R1, L2, R2, L3, R3,
     Start, Select,
-    Roll,  // while held, the direction keys of the left stick push the right stick as well (God of War's evade roll)
-    Rage,  // L3 and R3 pressed together, which one key can do and two keys can hardly
+    Walk,                                   // held: the walk keys push the left stick half way (the game walks instead of running)
+    Weapon1, Weapon2, Weapon3, Weapon4,     // one weapon directly, in the order of WeaponWheel
+    WeaponNext, WeaponPrevious,
+    Interact, Confirm, Back, Skip,          // what Square, Cross, Triangle and Select also do, on keys of their own (host/maximo_actions.hpp)
     Help,  // a key for the key card (none by default; the quick menu's Keys entry shows it)
     Menu,  // another key for the quick menu (none by default; F1 always opens it), host/quickmenu.cpp
     ActionCount
@@ -39,18 +41,25 @@ struct Config {
 
 const char *action_name(int action);  // the word used in keys.ini
 
-// The quick menu's "Change keys" page (docs/keys.md): one line for every button of the controller and for roll and rage, in the order of
+// The quick menu's "Change keys" page (docs/keys.md): one line for every button of the controller, walking, the weapons and the actions, in the order of
 // keys.ini (the actions 0 to kChangeableCount - 1; help and menu are left to the file).
-constexpr int kChangeableCount = Rage + 1;
-const char *action_label(int action);                      // "Square", "Left stick Up", "Rage (L3 + R3)"
-std::string keys_text(const Config &config, int action);   // "Left Mouse", "Space, Enter, Keypad Enter", "none"
+constexpr int kChangeableCount = Skip + 1;
+// Where an action works: two actions may share a key when they never work at the same time (Esc: pause, back, skip).
+enum Where { kPlay = 1, kMenus = 2, kScenes = 4 };
+unsigned where(int action);
+// The first key of an action, short enough for a text of the game ("E", "Esc", "Mouse 1"); "" when the game's font cannot write it.
+std::string short_name(const Config &config, int action);
+const char *action_label(int action);                      // what it does in the game, in the F1 language: "Pular"
+std::string keys_text(const Config &config, int action);   // for the F1 menu, in its language: "Mouse esquerdo", "Espaço, Enter", "Nenhuma"
 // Gives `input` (a key or mouse button) to `action`, which loses the keys it had. A button that already had `input` swaps: it gets the keys
 // `action` had. Returns false and a reason in `message` when the input belongs to the program. Otherwise `message` says what happened and
 // `changed` holds every action whose keys are different now (the one asked for first).
 bool assign_input(Config &config, int action, int input, std::vector<int> &changed, std::string &message);
-// The keys of the controller's buttons, roll and rage back to the defaults (the mouse and picture lines are not touched). `changed` as above.
+// The keys of all of them back to the defaults (the mouse and picture lines are not touched). `changed` as above.
 void restore_default_inputs(Config &config, std::vector<int> &changed);
 Config defaults();
+// The actions this game got later (walking, weapons, Interact to Skip) leave a key to the older action a player already gave it to.
+void yield_taken_keys(Config &config);
 
 // Reads the text of a key file on top of `config` (which starts as defaults()). Every problem becomes a line in `problems`; the
 // line it is about is ignored, the rest still counts.
@@ -59,6 +68,8 @@ void parse(const std::string &text, Config &config, std::vector<std::string> &pr
 std::string input_name(int input);              // "Left Shift", "Left Mouse"
 std::string default_file_text();                // keys.ini as written on the first start
 std::string card_text(const Config &config);    // the lines of the key card
+// F1, F5 and F8 and their menu rows are for testing: they work only with REX_TESTE=1, so a released version has none of them.
+bool test_keys();
 // the program's own keys cannot be given to the game: F1, F2, F5, F8, F9, F11
 bool is_reserved(int input);
 

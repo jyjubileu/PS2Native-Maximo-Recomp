@@ -344,7 +344,7 @@ void Menu::draw(int window_width, int window_height, View view, Picture &out, bo
     fill({px, py, pw, ph}, kEdge);
     fill({px + 1, py + 1, pw - 2, ph - 2}, kPanel);
     if (pw < 220 * s || ph < 116 * s) {
-        text(px + 8 * s, py + 8 * s, s, f1text::tr("F1  Fechar"), kText, pw - 16 * s);
+        text(px + 8 * s, py + 8 * s, s, f1text::tr("Esc  Fechar"), kText, pw - 16 * s);
         return;
     }
     const int x = px + margin, w = pw - 2 * margin;
@@ -398,7 +398,7 @@ void Menu::draw(int window_width, int window_height, View view, Picture &out, bo
             text(button.x + 7 * s, button.y + 5 * s, s, f1text::tr(kButtons[i]), i == 2 ? kDark : kText, button.w - 9 * s);
         }
     }
-    text(x, py + ph - 12 * s, s, f1text::tr("Tab / LB RB: abas     Ctrl+Enter / Y: aplicar     F1: fechar"), kMuted, w);
+    text(x, py + ph - 12 * s, s, f1text::tr("Tab / LB RB: abas     Ctrl+Enter / Y: aplicar     Esc: fechar"), kMuted, w);
 }
 
 void Menu::draw_note(int window_width, int window_height, const std::string &text, Picture &out, bool centered) {

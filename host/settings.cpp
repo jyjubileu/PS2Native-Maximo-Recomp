@@ -145,6 +145,7 @@ bool read_option(Preferences &p, std::string_view key, std::string_view value) {
     if (key == "camera_mode") return option(value, kCameraModes, p.camera_mode);
     if (key == "mouse_invert_x") return flag(value, p.mouse_invert[0]);
     if (key == "mouse_invert_y") return flag(value, p.mouse_invert[1]);
+    if (key == "mouse_sensitivity") return number(value, 20, 300, p.mouse_sensitivity);
     if (key == "texture_pack") return flag(value, p.texture_pack);
     if (key == "cas") return flag(value, p.cas);
     if (key == "cas_strength") {
@@ -180,6 +181,7 @@ bool read_option(Preferences &p, std::string_view key, std::string_view value) {
         return true;
     }
     if (key == "default_keys") return flag(value, p.default_keys);
+    if (key == "key.roll" || key == "key.rage") return true;  // keys of older versions for moves this game does not have
     if (key.starts_with("key.")) return read_key(p, key.substr(4), value);
     if (key.starts_with("pad.")) return read_pad(p.pad, key.substr(4), value);
     return false;
@@ -263,6 +265,7 @@ bool save(const std::string &path, const Preferences &p, std::string &why) {
         << "camera_mode = " << kCameraModes[static_cast<int>(p.camera_mode)] << '\n'
         << "mouse_invert_x = " << (p.mouse_invert[0] ? "on" : "off") << '\n'
         << "mouse_invert_y = " << (p.mouse_invert[1] ? "on" : "off") << '\n'
+        << "mouse_sensitivity = " << p.mouse_sensitivity << '\n'
         << "texture_pack = " << (p.texture_pack ? "on" : "off") << '\n'
         << "cas = " << (p.cas ? "on" : "off") << '\n'
         << "cas_strength = " << p.cas_strength << '\n'
@@ -311,6 +314,7 @@ keymap::Config keyboard(const Preferences &p, const keymap::Config &base) {
     }
     for (int action = 0; action < keymap::kChangeableCount; ++action)
         if (p.keys[action]) config.inputs[action] = *p.keys[action];
+    keymap::yield_taken_keys(config);
     return config;
 }
 

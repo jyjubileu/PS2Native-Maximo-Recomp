@@ -53,6 +53,7 @@ struct Preferences {
     MenuAspect menu_aspect = MenuAspect::stretch;  // F1: "Menus em 16:9"
     CameraMode camera_mode = CameraMode::classic;  // F1: "Câmera"; PS2_CAMERA=modern|classic wins
     std::array<bool, 2> mouse_invert{};  // X, Y of the mouse that turns the camera (F1: "Inverter câmera do mouse")
+    int mouse_sensitivity = 100;  // percent (F1: "Sensibilidade do mouse")
     bool texture_pack = false;  // PCSX2 pack in <install>\texturas (next to saves\, where the ini is); read only when the game opens
     // ReX Lighting (experimental SSAO from the game's depth); defaults come from ps2::rexao::Settings (off).
     ps2::rexao::Mode ao_mode = ps2::rexao::Settings{}.mode;

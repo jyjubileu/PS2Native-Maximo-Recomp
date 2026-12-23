@@ -4,7 +4,7 @@
 # is on (host/maximo_camera.cpp). It calls no guest code, so the sites need not be entries. The units are looked up by label in PS2_UNITS,
 # so a unit that another maximo-*.cmake already replaced is chained on its copy.
 # 0x001D9E08 (PShadowBuffer::Render) is not a camera site: LUZ-01 jumps over the player's round shadow to 0x001D9E24 there.
-set(maximo_camera_sites 00178D0C 00177BF8 0017831C 00178D4C 001793C0 00179600 0017C700 001D9E08 00132070 001320FC 00132120 00132278 0019CAD0 0019C8D0)
+set(maximo_camera_sites 00178D0C 00177BF8 0017831C 00178D4C 001793C0 00179600 0017C700 001D9E08 00132070 001320FC 00132120 00132278 0019CAD0 0019C8D0 00165F14 00165F1C 00133950)
 
 foreach(site IN LISTS maximo_camera_sites)
     set(maximo_camera_unit "")
@@ -38,6 +38,13 @@ foreach(site IN LISTS maximo_camera_sites)
     if(site STREQUAL "0019CAD0")  # PWorld::Render in a cut scene: view at sp+32, projection at sp+96
         set(maximo_camera_call "maximo::camera::note_cut_camera(c.r[29].w[0]);")
     endif()
+    if(site STREQUAL "00165F14")  # Player::Execute, before Player::PlingCheck and after it
+        set(maximo_camera_call "maximo::actions::before_interaction(c.r[16].w[0]);")
+    elseif(site STREQUAL "00165F1C")
+        set(maximo_camera_call "maximo::actions::after_interaction(c.r[16].w[0]);")
+    elseif(site STREQUAL "00133950")  # FontNode::FontNode
+        set(maximo_camera_call "maximo::actions::name_keys(c.r[6].w[0], c.r[29].w[0]);")
+    endif()
     string(REPLACE "\nL_${site}:\n" "\nL_${site}:\n    ${maximo_camera_call}\n"
         maximo_camera_source "${maximo_camera_source}")
     get_filename_component(maximo_camera_name "${maximo_camera_unit}" NAME)
@@ -46,7 +53,7 @@ foreach(site IN LISTS maximo_camera_sites)
         file(CONFIGURE OUTPUT "${maximo_camera_generated}" CONTENT "${maximo_camera_source}" @ONLY)
     else()
         set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${maximo_camera_unit}")
-        file(CONFIGURE OUTPUT "${maximo_camera_generated}" CONTENT "#include \"maximo_camera.hpp\"\n${maximo_camera_source}" @ONLY)
+        file(CONFIGURE OUTPUT "${maximo_camera_generated}" CONTENT "#include \"maximo_camera.hpp\"\n#include \"maximo_actions.hpp\"\n${maximo_camera_source}" @ONLY)
         list(REMOVE_ITEM PS2_UNITS "${maximo_camera_unit}")
         list(APPEND PS2_UNITS "${maximo_camera_generated}")
     endif()

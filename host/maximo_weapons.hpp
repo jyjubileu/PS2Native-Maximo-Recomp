@@ -28,6 +28,7 @@ public:
     void release();
     bool can_capture_dpad() const;
     void request_weapon(int weapon);
+    void step_weapon(int step);  // the next (1) or previous (-1) weapon the player has
     void cancel();
     bool can_cancel() const;
     WheelView view() const;

@@ -209,7 +209,7 @@ int settings_test(const std::string &path) {
         return 1;
     }
     const auto ini = path + "/rex-settings.ini", legacy = path + "/keys.ini";
-    const std::string legacy_text = "# Custom base layout\ncross = P\nmenu = F10\n";
+    const std::string legacy_text = "# Custom base layout\ncross = P\nroll = Left Ctrl\nrage = V\nmenu = F10\n";
     std::ofstream(ps2::os::path(legacy)) << legacy_text;
     std::ofstream(ps2::os::path(ini)) << "renderer = nonexistent\nscale = 91\nfps = maybe\npad.deadzone = 90\npad.weapon_switch = invalid\n";
     const auto fallback = rexsettings::load(ini);
@@ -217,7 +217,7 @@ int settings_test(const std::string &path) {
           fallback.pad.weapon_switch == rexsettings::WeaponSwitch::original, "invalid values recover safe defaults");
     const auto composition_ini = path + "/composition.ini";
     std::ofstream(ps2::os::path(composition_ini)) << "sharp_2d = 0\nlook = 1\ncurrent_field = on\nalign_fields = on\nmotion_fields = on\n"
-        "dual_motion_fields = off\narea_reduction = on\nsharp_reduction = off\ncas = on\n";
+        "dual_motion_fields = off\narea_reduction = on\nsharp_reduction = off\nkey.roll = 224\nkey.rage = 25\ncas = on\n";
     auto dropped = rexsettings::load(composition_ini);
     std::string dropped_why;
     check(dropped.cas && rexsettings::save(composition_ini, dropped, dropped_why), "a profile with the old picture choices still loads and saves");
@@ -226,6 +226,7 @@ int settings_test(const std::string &path) {
         const std::string text(std::istreambuf_iterator<char>(saved), {});
         check(text.find("\nlook") == text.npos && text.find("_fields") == text.npos && text.find("_reduction") == text.npos &&
               text.find("sharp_2d") == text.npos && text.find("cas = on") != text.npos, "saving drops the old picture choices and keeps CAS");
+        check(text.find("key.roll") == text.npos && text.find("key.rage") == text.npos, "saving drops the roll and rage keys");
     }
     const auto switch_path = path + "/weapon-switch-roundtrip.ini";
     check(rexsettings::load(switch_path).pad.weapon_switch == rexsettings::WeaponSwitch::original, "missing weapon switch preference defaults to PS2");
@@ -421,6 +422,27 @@ int settings_test(const std::string &path) {
         std::ofstream(ps2::os::path(language_path)) << "language = klingon\n";
         check(rexsettings::load(language_path).language.empty(), "an unknown language is ignored");
     }
+    {
+        keymap::Config old = keymap::defaults(), own = old;
+        std::vector<std::string> problems;
+        keymap::parse("cross = Space, Enter, Keypad Enter\ncircle = E, Middle Mouse\nselect = Tab, Backspace\nl1 = Left Shift, Mouse X2\nr2 = R\nroll = Left Ctrl\nrage = V\n", old, problems);
+        keymap::yield_taken_keys(old);
+        check(problems.empty() && [&] { const auto now = keymap::defaults(); return std::equal(std::begin(old.inputs), std::end(old.inputs), std::begin(now.inputs)); }() && old.inputs[keymap::R2] == keymap::defaults().inputs[keymap::R2] && old.inputs[keymap::L1] == keymap::defaults().inputs[keymap::L1],
+              "a keys.ini with the older defaults follows the new ones");
+        keymap::parse("l1 = Left Shift\nr2 = R\ncross = 1\n", own, problems);
+        keymap::yield_taken_keys(own);
+        check(own.inputs[keymap::R2] == std::vector<int>{SDL_SCANCODE_R} && own.inputs[keymap::Weapon1].empty() && own.inputs[keymap::Weapon2].size() == 1,
+              "a layout of the player's own stays, and a weapon key gives way to it");
+        std::vector<int> changed;
+        std::string message;
+        keymap::Config shared = keymap::defaults();
+        check(keymap::assign_input(shared, keymap::Confirm, SDL_SCANCODE_SPACE, changed, message) && shared.inputs[keymap::Cross] == std::vector<int>{SDL_SCANCODE_SPACE} &&
+              keymap::assign_input(shared, keymap::Interact, SDL_SCANCODE_SPACE, changed, message) && shared.inputs[keymap::Cross] == std::vector<int>{SDL_SCANCODE_E},
+              "a key serves two actions of different moments, and swaps within one");
+        shared.inputs[keymap::Triangle] = {SDL_SCANCODE_LEFTBRACKET};
+        check(keymap::short_name(shared, keymap::Back) == "Esc" && keymap::short_name(shared, keymap::Square) == "Mouse 1" &&
+              keymap::short_name(shared, keymap::Triangle).empty(), "the names of keys in the game's texts, but for the signs its font lacks");
+    }
     SDL_setenv("SDL_VIDEODRIVER", "dummy", 1);
     SDL_setenv("SDL_AUDIODRIVER", "dummy", 1);
     SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");
@@ -433,6 +455,12 @@ int settings_test(const std::string &path) {
     pump();
     set_up_pad(0);
 
+    putenv(const_cast<char *>("REX_TESTE=0"));
+    send_key(SDL_SCANCODE_F1);
+    button(0, SDL_CONTROLLER_BUTTON_A, true);
+    check(buttons(poll_state(0)) == 1u << 14, "F1 opens nothing in a released version: the game still has the pad");
+    button(0, SDL_CONTROLLER_BUTTON_A, false);
+    putenv(const_cast<char *>("REX_TESTE=1"));
     send_key(SDL_SCANCODE_F1);
     axis(0, SDL_CONTROLLER_AXIS_LEFTX, 23600);
     button(0, SDL_CONTROLLER_BUTTON_A, true);
@@ -455,17 +483,20 @@ int settings_test(const std::string &path) {
     send_key(SDL_SCANCODE_TAB);
     send_key(SDL_SCANCODE_DOWN);
     send_key(SDL_SCANCODE_RETURN);  // keyboard and mouse page
+    send_key(SDL_SCANCODE_RIGHT);   // mouse sensitivity
+    send_key(SDL_SCANCODE_DOWN);
     send_key(SDL_SCANCODE_DOWN);
     send_key(SDL_SCANCODE_RIGHT);   // invert the mouse's Y
     send_key(SDL_SCANCODE_DOWN);
-    send_key(SDL_SCANCODE_RETURN);  // D-pad up
+    send_key(SDL_SCANCODE_RETURN);  // walk forward
     send_key(SDL_SCANCODE_P);       // partner action Cross in the custom layout
     send_key(SDL_SCANCODE_RETURN, KMOD_CTRL);
     const auto after_keys = rexsettings::load(ini);
     const auto base = keymap::defaults();
     const auto keys = rexsettings::keyboard(after_keys, base);
-    check(keys.inputs[keymap::DpadUp] == std::vector<int>{SDL_SCANCODE_P} &&
-          keys.inputs[keymap::Cross] == std::vector<int>{SDL_SCANCODE_UP}, "keyboard tab captures and swaps conflicting keys");
+    check(keys.inputs[keymap::LeftUp] == std::vector<int>{SDL_SCANCODE_P} &&
+          keys.inputs[keymap::Cross] == std::vector<int>{SDL_SCANCODE_W}, "keyboard tab captures and swaps conflicting keys");
+    check(after_keys.mouse_sensitivity == 110, "the keyboard and mouse page changes the mouse sensitivity");
     check(!after_keys.mouse_invert[0] && after_keys.mouse_invert[1], "the keyboard and mouse page inverts the mouse camera");
 
     send_key(SDL_SCANCODE_F1);

@@ -292,6 +292,7 @@ double level(const Row &row) {  // 0 to 1, or -1: no bar (the same limits as men
     case Command::ao_radius: low = 25, high = 400; break;
     case Command::deadzone: high = 40; break;
     case Command::sensitivity: low = 50, high = 150; break;
+    case Command::mouse_sensitivity: low = 20, high = 300; break;
     default: return -1;
     }
     return std::clamp((std::atoi(row.value.c_str()) - low) / double(high - low), 0.0, 1.0);
@@ -421,7 +422,7 @@ bool Menu::draw_game(int width, int height, Picture &out, bool wide_canvas) {
 
     const std::string space = "      ";
     const auto keys = view_.pad ? std::string(1, kTriangle) + " " + f1text::tr("aplicar") + space + kCircle + " " + f1text::tr("fechar")
-                                : std::string("Tab: ") + f1text::tr("abas") + space + "Ctrl+Enter: " + f1text::tr("aplicar") + space + "F1: " + f1text::tr("fechar");
+                                : std::string("Tab: ") + f1text::tr("abas") + space + "Ctrl+Enter: " + f1text::tr("aplicar") + space + "Esc: " + f1text::tr("fechar");
     paint.text(120, 1010, 1200, 1.45, decode(keys, false), kGreen, 1);
     return true;
 }

@@ -11,7 +11,7 @@ namespace quickmenu {
 enum class Tab { graphics, controls, game, system };
 enum class Command {
     none, resume, save, load, report, renderer, scale, anisotropic, fullscreen, sync, fps, keys, quit,
-    keyboard, gamepad, key_edit, pad_edit, wheel_pad, weapon_switch, deadzone, sensitivity, invert, mouse_invert, rumble, reset_keys, reset_pad,
+    keyboard, gamepad, key_edit, pad_edit, wheel_pad, weapon_switch, deadzone, sensitivity, invert, mouse_invert, mouse_sensitivity, rumble, reset_keys, reset_pad,
     apply, cancel, defaults, anti_aliasing, cas, cas_strength, aspect, fmv_aspect, menu_aspect, camera_mode,
     ao_mode, ao_quality, ao_intensity, ao_radius, ao_debug, ao_temporal, dyn_light, bloom, color_grade, reset_lighting, ui_language,
     game_sound, game_music, game_effects, game_vibration, game_adjust, game_tv, game_controls, game_defaults

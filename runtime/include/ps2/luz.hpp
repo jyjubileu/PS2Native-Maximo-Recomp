@@ -30,6 +30,9 @@ bool rt2_env();  // the light is ray traced, unless REX_LUZ_RT2=0, REX_LUZ_RT=1 
 inline constexpr int kCutValues = 21;
 void set_cut_camera(const float *values);
 bool cut_camera(float out[kCutValues]);
+// The mouse or the modern camera tilts the view matrix alone: the eye the game keeps beside it is the one before the tilt.
+void set_camera_tilted(bool tilted);
+bool camera_tilted();
 void mark_layer(int layer, std::uint32_t buffer, std::uint32_t buffer_end, std::uint32_t begin, std::uint32_t end);
 int layer_at(std::uint32_t address);  // -1: outside the display lists (called data): the layer goes on
 

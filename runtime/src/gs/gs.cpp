@@ -78,6 +78,9 @@ void camera_projection(float out[gpu::kCameraValues]) {
     // REX-LIGHTING-10: the pose, R (three columns of 3 floats), t and the eye; read for the ReX Temporal pass, a plain copy here
     static constexpr std::uint32_t kPose[5] = {0x313800u, 0x313810u, 0x313820u, 0x313830u, 0x313840u};
     for (int i = 0; i < 5; ++i) std::memcpy(&out[6 + 3 * i], PS2_RAM + kPose[i], 12);
+    if (!::ps2::luz::camera_tilted()) return;
+    const float *r = out + 6, *t = r + 9;  // eye = -R^T t
+    for (int i = 0; i < 3; ++i) out[18 + i] = -(r[3 * i] * t[0] + r[3 * i + 1] * t[1] + r[3 * i + 2] * t[2]);
 }
 #else
 constexpr bool gpu_on() { return false; }

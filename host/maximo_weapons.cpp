@@ -214,6 +214,17 @@ void WeaponWheel::request_weapon(int weapon) {
     queue_weapon(weapon);
 }
 
+void WeaponWheel::step_weapon(int step) {
+    int weapon = -1;
+    {
+        std::lock_guard lock(mutex_);
+        const int from = phase_ == Phase::pending ? target_ : state_.equipped;
+        for (int i = 1; i < 4 && weapon < 0; ++i)
+            if (const int next = (from + i * step) & 3; from >= 0 && state_.available & (1u << next)) weapon = next;
+    }
+    request_weapon(weapon);
+}
+
 void WeaponWheel::queue_weapon(int weapon) {
     player_ = state_.player;
     target_ = weapon;

@@ -878,7 +878,7 @@ void write32(std::uint32_t a, std::uint32_t v) {
         g_first = true;
         g_count = v & 0x7FFu;
         // Only a film feeds the IPU pictures (IDEC / BDEC): the game's own 2D and 3D never decode MPEG.
-        if ((v >> 28) == kIdec || (v >> 28) == kBdec) g_last_picture_frame.store(ps2::frames_run() + 1, std::memory_order_relaxed);
+        if ((v >> 28) == kIdec || (v >> 28) == kBdec) g_last_picture_frame.store(ps2::frames_run() + 1, std::memory_order_release);
         step();
         {
             static const char *trace = std::getenv("PS2_TRACE_IPU");
@@ -930,7 +930,9 @@ void dma_started(int) { step(); }
 
 bool movie_active() {
     static std::atomic<bool> was{false};  // only to log the transitions; called once per picture
-    const std::uint64_t last = g_last_picture_frame.load(std::memory_order_relaxed), now = ps2::frames_run();
+    std::uint64_t last = g_last_picture_frame.load(std::memory_order_acquire);
+    const std::uint64_t now = ps2::frames_run();
+    if (last != 0 && now < last - 1 && g_last_picture_frame.compare_exchange_strong(last, 0)) last = 0;  // a loaded state put the count back
     const bool on = last != 0 && now < last - 1 + 10;
     if (was.exchange(on) != on)
         std::fprintf(stderr, "[fmv] %s no quadro %llu\n", on ? "início" : "fim", static_cast<unsigned long long>(now));

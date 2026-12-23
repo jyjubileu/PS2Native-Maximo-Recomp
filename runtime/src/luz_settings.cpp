@@ -46,6 +46,9 @@ namespace {
 float g_cut[kCutValues];
 bool g_cut_on = false;
 }  // namespace
+static std::atomic<bool> g_tilted{false};
+void set_camera_tilted(bool tilted) { g_tilted.store(tilted, std::memory_order_relaxed); }
+bool camera_tilted() { return g_tilted.load(std::memory_order_relaxed); }
 void set_cut_camera(const float *values) {
     if ((g_cut_on = values != nullptr)) std::copy(values, values + kCutValues, g_cut);
 }

@@ -23,7 +23,7 @@ namespace {
 // CameraFollow pointer at +188) and the CameraFollow fields. The labels are the hook sites of cmake/maximo-camera.cmake.
 constexpr std::uint32_t kCamera = 0x0032CED0;
 constexpr std::uint32_t kMode = 180, kFollow = 188;
-constexpr std::uint32_t kEye = 32, kTarget = 64, kHeadcam = 280, kPitchRate = 428;  // CameraFollow offsets
+constexpr std::uint32_t kEye = 32, kTarget = 64, kHeadcam = 280, kPitchRate = 428, kHeadYaw = 432, kHeadPitch = 436;  // CameraFollow offsets
 constexpr std::uint32_t kApply = 0x0017831C;   // after CopyMatrix(sp+288, CameraFollow+96), before SetViewMatrix(camera, sp+288): the copy is rotated, not the persistent +96
 constexpr std::uint32_t kL1 = 0x00178D4C;      // return of the L1 check (0x001789D0); v0 != 0 when the reorientation starts
 constexpr std::uint32_t kHeadcamSite = 0x00177BF8;  // UpdateCameraPos, head camera branch
@@ -76,8 +76,8 @@ void apply(std::uint32_t follow, std::uint32_t view) {
         for (int j = 0; j < 3; ++j) put(view + 16 * r + 4 * j, m[4 * r + j]);
 }
 
-// shortcut: fixed sensitivity (degrees per pixel, yaw and pitch), until a sensitivity option is asked for.
-constexpr float kDegPerPixel = 0.15f;
+constexpr float kDegPerPixel = 0.15f;  // yaw and pitch at 100%
+std::atomic<int> g_sensitivity{100};
 std::atomic<int> g_mx{0}, g_my{0};  // pixels since the last poll: the window thread adds, the poll takes
 
 struct Burst { std::uint64_t start, count; int dx, dy; };
@@ -106,20 +106,26 @@ void feed_script() {
 }
 
 // Once per frame, after ProcessPlayerIO and before the eye and the view matrix are built. The yaw turns the eye about the target in XZ and
-// is written back like the native ProcessRightAnalogue does, so it persists; the pitch goes to g_pitch_deg. The head camera ignores the
-// mouse for now (it reads +424/+428 as stick rates).
+// is written back like the native ProcessRightAnalogue does, so it persists; the pitch goes to g_pitch_deg. The head camera keeps
+// its own angles, which ProcessHeadCam builds the view from.
 void mouse_look() {
     feed_script();
     const int dx = g_mx.exchange(0), dy = g_my.exchange(0);
     maximo::menu_mouse().observe();  // fresh even without the menu mouse installed
-    if (!modern() || maximo::menu_mouse().active() || (dx == 0 && dy == 0)) return;  // dropped: a menu is up or the camera is classic
+    if (maximo::menu_mouse().active() || (dx == 0 && dy == 0)) return;  // dropped: a menu is up
     const std::uint32_t follow = ps2::ld32(kCamera + kFollow);
-    if (ps2::ld32(kCamera + kMode) != 0 || follow == 0 || ps2::ld32(follow + kHeadcam) == 1) return;
-    const float a = kYawSign * dx * kDegPerPixel * 3.14159265358979f / 180.0f, c = std::cos(a), s = std::sin(a);
+    if (ps2::ld32(kCamera + kMode) != 0 || follow == 0) return;
+    const float deg = kDegPerPixel * g_sensitivity.load(std::memory_order_relaxed) / 100.0f;
+    if (ps2::ld32(follow + kHeadcam) == 1) {  // the game's own limits
+        put(follow + kHeadYaw, std::clamp(f32(follow + kHeadYaw) - dx * deg, -90.0f, 90.0f));
+        put(follow + kHeadPitch, std::clamp(f32(follow + kHeadPitch) + dy * deg, -45.0f, 45.0f));
+        return;
+    }
+    const float a = kYawSign * dx * deg * 3.14159265358979f / 180.0f, c = std::cos(a), s = std::sin(a);
     const float ex = f32(follow + kEye) - f32(follow + kTarget), ez = f32(follow + kEye + 8) - f32(follow + kTarget + 8);
     put(follow + kEye, f32(follow + kTarget) + ex * c - ez * s);
     put(follow + kEye + 8, f32(follow + kTarget + 8) + ex * s + ez * c);
-    g_pitch_deg = std::clamp(g_pitch_deg + dy * kDegPerPixel, kMinDeg, kMaxDeg);  // mouse down = stick down = camera up
+    g_pitch_deg = std::clamp(g_pitch_deg + dy * deg, kMinDeg, kMaxDeg);  // mouse down = stick down = camera up
 }
 
 }  // namespace
@@ -128,6 +134,8 @@ void mouse_motion(int dx, int dy) {
     g_mx.fetch_add(dx, std::memory_order_relaxed);
     g_my.fetch_add(dy, std::memory_order_relaxed);
 }
+
+void set_mouse_sensitivity(int percent) { g_sensitivity.store(percent, std::memory_order_relaxed); }
 
 bool modern() { return ps2::camera_modern(); }
 
@@ -197,9 +205,10 @@ void hook(ps2::Cpu &c, std::uint32_t, std::uint32_t site) {
         mouse_look();
         return;
     }
-    if (!modern()) {
-        g_pitch_deg = 0.0f;
-        return;
+    static bool was_modern = modern();
+    if (was_modern != modern()) {  // F1 changed it: the classic stick could not undo the tilt
+        was_modern = !was_modern;
+        reset();
     }
     switch (site) {
     case kL1:
@@ -219,8 +228,10 @@ void hook(ps2::Cpu &c, std::uint32_t, std::uint32_t site) {
             break;
         }
         const float y = f32(follow + kPitchRate);
-        if (std::fabs(y) > kDeadZone) g_pitch_deg = std::clamp(g_pitch_deg - kDegPerFrame * y, kMinDeg, kMaxDeg);
-        if (std::fabs(g_pitch_deg) > 1e-4f) apply(follow, c.r[29].w[0] + 288u);
+        if (modern() && std::fabs(y) > kDeadZone) g_pitch_deg = std::clamp(g_pitch_deg - kDegPerFrame * y, kMinDeg, kMaxDeg);
+        const bool tilted = std::fabs(g_pitch_deg) > 1e-4f;
+        ps2::luz::set_camera_tilted(tilted);
+        if (tilted) apply(follow, c.r[29].w[0] + 288u);
         break;
     }
     default:  // head camera, StartCutCamera, CameraFollow::Init / Reset
