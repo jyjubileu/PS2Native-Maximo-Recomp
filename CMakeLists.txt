@@ -88,6 +88,7 @@ else()
         runtime/src/dispatch.cpp
         runtime/src/system.cpp
         runtime/src/rexao_settings.cpp
+        runtime/src/luz_settings.cpp
         runtime/src/kernel.cpp
         runtime/src/hw.cpp
         runtime/src/cop.cpp
@@ -105,6 +106,8 @@ else()
         runtime/src/ipu/idct.cpp
         runtime/src/ipu/ipu.cpp
         runtime/src/gs/gs.cpp
+        runtime/src/gs/luz_map.cpp
+        runtime/src/gs/gpu/luz.cpp
         runtime/src/gs/gif.cpp
         runtime/src/gs/queue.cpp
         runtime/src/gs/raster.cpp
@@ -197,6 +200,11 @@ if(EMSCRIPTEN OR EXISTS "${PS2_WGPU_DIR}/lib/libwgpu_native.a")
     add_custom_command(OUTPUT "${PS2_REXAO_WGSL}"
         COMMAND ${CMAKE_COMMAND} -DSRC=${CMAKE_SOURCE_DIR}/runtime/src/gs/gpu/rexao.wgsl -DOUT=${PS2_REXAO_WGSL} -DNAME=kRexAoShader -P ${CMAKE_SOURCE_DIR}/cmake/embed.cmake
         DEPENDS runtime/src/gs/gpu/rexao.wgsl cmake/embed.cmake)
+    # LUZ-01: the directional light's shadow map (luzmap.cpp, luz.wgsl; its own module)
+    set(PS2_LUZ_WGSL "${CMAKE_BINARY_DIR}/luz_wgsl.cpp")
+    add_custom_command(OUTPUT "${PS2_LUZ_WGSL}"
+        COMMAND ${CMAKE_COMMAND} -DSRC=${CMAKE_SOURCE_DIR}/runtime/src/gs/gpu/luz.wgsl -DOUT=${PS2_LUZ_WGSL} -DNAME=kLuzShader -P ${CMAKE_SOURCE_DIR}/cmake/embed.cmake
+        DEPENDS runtime/src/gs/gpu/luz.wgsl cmake/embed.cmake)
     # The experimental hardware drawing path (hwdraw*, hwcache*, hwstat*): off unless PS2_GPU_HW=1 is set. The browser build
     # compiles the three files as empty stubs and embeds none of its shaders.
     set(PS2_HW_SOURCES runtime/src/gs/gpu/hwdraw.cpp runtime/src/gs/gpu/hwstat.cpp runtime/src/gs/gpu/hwcache.cpp)
@@ -232,7 +240,7 @@ if(EMSCRIPTEN OR EXISTS "${PS2_WGPU_DIR}/lib/libwgpu_native.a")
             list(APPEND PS2_SMAA_LUTS "${output}")
         endforeach()
         target_sources(ps2runtime PRIVATE runtime/src/gs/gpu/gpu.cpp runtime/src/gs/gpu/texrep.cpp runtime/src/gs/gpu/tiles.cpp runtime/src/gs/gpu/postaa.cpp
-            runtime/src/gs/gpu/rexao.cpp "${PS2_REXAO_WGSL}"
+            runtime/src/gs/gpu/rexao.cpp "${PS2_REXAO_WGSL}" runtime/src/gs/gpu/luzmap.cpp "${PS2_LUZ_WGSL}"
             "${PS2_GS_WGSL}" "${PS2_BLIT_WGSL}" "${PS2_AA_WGSL}" ${PS2_SMAA_LUTS} ${PS2_HW_SOURCES})
     endif()
     target_compile_definitions(ps2runtime ${PS2_API} PS2_GPU)
@@ -319,9 +327,15 @@ if(NOT EMSCRIPTEN)
     # the decode cache's blocks (runtime/src/gs/gpu/gpu.cpp, for_cells) against the drawing program's address tables, no game needed: ninja ps2decodecachetest
     add_executable(ps2decodecachetest EXCLUDE_FROM_ALL tests/decode_cache.cpp)
     target_link_libraries(ps2decodecachetest PRIVATE ps2runtime)
+    # a code window whose image the game replaces (runtime/src/dispatch.cpp), no game needed: ninja ps2codewindowtest
+    add_executable(ps2codewindowtest EXCLUDE_FROM_ALL tests/code_window.cpp)
+    target_link_libraries(ps2codewindowtest PRIVATE ps2runtime)
     # the PCSX2-compatible texture identity (runtime/src/gs/gpu/texrep.cpp: names, XXH3 blocks, stale bits, resampling), no game needed: ninja ps2texreptest
     add_executable(ps2texreptest EXCLUDE_FROM_ALL tests/texrep_test.cpp)
     target_link_libraries(ps2texreptest PRIVATE ps2runtime)
+    # the stage light reader (runtime/src/gs/luz_map.cpp) against a synthetic RAM, no game needed: ninja ps2luztest
+    add_executable(ps2luztest EXCLUDE_FROM_ALL tests/luz_test.cpp)
+    target_link_libraries(ps2luztest PRIVATE ps2runtime)
     # the triangle set-up of the drawing thread (vectors, runtime/src/gs/gpu/setup.hpp) against the scalar arithmetic, bit for bit,
     # no game needed: ninja ps2drawsetuptest
     add_executable(ps2drawsetuptest EXCLUDE_FROM_ALL tests/draw_setup.cpp)

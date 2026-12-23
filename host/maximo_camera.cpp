@@ -2,6 +2,7 @@
 
 #include "maximo_menu_mouse.hpp"
 #include "ps2/cpu.hpp"
+#include "ps2/luz.hpp"
 #include "ps2/memory.hpp"
 #include "ps2/system.hpp"
 #include "ps2/video.hpp"
@@ -12,6 +13,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <vector>
 
 namespace maximo::camera {
@@ -130,6 +132,62 @@ void mouse_motion(int dx, int dy) {
 bool modern() { return ps2::camera_modern(); }
 
 void reset() { g_pitch_deg = 0.0f; }
+
+static bool g_scripted = false;  // the last RenderWorld was a cut scene's
+
+bool skip_player_shadow(std::uint32_t volume) {
+    if (!ps2::luz::enabled() || !ps2::luz::renderer_ready()) return false;
+    // LUZ-RT2 round 2: the rays shadow every caster drawn in the scene (enemies, projectiles), so every volume of PShadowBuffer::Render is skipped
+    static const bool rt2 = [] { const char *e = std::getenv("REX_LUZ_RT2"); return e && e[0] == '1' && !e[1]; }();
+    if (rt2) return volume != 0;
+    // [0x32BFAC] = Player, +212 = its Shadow, +12 = the shadow's volume (DL02); 0 for anything outside RAM
+    const auto word = [](std::uint32_t a) { return a && !(a & 3u) && a <= ps2::kRamSize - 4u ? ps2::ld32(a) : 0u; };
+    const std::uint32_t player = word(0x0032BFAC);
+    const std::uint32_t shadow = player && player < ps2::kRamSize ? word(player + 212u) : 0u;
+    return shadow && shadow < ps2::kRamSize && volume && word(shadow + 12u) == volume;
+}
+
+void note_layer(std::uint32_t site, std::uint32_t engine) {
+    if (!ps2::luz::rt2_env()) return;
+    // [0x0049F000] = the frame's display list (0x00181DB0): quadwords from +64, at most 0x8000 of them, the count used at +0xA3340
+    constexpr std::uint32_t kList = 0x0049F000, kData = 64, kUsed = 0x000A3340, kQuadwords = 0x8000;
+    static std::uint32_t from_list = 0, from = 0;
+    static int layer = 0;
+    const std::uint32_t list = ps2::ld32(kList) & 0x1FFFFFFFu;
+    if (!list || list >= ps2::kRamSize - kUsed - 4) return;
+    const std::uint32_t at = list + kData + std::min(ps2::ld32(list + kUsed), kQuadwords) * 16;
+    if (site == 0x00132070 || site == 0x00132120) {
+        from_list = list, from = at;
+        // engine +0x8720: a cut scene is on: it draws its actors at the end of RenderWorld (0x0019C8D0), with its own camera
+        const std::uint32_t scene = (engine & 0x1FFFFFFFu) + 0x8720u;
+        if (site == 0x00132070) {
+            g_scripted = scene < ps2::kRamSize && ps2::ld8(scene);
+            if (!g_scripted) ps2::luz::set_cut_camera(nullptr);  // else note_cut_camera, later in this same call
+        }
+        layer = site == 0x00132120 ? ps2::luz::kLayerSky : ps2::luz::kLayerWorld;
+        return;
+    }
+    if (site == 0x0019C8D0 && !g_scripted) return;
+    if (from_list == list) ps2::luz::mark_layer(layer, list + kData, list + kData + kQuadwords * 16, from, at);
+    from_list = 0;
+}
+
+void note_cut_camera(std::uint32_t sp) {
+    if (!ps2::luz::rt2_env() || (sp &= 0x1FFFFFFFu) >= ps2::kRamSize - 160u) return;
+    const auto f = [&](std::uint32_t at) { const std::uint32_t w = ps2::ld32(sp + at); float v; std::memcpy(&v, &w, 4); return v; };
+    const auto view = [&](int column, int row) { return f(32u + 16u * static_cast<std::uint32_t>(column) + 4u * static_cast<std::uint32_t>(row)); };
+    const auto proj = [&](std::uint32_t i) { return f(96u + 4u * i); };
+    // The projection is Maya's: the camera looks along -Z with Y up (w = -Z). Turned to the game's own form (Z ahead, Y down): both rows negated.
+    const float s = proj(11) < 0.0f ? -1.0f : 1.0f;
+    float v[ps2::luz::kCutValues] = {proj(0), s * proj(5), s * proj(8), s * proj(9), s * proj(10), proj(14)};
+    float *r = v + 6;
+    for (int column = 0; column < 4; ++column)
+        for (int row = 0; row < 3; ++row) r[3 * column + row] = (row ? s : 1.0f) * view(column, row);
+    for (int k = 0; k < 3; ++k) r[12 + k] = -(r[3 * k] * r[9] + r[3 * k + 1] * r[10] + r[3 * k + 2] * r[11]);
+    static int logs = 0;
+    if (logs++ % 60 == 0 && logs < 1200) std::fprintf(stderr, "[luz-rt2] cut camera: fx %g fy %g centre %g,%g offset %g K %g w %g eye %.1f %.1f %.1f\n", v[0], v[1], v[2], v[3], v[4], v[5], proj(11), r[12], r[13], r[14]);
+    ps2::luz::set_cut_camera(v);
+}
 
 void hook(ps2::Cpu &c, std::uint32_t, std::uint32_t site) {
     log_first(site);

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../gs.hpp"
+#include "../luz_map.hpp"
 
 #include <cstdint>
 #include <vector>
@@ -42,6 +43,8 @@ void flush();
 // REX-LIGHTING-10 adds the pose (R by columns at 0x313800/10/20, t at 0x313830, the eye at 0x313840: 15 floats after the six).
 inline constexpr int kCameraValues = 21;
 void camera(const float values[kCameraValues]);
+// LUZ-01: the stage's lights as read at the last vblank (luz_map.hpp).
+void lights(const luz::MapLights &l);
 void texflush();
 void wait_idle();
 void download(std::uint8_t *memory, std::uint32_t offset = 0, std::uint32_t bytes = kMemorySize);

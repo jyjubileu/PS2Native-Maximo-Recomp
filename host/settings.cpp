@@ -156,6 +156,9 @@ bool read_option(Preferences &p, std::string_view key, std::string_view value) {
     if (key == "ao_radius") return number(value, ps2::rexao::kRadiusMin, ps2::rexao::kRadiusMax, p.ao_radius);
     if (key == "ao_debug") return option(value, kAoDebugs, p.ao_debug);
     if (key == "ao_temporal") return flag(value, p.ao_temporal);
+    if (key == "dyn_light") return flag(value, p.dyn_light);
+    if (key == "bloom") return flag(value, p.bloom);
+    if (key == "color_grade") return flag(value, p.color_grade);
     if (key == "language") {
         static constexpr const char *kLanguages[] = {"english", "french", "spanish", "german", "italian"};
         if (std::find(std::begin(kLanguages), std::end(kLanguages), value) == std::end(kLanguages)) return false;
@@ -276,6 +279,9 @@ bool save(const std::string &path, const Preferences &p, std::string &why) {
         << "ao_radius = " << p.ao_radius << '\n'
         << "ao_debug = " << kAoDebugs[static_cast<int>(p.ao_debug)] << '\n'
         << "ao_temporal = " << (p.ao_temporal ? "on" : "off") << '\n'
+        << "dyn_light = " << (p.dyn_light ? "on" : "off") << '\n'
+        << "bloom = " << (p.bloom ? "on" : "off") << '\n'
+        << "color_grade = " << (p.color_grade ? "on" : "off") << '\n'
         << "default_keys = " << (p.default_keys ? "on" : "off") << '\n';
     if (p.aspect >= 0) out << "aspect = " << (p.aspect ? "16:9" : "4:3") << '\n';
     out << "ui_language = " << p.ui_language << '\n';

@@ -20,6 +20,7 @@ void describe_vu1();
 void transfer(int unit, const std::uint8_t *data, std::uint32_t qwc);
 void transfer_words(int unit, const std::uint32_t *words, std::uint32_t count);
 bool stalled(int unit);
+bool between_commands(int unit);  // no command waits for data and the unit runs: a whole command can be sent from outside the list
 std::uint32_t read(int unit, std::uint32_t reg);
 void write(int unit, std::uint32_t reg, std::uint32_t value);
 void flush(int unit);

@@ -67,6 +67,8 @@ struct Preferences {
     int ao_radius = ps2::rexao::Settings{}.radius;
     ps2::rexao::Debug ao_debug = ps2::rexao::Settings{}.debug;
     bool ao_temporal = ps2::rexao::Settings{}.temporal;  // REX-LIGHTING-15 (F1: "Filtragem temporal")
+    bool dyn_light = false;  // LUZ-01 (F1: "Iluminação dinâmica")
+    bool bloom = false, color_grade = false;  // LUZ-RT2 round 6 (F1: "Brilho suave", "Correção de cor")
     int aspect = -1;  // -1 not chosen (4:3), 0 4:3, 1 16:9: only a build that can change the shape in play uses it
     std::string ui_language = "pt-BR";  // F1 menu language (f1text codes); PS2_UI_LANGUAGE wins; the launcher writes it too
     std::string language;  // empty: not chosen; english, french, spanish, german or italian (only a modern boot build uses it)

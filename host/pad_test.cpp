@@ -324,6 +324,14 @@ int settings_test(const std::string &path) {
               "ao_mode, ao_quality, ao_intensity, ao_radius, ao_debug and ao_temporal survive saving and loading");
         ao.ao_mode = ps2::rexao::Mode::gtao;
         check(rexsettings::save(ao_path, ao, why) && rexsettings::load(ao_path).ao_mode == ps2::rexao::Mode::gtao, "ao_mode = gtao survives saving and loading");
+        check(!none.dyn_light, "a profile without a choice leaves the dynamic light off");
+        ao.dyn_light = true;
+        check(rexsettings::save(ao_path, ao, why) && rexsettings::load(ao_path).dyn_light, "dyn_light = on survives saving and loading");
+        check(!none.bloom && !none.color_grade, "a profile without a choice leaves the bloom and the colour grading off");
+        ao.bloom = true;
+        check(rexsettings::save(ao_path, ao, why) && rexsettings::load(ao_path).bloom && !rexsettings::load(ao_path).color_grade, "bloom = on survives saving and loading, alone");
+        ao.color_grade = true;
+        check(rexsettings::save(ao_path, ao, why) && rexsettings::load(ao_path).color_grade, "color_grade = on survives saving and loading");
         ao.ao_temporal = false;
         check(rexsettings::save(ao_path, ao, why) && !rexsettings::load(ao_path).ao_temporal, "ao_temporal = off survives saving and loading");
         std::ofstream(ps2::os::path(ao_path)) << "ao_mode = hbao\nao_intensity = 900\n";

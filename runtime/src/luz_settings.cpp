@@ -1,0 +1,77 @@
+// LUZ-01: the dynamic light's switch: the host writes it, the renderer and the shadow hook (host/maximo_camera.cpp) read it.
+#include "ps2/luz.hpp"
+
+#include <algorithm>
+#include <atomic>
+#include <cstdlib>
+#include <string_view>
+
+namespace ps2::luz {
+namespace {
+std::atomic<bool> g_on{false}, g_bloom{false}, g_grade{false}, g_ready{false};
+
+int forced() {  // REX_LUZ: 0, 1, or -1 (not set to either)
+    static const int v = [] {
+        const char *e = std::getenv("REX_LUZ");
+        const std::string_view s = e ? e : "";
+        return s == "1" ? 1 : s == "0" ? 0 : -1;
+    }();
+    return v;
+}
+}  // namespace
+
+void set(const Settings &s) {
+    g_on.store(s.on, std::memory_order_relaxed);
+    g_bloom.store(s.bloom, std::memory_order_relaxed), g_grade.store(s.grade, std::memory_order_relaxed);
+}
+Settings get() { return {g_on.load(std::memory_order_relaxed), g_bloom.load(std::memory_order_relaxed), g_grade.load(std::memory_order_relaxed)}; }
+bool env_locked() { return forced() >= 0; }
+
+bool enabled() {
+    static const bool debug = std::getenv("REX_LUZ_DEBUG") != nullptr;
+    return forced() >= 0 ? forced() == 1 : debug || get().on;
+}
+
+void set_renderer_ready(bool ready) { g_ready.store(ready, std::memory_order_relaxed); }
+bool renderer_ready() { return g_ready.load(std::memory_order_relaxed); }
+
+bool rt2_env() {
+    static const bool on = [] { const char *e = std::getenv("REX_LUZ_RT2"); return e && std::string_view(e) == "1"; }();
+    return on;
+}
+namespace {
+float g_cut[kCutValues];
+bool g_cut_on = false;
+}  // namespace
+void set_cut_camera(const float *values) {
+    if ((g_cut_on = values != nullptr)) std::copy(values, values + kCutValues, g_cut);
+}
+bool cut_camera(float out[kCutValues]) {
+    if (g_cut_on) std::copy(g_cut, g_cut + kCutValues, out);
+    return g_cut_on;
+}
+namespace {
+struct Range { std::uint32_t begin = 0, end = 0; int layer = 0; };
+Range g_buffers[2], g_ranges[8];  // the game's two display list buffers; the stretches noted in them
+int g_next_buffer = 0, g_next_range = 0;
+constexpr std::uint32_t kPhysical = 0x01FFFFF0u;
+}  // namespace
+void mark_layer(int layer, std::uint32_t buffer, std::uint32_t buffer_end, std::uint32_t begin, std::uint32_t end) {
+    const Range b{buffer & kPhysical, buffer_end & kPhysical, 0}, r{begin & kPhysical, end & kPhysical, layer};
+    if (g_buffers[0].begin != b.begin && g_buffers[1].begin != b.begin) g_buffers[g_next_buffer++ & 1] = b;
+    for (Range &o : g_ranges)
+        if (o.begin < r.end && r.begin < o.end) o = Range{};  // an earlier frame's, never sent
+    if (r.begin < r.end) g_ranges[g_next_range++ & 7] = r;
+}
+int layer_at(std::uint32_t address) {
+    static Range *in = nullptr;  // the stretch the last tag was in: used up once the list leaves it
+    const std::uint32_t a = address & kPhysical;
+    if (!((a >= g_buffers[0].begin && a < g_buffers[0].end) || (a >= g_buffers[1].begin && a < g_buffers[1].end))) return -1;
+    if (in && a >= in->begin && a < in->end) return in->layer;
+    if (in) *in = Range{}, in = nullptr;
+    for (Range &r : g_ranges)
+        if (a >= r.begin && a < r.end) return in = &r, r.layer;
+    return kLayerOther;
+}
+
+}  // namespace ps2::luz

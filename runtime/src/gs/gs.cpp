@@ -7,6 +7,9 @@
 #include "../kernel.hpp"
 #ifdef PS2_GPU
 #include "gpu/gpu.hpp"
+#include "gpu/luz.hpp"
+#include "luz_map.hpp"
+#include "ps2/luz.hpp"
 #include "gpu/texrep.hpp"
 #endif
 
@@ -68,6 +71,8 @@ bool shadow() { return gpu::tex_shadow(); }
 // ReverseEngineering\Lighting\CAMERA-PROJECAO.md). Read only, on the emulation thread at the vblank, so it is never torn by the
 // game's own writes, and handed to the renderer in order with the frame's drawing. The renderer checks the values (gpu::camera).
 void camera_projection(float out[gpu::kCameraValues]) {
+    static_assert(gpu::kCameraValues == ::ps2::luz::kCutValues);
+    if (::ps2::luz::cut_camera(out)) return;
     static constexpr std::uint32_t kAt[6] = {0x313780u, 0x313794u, 0x3137A0u, 0x3137A4u, 0x3137A8u, 0x3137B8u};
     for (int i = 0; i < 6; ++i) std::memcpy(&out[i], PS2_RAM + kAt[i], 4);
     // REX-LIGHTING-10: the pose, R (three columns of 3 floats), t and the eye; read for the ReX Temporal pass, a plain copy here
@@ -957,6 +962,11 @@ void write(std::uint32_t reg, std::uint64_t value) {
     case 0x60: case 0x61: case 0x62:
         if (!queue::active()) signal(reg, value);
         break;
+#ifdef PS2_GPU
+    case 0x7F:  // a NOP; LUZ-RT2's own (dmac.cpp) carries the layer of what comes next
+        if ((value & ~0xFFull) == ::ps2::luz::kLayerMark) luz::set_layer(static_cast<int>(value & 0xFFu));
+        break;
+#endif
     default:
         break;
     }
@@ -1286,6 +1296,30 @@ void texrep_refresh() {
 }
 #endif
 
+#ifdef PS2_GPU
+// LUZ-01: the stage's lights at the vblank, handed to the GPU side; logged once per change.
+void read_lights(luz::MapLights &now) {
+    static luz::MapLights prev{};
+    static bool had = false;
+    now = {};
+    now.directional = -1;
+    const bool ok = luz::parse_lights(PS2_RAM, kRamSize, now);
+    bool same = had == ok && prev.count == now.count && prev.directional == now.directional;
+    for (int i = 0; same && i < now.count; ++i) same = !std::memcmp(&prev.light[i], &now.light[i], sizeof(luz::MapLight));
+    if (same) return;
+    had = ok;
+    prev = now;
+    int points = 0;
+    for (int i = 0; i < now.count; ++i) points += now.light[i].type == 2;
+    if (now.directional >= 0) {
+        const auto &d = now.light[now.directional];
+        std::fprintf(stderr, "[luz] quadro %llu: dir (%.3f %.3f %.3f) rgb (%.3f %.3f %.3f) pontuais %d%s\n", static_cast<unsigned long long>(frame_count()), d.dir[0], d.dir[1], d.dir[2], d.rgb[0], d.rgb[1], d.rgb[2], points, ok ? "" : " (lista invalida)");
+    } else {
+        std::fprintf(stderr, "[luz] quadro %llu: sem direcional pontuais %d%s\n", static_cast<unsigned long long>(frame_count()), points, ok ? "" : " (lista invalida)");
+    }
+}
+#endif
+
 void vblank(bool start) {
     if (start) {
         g_odd_field = !g_odd_field;
@@ -1293,7 +1327,15 @@ void vblank(bool start) {
 #ifdef PS2_GPU
         float camera[gpu::kCameraValues];
         camera_projection(camera);
-        if (queue::active()) queue::post(queue::kVblank, static_cast<std::uint32_t>(frame_count()), 0, camera, sizeof camera);
+        luz::MapLights lights;
+        read_lights(lights);
+        if (queue::active()) {
+            // camera floats then the lights: both reach the render thread in order with the frame's drawing
+            std::uint8_t pack[sizeof camera + sizeof lights];
+            std::memcpy(pack, camera, sizeof camera);
+            std::memcpy(pack + sizeof camera, &lights, sizeof lights);
+            queue::post(queue::kVblank, static_cast<std::uint32_t>(frame_count()), 0, pack, sizeof pack);
+        }
 #else
         if (queue::active()) queue::post(queue::kVblank, static_cast<std::uint32_t>(frame_count()), 0, nullptr, 0);
 #endif
@@ -1302,6 +1344,7 @@ void vblank(bool start) {
 #ifdef PS2_GPU
             if (gpu_on()) {
                 gpu::camera(camera);
+                gpu::lights(lights);
                 gpu::flush();
                 texrep_refresh();
             }
@@ -1518,10 +1561,13 @@ Rendered render_pending(const std::function<void(const DisplayRegs &)> &on_prese
             trace::frame_start(h.arg0);
 #ifdef PS2_GPU
             if (gpu_on()) {
-                if (h.bytes == sizeof(float) * gpu::kCameraValues) {
+                if (h.bytes == sizeof(float) * gpu::kCameraValues + sizeof(luz::MapLights)) {
                     float camera[gpu::kCameraValues];
+                    luz::MapLights lights;
                     std::memcpy(camera, payload, sizeof camera);
+                    std::memcpy(&lights, payload + sizeof camera, sizeof lights);
                     gpu::camera(camera);
+                    gpu::lights(lights);
                 }
                 gpu::flush();
                 texrep_refresh();

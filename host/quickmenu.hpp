@@ -12,7 +12,7 @@ enum class Command {
     none, resume, save, load, report, look, renderer, scale, sharp_2d, fullscreen, sync, fps, current_field, area_reduction, keys, quit,
     keyboard, gamepad, key_edit, pad_edit, wheel_pad, weapon_switch, deadzone, sensitivity, invert, rumble, reset_keys, reset_pad,
     apply, cancel, defaults, anti_aliasing, cas, cas_strength, sharp_reduction, aspect, fmv_aspect, menu_aspect, camera_mode,
-    ao_mode, ao_quality, ao_intensity, ao_radius, ao_debug, ao_temporal, reset_lighting, ui_language
+    ao_mode, ao_quality, ao_intensity, ao_radius, ao_debug, ao_temporal, dyn_light, bloom, color_grade, reset_lighting, ui_language
 };
 
 struct Row {

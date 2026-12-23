@@ -6,6 +6,7 @@
 #include "gs/gs.hpp"
 #include "ipu/ipu.hpp"
 #include "hw.hpp"
+#include "ps2/luz.hpp"
 #include "ps2/memory.hpp"
 #include "ps2/system.hpp"
 #include "vif.hpp"
@@ -239,6 +240,16 @@ bool chain_ends_after_current(const Channel &c) {
     return id == 0 || id == 7 || ((c.chcr & 0x80u) && (c.chcr & 0x80000000u));
 }
 
+// LUZ-RT2 round 4 (ps2/luz.hpp): a DIRECT with one A+D write to the GS's NOP address, where the drawing goes over to another layer.
+void send_layer(std::uint32_t tag_at) {
+    static int sent = -1;
+    const int layer = luz::layer_at(tag_at);
+    if (layer < 0 || layer == sent || !vif::between_commands(1)) return;  // (in the middle of a command: at the next tag)
+    sent = layer;
+    const std::uint32_t mark[9] = {0x50000002u, 0x00008001u, 0x10000000u, 0xEu, 0u, static_cast<std::uint32_t>(luz::kLayerMark) | static_cast<std::uint32_t>(layer), static_cast<std::uint32_t>(luz::kLayerMark >> 32), 0x7Fu, 0u};
+    vif::transfer_words(1, mark, 9);
+}
+
 void run_chain(int ch) {
     Channel &c = g_ch[ch];
     const bool mfifo = ch == 1 && mfifo_vif1();
@@ -267,6 +278,7 @@ void run_chain(int ch) {
             g_mfifo_waiting = true;
             return;
         }
+        if (ch == 1 && luz::rt2_env()) send_layer(c.tadr);
         const std::uint8_t *tagp = source(c.tadr);
         std::uint64_t tag;
         std::memcpy(&tag, tagp, 8);

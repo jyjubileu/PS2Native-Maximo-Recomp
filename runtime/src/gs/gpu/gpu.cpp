@@ -47,6 +47,9 @@
 #include "trusted.hpp"
 #include "hwcache.hpp"
 #include "hwstat.hpp"
+#include "luz.hpp"
+#include "luzmap.hpp"
+#include "ps2/luz.hpp"
 
 extern const char kGsShader[];
 extern const char kBlitShader[];
@@ -57,13 +60,19 @@ void swizzle_tables(std::vector<std::uint32_t> &out);
 
 namespace ps2::gs::gpu {
 
+static bool g_luz_slots = false;  // the device was made with a 9th storage buffer per stage (rexao.hpp luz_bindings)
+static luz::MapLights g_lights{};  // latest copy; the shadow/light passes read it
+// LUZ-01: the light's frame number, advanced by lights() at each vblank the drawing side processes. Not frame_count(): that is the
+// EE's, ahead of the draws with threads, which split a scene in two and left the shadow map nearly empty.
+static std::uint64_t g_luz_frame = 0;
+
 namespace {
 
 // kAoDepth..kAoGtao: ReX Lighting (rexao.wgsl). Built from a separate module on first use or during explicit startup warmup.
-enum Pipeline { kUpload, kCopyRead, kCopyWrite, kLoadClut, kDisplay, kRaster, kResolve, kSnapshot, kDecode, kAoDepth, kAoMain, kAoBlur, kAoApply, kAoTemporal, kAoGtao, kPipelines };
+enum Pipeline { kUpload, kCopyRead, kCopyWrite, kLoadClut, kDisplay, kRaster, kResolve, kSnapshot, kDecode, kAoDepth, kAoMain, kAoBlur, kAoApply, kAoTemporal, kAoGtao, kLuzTrace, kLuzBlur, kLuzBloom, kPipelines };
 const char *const kEntryPoints[kPipelines] = {"upload", "copy_read", "copy_write", "load_clut", "display", "raster", "resolve", "snapshot", "decode",
-                                              "rexao_depth", "rexao_main", "rexao_blur", "rexao_apply", "rexao_temporal", "rexao_gtao"};
-constexpr bool is_ao(int p) { return p >= kAoDepth && p <= kAoGtao; }
+                                              "rexao_depth", "rexao_main", "rexao_blur", "rexao_apply", "rexao_temporal", "rexao_gtao", "luz_rt2_trace", "luz_rt2_blur", "luz_rt2_bloom"};
+constexpr bool is_ao(int p) { return p >= kAoDepth && p <= kLuzBloom; }
 
 constexpr std::uint32_t kParamStride = 256;
 constexpr std::uint32_t kClutSlots = 2048;
@@ -189,8 +198,8 @@ std::vector<CommandInfo> g_command_info;
 // PS2_HITCH_LOG=<ms>: what the graphics chip was given between two pictures (commands and workgroups per kind, bytes of data), kept for the
 // last few pictures, so a slow hand-over can say what the chip was busy with (the Intel driver has no timestamp queries here).
 struct HitchWork {
-    std::uint32_t commands[16] = {};
-    std::uint64_t groups[16] = {};
+    std::uint32_t commands[kPipelines] = {};
+    std::uint64_t groups[kPipelines] = {};
     std::uint64_t arena_bytes = 0;
     std::uint32_t submits = 0;
 };
@@ -3116,10 +3125,10 @@ void submit(WGPUTextureView present_view = nullptr) {
     finish_tiles(true);  // the helper's lists go into the arena before it is measured, copied or uploaded
     place_shapes();
     if (g_bench.capturing) bench_capture();
-    if (g_profile_out && !present_view && g_timestamps && frame_count() >= g_profile_from && frame_count() < g_profile_to) {
+    if (g_profile_out && g_timestamps && frame_count() >= g_profile_from && frame_count() < g_profile_to) {
         write_blit();
         profile_submit();
-        return;
+        if (!present_view) return;  // else the picture is presented below, with no command left
     }
     ensure_capacity();
     const bool card_work = g_live && hw::live_pending();
@@ -3472,6 +3481,7 @@ double bench_time(const std::vector<BenchBuffers> &bufs, unsigned skip, unsigned
                 }
                 const std::uint32_t offset = c.param * kParamStride;
                 wgpuComputePassEncoderSetBindGroup(pass, 0, bufs[i].group, 1, &offset);
+                if (is_ao(c.pipeline)) wgpuComputePassEncoderSetBindGroup(pass, 1, rexao::group(), 0, nullptr);
                 wgpuComputePassEncoderDispatchWorkgroups(pass, c.x, c.y, 1);
             }
             wgpuComputePassEncoderEnd(pass);
@@ -3739,8 +3749,14 @@ void bench_run() {
         for (const BenchInfo &b : g_bench.subs[i].info)
             if (b.index < g_bench_glow[i].size() && b.prims && b.kinds[1] == b.prims && b.tiles >= 400) g_bench_glow[i][b.index] = 1;
     }
+    const unsigned light = (1u << kAoDepth) | (1u << kAoApply) | (1u << kLuzTrace) | (1u << kLuzBlur) | (1u << kLuzBloom);
     const Variant variants[] = {{"restore only", all, true},
                                 {"everything", 0, true},
+                                {"without the light", light, true},
+                                {"without the light's rays", 1u << kLuzTrace, true},
+                                {"without the light's blur", 1u << kLuzBlur, true},
+                                {"without the light's bloom", 1u << kLuzBloom, true},
+                                {"without the light's apply", 1u << kAoApply, true},
                                 {"without raster", 1u << kRaster, true},
                                 {"without decode", 1u << kDecode, true},
                                 {"without snapshot", 1u << kSnapshot, true},
@@ -4222,7 +4238,7 @@ static const char *g_dx12_compiler = nullptr;  // "DXC" or "FXC" once Direct3D 1
 static bool build_rexao_programs() {
     if (!rexao::built()) {
         WGPUComputePipeline programs[rexao::kPasses];
-        if (rexao::build(g_device, g_layout, g_scale, programs)) {
+        if (rexao::build(g_device, g_layout, g_scale, programs, g_luz_slots)) {
             for (int i = 0; i < rexao::kPasses; ++i) g_pipelines[kAoDepth + i] = programs[i];
         }
     }
@@ -4304,6 +4320,8 @@ static bool open_backend([[maybe_unused]] std::uint32_t backends, const char *na
     WGPULimits limits = WGPU_LIMITS_INIT;
     limits.maxStorageBufferBindingSize = supported.maxStorageBufferBindingSize;
     limits.maxBufferSize = supported.maxBufferSize;
+    g_luz_slots = supported.maxStorageBuffersPerShaderStage >= 9;  // LUZ-01: the light receiver binds a 9th storage buffer (the shadow map); asked for even with the light off, so F1 can turn it on
+    if (g_luz_slots) limits.maxStorageBuffersPerShaderStage = 9;
     WGPUDeviceDescriptor dd = WGPU_DEVICE_DESCRIPTOR_INIT;
     dd.requiredLimits = &limits;
     WGPUFeatureName features[2];
@@ -4606,17 +4624,19 @@ bool init(Mode m) {
         delete g_raster_mip_thread;
         g_raster_mip_thread = nullptr;
     }
-    for (int i = kAoDepth; i <= kAoGtao; ++i) {
+    for (int i = kAoDepth; i <= kLuzBloom; ++i) {
         if (g_pipelines[i]) wgpuComputePipelineRelease(g_pipelines[i]);
         g_pipelines[i] = nullptr;
     }
     rexao::release();
+    luzmap::release();
+    ::ps2::luz::set_renderer_ready(false);
 #ifndef __EMSCRIPTEN__
     // The bundled wgpu-native shares error scopes on the device. Prewarm before starting the mipmap worker.
     // REX-LIGHTING integration: warm up by itself when SSAO is already on at start (rex-settings.ini read by the host
     // before init_graphics, or REX_AO=1 without the window); with it off nothing changes. REX_AO_WARMUP=1|0 forces it.
     const std::string ao_warmup = os::env("REX_AO_WARMUP");
-    const bool warm_ao = ao_warmup.empty() ? ps2::rexao::get().mode != ps2::rexao::Mode::off : ao_warmup == "1";
+    const bool warm_ao = ao_warmup.empty() ? ps2::rexao::get().mode != ps2::rexao::Mode::off || luz::enabled() : ao_warmup == "1";  // (the light uses the same programs)
     if (warm_ao && !hw::enabled() && !g_bench.configured) {
         const auto start = std::chrono::steady_clock::now();
         const std::uint64_t pal_field_plane = 320ull * 128ull * g_scale * g_scale;
@@ -4674,7 +4694,7 @@ bool init(Mode m) {
 //      #18078 of frame 4119, #23399 of frame 5275), which comes after the 3D scene and before the HUD.
 // The HUD is drawn after both, so it is never darkened and its pixels never feed the depth. Off by default; off with the card
 // path (PS2_GPU_HW) and while a frame is captured for PS2_GPU_BENCH.
-static_assert(kPipelines <= 16, "HitchWork counts 16 kinds of command");
+static_assert(kPipelines <= 32, "PS2_GPU_SKIP keeps one bit per kind of command");
 namespace aohook {
 struct Scene {
     bool valid = false;
@@ -4717,8 +4737,10 @@ struct Pose {
     double r[9] = {}, t[3] = {}, eye[3] = {};
 };
 Pose g_pose;
+float g_pose_raw[luz::kPoseValues];  // LUZ-01: the same pose as read (R by columns, t, eye), the layout luz.hpp takes
 
 void set_pose(const float *p) {
+    std::memcpy(g_pose_raw, p, sizeof g_pose_raw);
     Pose n;
     for (int c = 0; c < 3; ++c)
         for (int r = 0; r < 3; ++r) n.r[3 * r + c] = p[3 * c + r];
@@ -4745,12 +4767,15 @@ void set_pose(const float *p) {
 }
 
 void set_camera(const float v[kCameraValues]) {
+    luz::latch();
     set_pose(v + 6);  // the projection below keeps its own rule: only its six values are compared
     const Camera c{v[0], v[1], v[2], v[3], v[4], v[5]};
     const bool stable = c == g_cam_seen;
     g_cam_seen = c;
     const bool ok = plausible(c);
-    if (ok && !stable) return;  // wait for a second vblank with the same values
+    // wait for a second vblank with the same values. Not for the rays: the game slides its far plane for seconds when Maximo goes from one
+    // part of a level to another, and with the old values the whole scene is rebuilt in the wrong place meanwhile
+    if (ok && !stable && !luz::rt2()) return;
     g_cam_ok = ok;
     if (ok) g_cam = c;
 }
@@ -4918,8 +4943,78 @@ void trace_flush() {
     if (t.ran) g_trace_cam = t.cam, g_trace_cam_any = true;
 }
 
-void run(const Scene &s) {
+// LUZ-01 task 4: the light is applied once a frame, by the frame's last scene trigger. A trigger cannot know whether another follows (the forest has
+// ~62: a Z clear after a sky layer of ~200 triangles, 60 reads of the depth as a texture, then the final Z clear), and a light pass already sent to the
+// GPU cannot be undone, so: (1) a trigger only builds the map and queues the pass when its number reaches the smallest count of the last 4 frames that
+// ran triggers (frames of one scene keep their structure; the early triggers, with a partial triangle list, do nothing); (2) a later trigger of the
+// same frame (the count grew) turns the pass of the earlier one into an empty dispatch while it is still in the unsent command list. The surviving
+// pass always reads the map of the list as it stands at that trigger, the complete one when it is the frame's last.
+struct LuzSlot {
+    bool live = false;
+    std::uint64_t frame = 0, serial = 0;
+    std::size_t index = 0, first = 0;  // first: LUZ-RT2's trace and filter passes before the apply (first == index without them)
+    std::uint32_t param = 0;
+} g_luz_slot;
+struct LuzFrameStats {
+    std::uint64_t frame = ~0ull, triggers = 0, passes = 0, revoked = 0, sent = 0, tris = 0;
+    std::uint32_t predicted = 0;
+    char seq[40] = {};  // the triggers in order (A Z read as a texture, B Z clear, C Z drawn as colour), first 39
+} g_luz_stats;
+char g_luz_kind = '?';  // the trigger being run (set by shape())
+std::uint32_t g_luz_history[4] = {};  // trigger counts of the last frames (0: none yet)
+std::uint64_t g_luz_locked_frame = ~0ull;  // the frame whose light pass was already sent: no second pass this frame
+
+void luz_stats_flush() {
+    const LuzFrameStats &t = g_luz_stats;
+    if (t.triggers) {
+        std::memmove(g_luz_history + 1, g_luz_history, sizeof g_luz_history - sizeof g_luz_history[0]);
+        g_luz_history[0] = static_cast<std::uint32_t>(t.triggers);
+    }
+    if (luz::debug_stats() && t.triggers)
+        std::fprintf(stderr, "[luz] light frame %llu: triggers %llu (%s) predicted %u, passes queued %llu, revoked %llu, already sent %llu, applied %lld, tris in the map %llu\n", static_cast<unsigned long long>(t.frame),
+                     static_cast<unsigned long long>(t.triggers), t.seq, t.predicted, static_cast<unsigned long long>(t.passes), static_cast<unsigned long long>(t.revoked), static_cast<unsigned long long>(t.sent),
+                     static_cast<long long>(t.passes) - static_cast<long long>(t.revoked), static_cast<unsigned long long>(t.tris));
+    g_luz_stats = LuzFrameStats{};
+}
+
+// One more scene trigger of the frame. Returns whether its light pass is due (rule 1); the earlier pass of the frame goes (rule 2).
+bool luz_trigger() {
+    if (g_luz_stats.frame != g_luz_frame) {
+        luz_stats_flush();
+        g_luz_stats.frame = g_luz_frame;
+        std::uint32_t least = ~0u;
+        for (std::uint32_t n : g_luz_history)
+            if (n) least = std::min(least, n);
+        g_luz_stats.predicted = least == ~0u ? 0u : least;
+    }
+    if (g_luz_stats.triggers < 39) g_luz_stats.seq[g_luz_stats.triggers] = g_luz_kind;
+    ++g_luz_stats.triggers;
+    if (luz::rt2() && luz::tris().empty()) return false;  // round 3: nothing drawn since the last layer ended: the earlier pass, if any, stays
+    if (g_luz_locked_frame == g_luz_frame) return false;  // (a pass of this frame already ran on the GPU: lighting again would shade twice)
+    const bool due = g_luz_stats.triggers >= g_luz_stats.predicted;
+    LuzSlot &l = g_luz_slot;
+    if (!due || !l.live || l.frame != g_luz_frame) return due;
+    l.live = false;
+    if (l.serial == g_serial && l.index < g_commands.size() && g_commands[l.index].pipeline == kAoApply && g_commands[l.index].param == l.param) {
+        for (std::size_t i = l.first; i <= l.index; ++i) g_commands[i].x = g_commands[i].y = 0;
+        ++g_luz_stats.revoked;
+    } else {
+        ++g_luz_stats.sent;
+        g_luz_locked_frame = g_luz_frame;  // the earlier pass stays (its map is the earlier one); this and the later triggers add nothing
+        return false;
+    }
+    return due;
+}
+void run(const Scene &s, bool ao_done) {
     const ::ps2::rexao::Settings &set = g_settings;
+    // normal mode of the light (REX_LUZ=1): the AO's own debug views and the luz debug views keep the picture as they draw it
+    const bool luz_normal = luz::enabled() && !luz::debug_any() && set.debug == ::ps2::rexao::Debug::none;
+    // the AO runs once a frame (its first trigger); with AO off, or after it ran, this trigger only serves the light
+    // LUZ-RT2: the light pass also does the occlusion (RT01) and the indirect light (GI04), so the AO pass of the F1 setting stays off
+    const bool rt2 = luz::rt2() && luz_normal && rexao::luz_bound();
+    const bool ao_on = !rt2 && !ao_done && (set.mode != ::ps2::rexao::Mode::off || set.debug != ::ps2::rexao::Debug::none || luz::debug_any());
+    const bool luz_due = luz_normal && luz_trigger();
+    if (!ao_on && !(luz_due && g_cam_ok && g_pose.ok && luz::frame_valid())) return;  // (no usable camera: the light stays off, the picture as drawn)
     const int w = s.x1 - s.x0 + 1, h = s.y1 - s.y0 + 1;
     if (w < 16 || h < 16 || w > 1024 || h > 1024) return;
     if (!build_rexao_programs()) return;
@@ -4941,7 +5036,9 @@ void run(const Scene &s) {
         s_temporal_logged = want_temporal;
         std::fprintf(stderr, "[rexao] 06c temporal %s at frame %llu\n", want_temporal ? "on" : "off", static_cast<unsigned long long>(frame_count()));
     }
-    if (want_temporal) {
+    if (rt2) {  // planes 0 depth, 8/9 direct light, 10/11 indirect, 12/13 occlusion (each with its filter scratch), 14 the rays' node visits, 15/16 the sun's shadow
+        if (!rexao::ensure(g_device, static_cast<std::uint64_t>(hw) * hh, 17)) return;
+    } else if (want_temporal) {
         if (!rexao::ensure(g_device, static_cast<std::uint64_t>(hw) * hh, 8)) return;
     } else if (!rexao::ensure(g_device, static_cast<std::uint64_t>(hw) * hh * (zdump || (spatial().flags & 4u) ? 2u : 1u))) {
         return;
@@ -4976,6 +5073,7 @@ void run(const Scene &s) {
     // REX-LIGHTING-05: the game camera's projection when it is valid (set_camera); REX_AO_PROJ=0 forces the fixed model.
     const bool proj = g_cam_ok && os::env("REX_AO_PROJ") != "0";
     log_camera(proj);
+    if (luz::debug_any() && !(proj && g_pose.ok)) return;  // LUZ-01: no valid camera, no world colours (the picture stays as drawn)
     const std::uint32_t rows = h <= 256 ? 2u : 1u;  // a field picture: each of its rows stands for two displayed lines
     // Calibration (REX-LIGHTING-01.md): K from the vertex fit, the rest are starting values for the visual test, all with overrides.
     const float k = proj ? g_cam.k : env_float("REX_AO_K", 1026525.0f);
@@ -4990,12 +5088,84 @@ void run(const Scene &s) {
     const float max_samples = 16.0f * static_cast<float>(g_scale);  // 32 pixels of the GS picture at most
     const float contrast = std::clamp(env_float("REX_AO_CONTRAST", 1.0f), 0.25f, 4.0f);
     const std::uint32_t taps = set.quality == ::ps2::rexao::Quality::low ? 8u : set.quality == ::ps2::rexao::Quality::high ? 16u : 12u;
+    // LUZ-01 task 3: the directional light's shadow map from this frame's own triangles (cleared every frame; no light, no pass)
+    luz::LightBox box{};
+    if (luz::enabled() && !luz::debug_world() && (luz_due || !luz_normal) && proj && g_pose.ok && luz::frame_valid() && g_lights.directional >= 0 && (rexao::luz_bound() || luz::debug_any())) {
+        const luz::Projection lp{g_cam.fx, g_cam.fy, g_cam.cx, g_cam.cy, g_cam.offset, g_cam.k};
+        float ldir[3] = {g_lights.light[g_lights.directional].dir[0], g_lights.light[g_lights.directional].dir[1], g_lights.light[g_lights.directional].dir[2]};
+        if (luz::debug_mapa()) {
+            static float last_dir[3] = {0, 0, 0};
+            if (std::memcmp(last_dir, ldir, sizeof ldir) != 0) {  // once per light direction (a new phase), never per frame
+                std::memcpy(last_dir, ldir, sizeof ldir);
+                const float *r = g_pose_raw;  // world up ~ -(view y axis) = -(R row 1): screen y grows downwards
+                std::fprintf(stderr, "[luz] light dir %.3f %.3f %.3f (frame %llu); view up (world) %.3f %.3f %.3f; dot(dir, up) %.3f\n", ldir[0], ldir[1], ldir[2], static_cast<unsigned long long>(frame_count()),
+                             -r[1], -r[4], -r[7], -(ldir[0] * r[1] + ldir[1] * r[4] + ldir[2] * r[7]));
+            }
+        }
+        if (luz::build_box(s.x0, s.y0, s.x1, s.y1, lp, g_pose_raw, ldir, luz::map_size(), box))
+        {
+            static std::uint64_t box_logs = 0;
+            if (luz::debug_mapa() && box_logs++ < 6) std::fprintf(stderr, "[luz] mapa frame %llu: %zu tris, texel %.4f u %.2f v %.2f w %.2f..%.2f\n", static_cast<unsigned long long>(frame_count()), luz::tris().size(), box.texel, box.umin, box.vmin, box.wmin, box.wmax);
+            post::drain();  // the last vblank's light pass (on the submit thread) reaches the queue before this map overwrites its buffers
+            if (luz::rt2()) {  // LUZ-RT2: the BVH for the rays in the map's buffer
+                static std::vector<std::uint32_t> bvh;
+                static double ms_sum = 0, ms_max = 0;
+                static int builds = 0;
+                static std::uint64_t logged = 0;
+                const auto t0 = std::chrono::steady_clock::now();
+                luz::CacheStats cst;
+                const std::vector<luz::Tri> &list = luz::rt2_list(s.x0, s.y0, s.x1, s.y1, lp, g_pose_raw, cst);
+                luz::rt2_probe(list, cst.current, s.x0, s.y0, s.x1, s.y1, lp, g_pose_raw, ldir, frame_count());
+                const luz::BvhStats st = luz::build_bvh(list.data(), list.size(), bvh);
+                static std::vector<std::uint32_t> lamp_bvh;  // the lamps' scenery: a second tree behind the first, its start in word 4
+                if (cst.lamp_changed || lamp_bvh.empty()) luz::build_bvh(luz::lamp_list().data(), luz::lamp_list().size(), lamp_bvh);
+                bvh[4] = static_cast<std::uint32_t>(bvh.size());
+                bvh.insert(bvh.end(), lamp_bvh.begin(), lamp_bvh.end());
+                const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+                if (luz::debug_stats())
+                    std::fprintf(stderr, "[luz-rt2] cache frame %llu: current %zu kept %zu lamps' %zu, %zu of %zu remembered (in view %zu expired %zu over %zu)%s%s, bvh %zu, %.3f ms\n", static_cast<unsigned long long>(frame_count()), cst.current, cst.kept, cst.lamp, cst.still, cst.level,
+                                 cst.in_view, cst.expired, cst.over, cst.cut ? " CUT" : "", cst.lamp_changed ? " NEW" : "", st.tris, ms);
+                luzmap::upload(g_device, g_queue, g_luz_frame, bvh.data(), bvh.size());
+                ms_sum += ms, ms_max = std::max(ms_max, ms), ++builds;
+                if (frame_count() >= logged + 120 || logged == 0 || frame_count() < logged) {
+                    logged = frame_count();
+                    std::fprintf(stderr, "[luz-rt2] frame %llu: bvh tris %zu nodes %zu depth %d, buffer %.2f MiB, cpu avg %.3f ms max %.3f ms (%d builds)\n",
+                                 static_cast<unsigned long long>(frame_count()), st.tris, st.nodes, st.depth, bvh.size() * 4 / 1048576.0, ms_sum / builds, ms_max, builds);
+                    ms_sum = ms_max = 0, builds = 0;
+                }
+            } else if (!luz::rt()) {
+                luzmap::render(g_device, g_queue, g_luz_frame, box, luz::map_size(), luz::tris().data(), luz::tris().size(), rexao::buffer());
+            } else {  // LUZ-RT: the grid for the rays instead of the map
+                static std::vector<std::uint32_t> grid;
+                static double ms_sum = 0, ms_max = 0;
+                static int builds = 0;
+                static std::uint64_t logged = 0;
+                const auto t0 = std::chrono::steady_clock::now();
+                const luz::RtStats st = luz::build_rt_grid(luz::tris().data(), luz::tris().size(), box, luz::rt_grid(), grid);
+                const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+                luzmap::upload(g_device, g_queue, g_luz_frame, grid.data(), grid.size());
+                ms_sum += ms, ms_max = std::max(ms_max, ms), ++builds;
+                if (frame_count() >= logged + 120 || logged == 0 || frame_count() < logged) {
+                    logged = frame_count();
+                    std::fprintf(stderr, "[luz-rt] frame %llu: grid %d over %.0f x %.0f, tris %zu, refs %zu, max/subcell %zu, subcells over %zu: %zu, buffer %.2f MiB, cpu avg %.3f ms max %.3f ms (%d builds)\n",
+                                 static_cast<unsigned long long>(frame_count()), st.n, st.extent_u, st.extent_v, st.tris, st.refs, st.max_cell, luz::kRtCellCap, st.over, grid.size() * 4 / 1048576.0, ms_sum / builds, ms_max, builds);
+                    ms_sum = ms_max = 0, builds = 0;
+                }
+            }
+            rexao::bind_luz_map(g_device, luzmap::map_buffer(), luzmap::map_bytes());
+        }
+    }
     std::uint32_t debug = static_cast<std::uint32_t>(set.debug);
     // REX-LIGHTING-05 defaults: normals from the side that best continues its own slope (2, from 4x up) and a 10 degree angle bias. The
     // investigation switches stay as overrides (REX_AO_NORMALS 0 = the 04 plane test, REX_AO_ANGLE_BIAS 0 = none, ...).
     const std::string view5 = os::env("REX_AO_V5_VIEW");
     if (view5 == "rawz") debug = 3u;
     else if (view5 == "normal") debug = 4u;
+    if (luz::debug_mapa()) {
+        if (!luzmap::valid_this_frame(g_luz_frame)) return;  // no map built this frame: the picture stays as drawn (never the last frame's map)
+        debug = 7u;  // LUZ-01 REX_LUZ_DEBUG=mapa: the shadow depth map in the scene's bottom left corner (rexao_apply)
+    }
+    if (luz::debug_world()) debug = 6u;  // LUZ-01 REX_LUZ_DEBUG=world: every scene pixel painted by its world position (rexao_apply)
     std::uint32_t flags5 = static_cast<std::uint32_t>(std::clamp(env_float("REX_AO_V5_FLAGS", 0.0f), 0.0f, 3.0f));
     // GTAO: bit 3 selects the estimator (rexao_gtao), bit 4 turns its per-frame rotation on (only when the temporal filter accumulates it)
     const bool gtao = set.mode == ::ps2::rexao::Mode::gtao;
@@ -5036,14 +5206,31 @@ void run(const Scene &s) {
     const std::uint32_t across = record(0), down = record(1);
     const std::uint32_t gx = (hw + 7) / 8, gy = (hh + 7) / 8;
     const std::uint32_t fx = (static_cast<std::uint32_t>(w) * g_scale + 7) / 8, fy = (static_cast<std::uint32_t>(h) * g_scale + 7) / 8;
-    if (debug != 1u && debug != 3u) {  // the depth and raw Z views need only the last pass
-        g_commands.push_back({kAoDepth, gx, gy, across});
-        g_commands.push_back({gtao ? kAoGtao : kAoMain, gx, gy, across});
-        int rounds = debug == 4u ? 0 : set.quality == ::ps2::rexao::Quality::high ? 2 : 1;  // the normal view is not filtered
-        if (debug != 4u && sp.rounds > 0) rounds = sp.rounds;  // REX-LIGHTING-08 REX_AO_BLUR_ROUNDS
-        for (int r = 0; r < rounds; ++r) {
-            g_commands.push_back({kAoBlur, gx, gy, across});
-            g_commands.push_back({kAoBlur, gx, gy, down});
+    // LUZ-01 task 4: the light pass runs when the camera and (if the level has a directional light) this frame's shadow map are good; no light at all, no pass
+    luz::MapLight points[32];
+    int point_count = luz_normal ? luz::pick_points(g_lights, points) : 0;
+    if (rt2) {  // LUZ-RT2: every lamp of the level (round 3): which lamps light a place must not depend on where the camera is
+        luz::MapLights all = g_lights;
+        point_count = 0;
+        for (int i = 0; i < all.count && i < 32; ++i) {
+            luz::MapLight one[luz::kMaxPointLights];
+            luz::MapLights single{1, {all.light[i]}, -1};
+            if (luz::pick_points(single, one) == 1) points[point_count++] = all.light[i];  // (pick_points' validity checks)
+        }
+    }
+    const bool luz_sun = g_lights.directional >= 0;
+    const bool luz_go = luz_due && rexao::luz_bound() && debug == 0u && proj && g_pose.ok && luz::frame_valid() && (luz_sun || point_count > 0) &&
+                        (!luz_sun || (luz::tris().size() > 0 && luzmap::valid_this_frame(g_luz_frame)));
+    if (ao_on ? (debug != 1u && debug != 3u && debug != 6u && debug != 7u) : luz_go) {  // the depth, raw Z, world and map views need only the last pass
+        g_commands.push_back({kAoDepth, gx, gy, across});  // (the light pass reads its normals from this plane too)
+        if (ao_on) {
+            g_commands.push_back({gtao ? kAoGtao : kAoMain, gx, gy, across});
+            int rounds = debug == 4u ? 0 : set.quality == ::ps2::rexao::Quality::high ? 2 : 1;  // the normal view is not filtered
+            if (debug != 4u && sp.rounds > 0) rounds = sp.rounds;  // REX-LIGHTING-08 REX_AO_BLUR_ROUNDS
+            for (int r = 0; r < rounds; ++r) {
+                g_commands.push_back({kAoBlur, gx, gy, across});
+                g_commands.push_back({kAoBlur, gx, gy, down});
+            }
         }
     }
     // REX-LIGHTING-10 ReX Temporal: after the last filter pass, before the apply; the apply then reads the AO from plane 2.
@@ -5057,8 +5244,26 @@ void run(const Scene &s) {
     const bool odd_phase = phase_mode == "invert" ? !odd_frame : odd_frame;
     const float phase = rows == 2u && odd_phase && phase_mode != "none" ? 0.5f : 0.0f;
     std::uint32_t apply_param = across;
+    if (debug == 6u) {
+        // LUZ-01: the pose (R by columns) at 40-48, the eye at 49-51, the XYOFFSET in pixels at 52/53, the colour period at 54, fy (picture rows) at 62
+        std::array<std::uint32_t, kParamStride / 4> rec = g_param_records[across];
+        const auto off = luz::scene_offset();
+        for (int i = 0; i < 9; ++i) rec[40 + i] = fbits(g_pose_raw[i]);
+        for (int i = 0; i < 3; ++i) rec[49 + i] = fbits(g_pose_raw[12 + i]);
+        rec[52] = fbits(off[0]), rec[53] = fbits(off[1]);
+        rec[54] = fbits(luz::debug_period());
+        rec[62] = fbits(g_cam.fy);
+        g_param_records.push_back(rec);
+        apply_param = static_cast<std::uint32_t>(g_param_records.size() - 1);
+        static std::uint64_t logged_frame = ~0ull;  // several triggers can run in a frame; one line each
+        if (logged_frame != frame_count())
+        logged_frame = frame_count(), std::fprintf(stderr, "[luz] world frame %llu: eye %.3f %.3f %.3f R(cols) %.5f %.5f %.5f %.5f %.5f %.5f %.5f %.5f %.5f fx %g fy %g offset %g K %g xyoffset %g %g tris %zu\n",
+                     static_cast<unsigned long long>(frame_count()), g_pose_raw[12], g_pose_raw[13], g_pose_raw[14], g_pose_raw[0], g_pose_raw[1], g_pose_raw[2],
+                     g_pose_raw[3], g_pose_raw[4], g_pose_raw[5], g_pose_raw[6], g_pose_raw[7], g_pose_raw[8], g_cam.fx, g_cam.fy, g_cam.offset, g_cam.k, off[0], off[1],
+                     luz::tris().size());
+    }
     const char *discard = "-";
-    const bool run_temporal = want_temporal && (debug == 0u || debug == 2u);  // 2: AO Debug shows the blended AO (measures it without textures)
+    const bool run_temporal = ao_on && want_temporal && (debug == 0u || debug == 2u);  // 2: AO Debug shows the blended AO (measures it without textures)
     if (run_temporal) {
         const Temporal &tp = temporal();
         TemporalPrev &pv = g_tprev;
@@ -5119,7 +5324,118 @@ void run(const Scene &s) {
         pv.generation = rexao::generation();
         g_tping = write;
     }
-    g_commands.push_back({kAoApply, fx, fy, apply_param});
+    if (ao_on) g_commands.push_back({kAoApply, fx, fy, apply_param});
+    if (luz_go) {
+        // the light block (luz.wgsl/rexao.wgsl luz_p): the box axes, the ambient/sun calibration, the point lights
+        float blk[384] = {};
+        if (luz_sun) {
+            for (int i = 0; i < 3; ++i) blk[i] = box.right[i], blk[4 + i] = box.up[i], blk[8 + i] = box.fwd[i];
+            blk[3] = box.umin, blk[7] = box.vmin, blk[11] = box.wmin;
+            blk[12] = box.texel, blk[13] = box.wmax, blk[14] = static_cast<float>(luz::map_size()), blk[15] = 1.0f;
+        }
+        // Calibration: the sun term is a ratio that is 1 where nothing shadows (the game already lights its scene), so the mean only moves by the points
+        blk[16] = std::clamp(env_float("REX_LUZ_AMBIENT", 0.55f), 0.01f, 4.0f), blk[17] = std::clamp(env_float("REX_LUZ_SUN", 0.45f), 0.0f, 4.0f);
+        blk[18] = std::clamp(env_float("REX_LUZ_POINT", 0.6f), 0.0f, 4.0f), blk[19] = static_cast<float>(point_count);
+        blk[20] = luz::kShadowFar;
+        if (luz::rt()) blk[21] = 1.0f, blk[22] = std::clamp(env_float("REX_LUZ_RT_BIAS", 0.1f), 0.0f, 10.0f);  // LUZ-RT: rays, their offset
+        if (rt2) {  // LUZ-RT2 block (rexao.wgsl luz_rt2_*): v[5].w on; v[20] RT01 strength, intensity, radius, lamp size; v[21] sun cone (tan), ray offset, lamp clearance, shadowed lamps; v[22] GI on, rays per light, least lamp light worth rays, step
+            blk[23] = 1.0f;
+            blk[80] = std::clamp(env_float("REX_LUZ_RT2_AO", 0.9f), 0.0f, 2.0f), blk[81] = std::clamp(env_float("REX_LUZ_RT2_INTENSITY", 1.0f), 0.0f, 2.0f);
+            blk[82] = std::clamp(env_float("REX_LUZ_RT2_RADIUS", 1.0f), 0.1f, 8.0f), blk[83] = std::clamp(env_float("REX_LUZ_RT2_LAMP", 0.35f), 0.0f, 4.0f);
+            blk[84] = std::tan(std::clamp(env_float("REX_LUZ_RT2_SUN_DEG", 1.5f), 0.0f, 20.0f) * 3.14159265f / 180.0f);
+            blk[85] = std::clamp(env_float("REX_LUZ_RT2_BIAS", 0.08f), 0.0f, 2.0f), blk[86] = std::clamp(env_float("REX_LUZ_RT2_CLEAR", 0.6f), 0.0f, 4.0f);
+            blk[87] = std::clamp(env_float("REX_LUZ_RT2_LAMPS", 3.0f), 0.0f, 7.0f);
+            blk[88] = os::env("REX_LUZ_RT2_GI") == "0" ? 0.0f : 1.0f, blk[89] = std::clamp(env_float("REX_LUZ_RT2_RAYS", 1.0f), 1.0f, 4.0f);
+            blk[90] = std::clamp(env_float("REX_LUZ_RT2_MIN", 0.02f), 0.0f, 1.0f);
+            blk[91] = env_float("REX_LUZ_RT2_STEP", 2.0f) >= 1.5f ? 2.0f : 1.0f;  // 2: the direct light traced on a quarter of the half-resolution cells
+            blk[95] = std::clamp(env_float("REX_LUZ_RT2_DOM", 1.0f), 0.0f, 1.0f);  // v[23].w: how far a dominant lamp lifts the sun's shadow (0: both shadows)
+            const ::ps2::luz::Settings look = ::ps2::luz::get();  // v[24] the picture's finish: bloom strength, least brightness that blooms, colour grading strength
+            blk[96] = std::clamp(env_float("REX_LUZ_BLOOM", look.bloom ? 1.2f : 0.0f), 0.0f, 2.0f), blk[97] = std::clamp(env_float("REX_LUZ_BLOOM_MIN", 0.4f), 0.0f, 0.95f);
+            blk[99] = env_float("REX_LUZ_RT2_AO_STEP", 2.0f);  // v[24].w: 2 = occlusion and bounced light in every other cell, 1 = in all
+            blk[98] = std::clamp(env_float("REX_LUZ_GRADE", look.grade ? 0.6f : 0.0f), 0.0f, 1.0f);
+            if (luz_sun)  // v[23] the sun's colour
+                for (int k = 0; k < 3; ++k) blk[92 + k] = std::isfinite(g_lights.light[g_lights.directional].rgb[k]) ? g_lights.light[g_lights.directional].rgb[k] : 0.0f;
+        }
+        for (int i = 0; i < point_count; ++i) {
+            float *lamp = blk + (rt2 ? 128 : 24) + 8 * i;  // v[32..95] with the rays, v[6..19] without
+            for (int k = 0; k < 3; ++k) lamp[k] = points[i].pos[k], lamp[4 + k] = points[i].rgb[k];
+            lamp[3] = points[i].radius;
+        }
+        if (luz::debug_stats()) {  // are the point lights in range of anything the frame draws? (triangles with a vertex inside the radius)
+            static int point_logs = 0;
+            if (point_logs++ < 3) {
+                std::fprintf(stderr, "[luz] points frame %llu: %zu lights, %d kept (7 at most)\n", static_cast<unsigned long long>(frame_count()), static_cast<std::size_t>(g_lights.count), point_count);
+                for (int i = 0; i < point_count; ++i) {
+                    std::size_t near_tris = 0;
+                    const auto &p = points[i];
+                    for (const luz::Tri &t : luz::tris()) {
+                        bool in = false;
+                        for (int v = 0; v < 3 && !in; ++v) {
+                            const float dx = t.p[v][0] - p.pos[0], dy = t.p[v][1] - p.pos[1], dz = t.p[v][2] - p.pos[2];
+                            in = dx * dx + dy * dy + dz * dz < p.radius * p.radius;
+                        }
+                        near_tris += in;
+                    }
+                    const float ex = g_pose_raw[12] - p.pos[0], ey = g_pose_raw[13] - p.pos[1], ez = g_pose_raw[14] - p.pos[2];
+                    std::fprintf(stderr, "[luz]   point %d: pos %.1f %.1f %.1f radius %.1f rgb %.3f %.3f %.3f, eye distance %.1f, triangles of the frame in range %zu\n", i, p.pos[0], p.pos[1], p.pos[2], p.radius, p.rgb[0], p.rgb[1], p.rgb[2],
+                                 std::sqrt(ex * ex + ey * ey + ez * ez), near_tris);
+                }
+            }
+        }
+        post::drain();  // same, for the light block
+        rexao::write_luz_params(g_queue, blk);
+        // the record: the AO's, with debug 8 and the pose (as the world view has it)
+        std::array<std::uint32_t, kParamStride / 4> rec = g_param_records[across];
+        rec[12] = 8u;
+        const auto off = luz::scene_offset();
+        for (int i = 0; i < 9; ++i) rec[40 + i] = fbits(g_pose_raw[i]);
+        for (int i = 0; i < 3; ++i) rec[49 + i] = fbits(g_pose_raw[12 + i]);
+        rec[52] = fbits(off[0]), rec[53] = fbits(off[1]);
+        rec[62] = fbits(g_cam.fy);
+        g_param_records.push_back(rec);
+        const std::uint32_t light_param = static_cast<std::uint32_t>(g_param_records.size() - 1);
+        const std::size_t first = g_commands.size();
+        if (rt2) {  // LUZ-RT2: rays and indirect light at half resolution, the filter (across, down) twice, then the apply (luz_apply -> luz_rt2_apply)
+            static std::uint64_t stat_frame = 0;
+            if (os::env("REX_LUZ_RT2_STATS") == "1" && frame_count() >= stat_frame + 120) {  // the last pass's plane 14 (node visits of its worst ray, -1 = over the cap)
+                stat_frame = frame_count();
+                std::vector<float> v(static_cast<std::size_t>(hw) * hh);
+                read_back(rexao::buffer(), v.size() * 4, v.data(), 14ull * hw * hh * 4);
+                std::size_t over = 0, traced = 0;
+                double sum = 0, top = 0;
+                for (float x : v) {
+                    if (x < 0) ++over;
+                    else if (x > 0) ++traced, sum += x, top = std::max<double>(top, x);
+                }
+                std::fprintf(stderr, "[luz-rt2] stats frame %llu: cells %zu, with rays %zu, over the cap %zu, worst ray visits avg %.1f max %.0f\n",
+                             static_cast<unsigned long long>(frame_count()), v.size(), traced, over, traced ? sum / traced : 0.0, top);
+            }
+            std::array<std::uint32_t, kParamStride / 4> down_rec = g_param_records[light_param];
+            down_rec[13] = 1u;
+            g_param_records.push_back(down_rec);
+            const std::uint32_t light_down = static_cast<std::uint32_t>(g_param_records.size() - 1);
+            for (std::uint32_t wide = 2; wide < 4; ++wide) down_rec[13] = wide, g_param_records.push_back(down_rec);
+            g_commands.push_back({kLuzTrace, blk[99] > 1.5f ? ((hw + 1) / 2 + 7) / 8 : gx, gy, light_param});
+            if (blk[91] > 1.5f) {  // the direct light on the even cells, one thread each (after the pass above marked them all unknown)
+                std::array<std::uint32_t, kParamStride / 4> coarse = down_rec;
+                coarse[13] = 2u;
+                g_param_records.push_back(coarse);
+                g_commands.push_back({kLuzTrace, ((hw + 1) / 2 + 7) / 8, ((hh + 1) / 2 + 7) / 8, static_cast<std::uint32_t>(g_param_records.size() - 1)});
+            }
+            for (const std::uint32_t param : {light_param, light_down, light_down + 1, light_down + 2}) g_commands.push_back({kLuzBlur, gx, gy, param});
+            for (std::uint32_t pass = 0; blk[96] > 0.0f && pass < 3; ++pass) {
+                std::array<std::uint32_t, kParamStride / 4> bloom_rec = down_rec;
+                bloom_rec[13] = pass;
+                g_param_records.push_back(bloom_rec);
+                g_commands.push_back({kLuzBloom, ((hw + 3) / 4 + 7) / 8, ((hh + 3) / 4 + 7) / 8, static_cast<std::uint32_t>(g_param_records.size() - 1)});
+            }
+        }
+        g_commands.push_back({kAoApply, fx, fy, light_param});
+        g_luz_slot = {true, g_luz_frame, g_serial, g_commands.size() - 1, first, light_param};
+        ++g_luz_stats.passes;
+        g_luz_stats.tris = luz::tris().size();
+    }
+    if (!ao_on) return;
     if (!g_logged) {
         g_logged = true;
         std::fprintf(stderr, "[rexao] first frame %llu: fbp %u fbw %u psm %02X zbp %u psm %02X picture %d,%d %dx%d scale %u, %u taps, radius %.3f, intensity %.2f, debug %u\n",
@@ -5147,6 +5463,13 @@ void run(const Scene &s) {
     g_trace.hw = hw, g_trace.hh = hh;
 }
 
+// LUZ-01: the shape's triangle, in world space, to the frame's list (luz.hpp). Only with REX_LUZ=1 / REX_LUZ_DEBUG, same guards as shape().
+void luz_collect(const State &st, const Vertex *v, int count) {
+    if (!luz::enabled() || g_live || hw::enabled()) return;
+    const luz::Projection p{g_cam.fx, g_cam.fy, g_cam.cx, g_cam.cy, g_cam.offset, g_cam.k};
+    luz::collect(st, v, count, g_luz_frame, g_cam_ok && g_pose.ok, p, g_pose_raw);
+}
+
 // Called by draw() for every shape, before it joins a batch. Cheap when the effect is off: one comparison per shape after the
 // first of each frame.
 void shape(const std::uint32_t *setup, std::uint32_t flags, std::uint32_t prim, int minx, int miny, int maxx, int maxy) {
@@ -5160,13 +5483,19 @@ void shape(const std::uint32_t *setup, std::uint32_t flags, std::uint32_t prim, 
             if (g_settings.mode != ::ps2::rexao::Mode::off || g_settings.debug != ::ps2::rexao::Debug::none) g_trace.frame = g_frame;
         }
     }
-    if (g_settings.mode == ::ps2::rexao::Mode::off && g_settings.debug == ::ps2::rexao::Debug::none) return;
-    if (g_live || g_bench.capturing || hw::enabled()) return;
+    if (g_settings.mode == ::ps2::rexao::Mode::off && g_settings.debug == ::ps2::rexao::Debug::none && !luz::enabled()) return;  // (LUZ-01: the light needs the scene's triggers too)
+    if (g_live || hw::enabled()) return;
     const bool zte = flags & 512u, zmsk = flags & 32u, ate = flags & 64u, tme = flags & 2u;
     const std::uint32_t ztst = (setup[7] >> 8) & 3u, atst = setup[7] & 7u, afail = (setup[7] >> 4) & 3u;
     const std::uint32_t fbp = setup[1], fpsm = setup[3], zbp = setup[5], zpsm = setup[6];
     Scene &sc = g_scene;
+    // LUZ-01: with the light on, every scene trigger of the frame runs (the AO still only the first); luz_revoke keeps the last one's light pass
+    const bool multi = luz::debug_any() || luz::enabled();
     const auto trace_trigger = [&](char which) {
+        static int luz_logs = 0, stats_logs = 0;
+        g_luz_kind = which;
+        if (luz::debug_stats() && stats_logs++ < 6) std::fprintf(stderr, "[luz] stats trigger %c frame %llu tris %zu applied %d box %d,%d-%d,%d draw: fbp %u zbp %u tme %d tbp %u\n", which, static_cast<unsigned long long>(frame_count()), luz::tris().size(), g_applied ? 1 : 0, sc.x0, sc.y0, sc.x1, sc.y1, fbp, zbp, tme, setup[12]);
+        if (luz::debug_any() && luz_logs++ < 12) std::fprintf(stderr, "[luz] trigger %c frame %llu fbp %u zbp %u box %d,%d-%d,%d draw: fbp %u zbp %u tme %d tbp %u\n", which, static_cast<unsigned long long>(frame_count()), sc.fbp, sc.zbp, sc.x0, sc.y0, sc.x1, sc.y1, fbp, zbp, tme, setup[12]);
         if (!trace_on() || g_trace.trigger != '-') return;
         g_trace.trigger = which;
         g_trace.fbp = sc.fbp, g_trace.zbp = sc.zbp;
@@ -5178,13 +5507,15 @@ void shape(const std::uint32_t *setup, std::uint32_t flags, std::uint32_t prim, 
         const long long area = static_cast<long long>(maxx - minx + 1) * (maxy - miny + 1);
         const long long scene = static_cast<long long>(sc.x1 - sc.x0 + 1) * (sc.y1 - sc.y0 + 1);
         if (area * 10 >= scene * 9) {
-            if (!g_applied) trace_trigger('B'), run(sc);
+            // (LUZ-01 world view: this scene has two layers, a background and, after a Z clear, the foreground; every trigger paints, the last one wins)
+            if (!g_applied || multi) trace_trigger('B'), run(sc, g_applied && !luz::debug_any());
+            if (luz::rt2()) luz::background_done(true);
             g_applied = true;
             sc.valid = false;
             return;
         }
     }
-    if (g_applied) {
+    if (g_applied && !multi) {
         // REX-LIGHTING-08 trace: 3D triangles drawn into the effect's Z after it ran (not occluded by it)
         if (trace_on() && zte && ztst >= 2 && prim >= 3 && prim <= 5 && zbp == g_trace.zbp && g_trace.trigger != '-') {
             if (!zmsk) {
@@ -5198,9 +5529,9 @@ void shape(const std::uint32_t *setup, std::uint32_t flags, std::uint32_t prim, 
         return;
     }
     // A: the scene's depth is about to be read as a texture or overwritten as colour
-    if (sc.valid && ((tme && setup[12] == sc.zbp) || (fbp == sc.zbp && fpsm < 0x30u))) {
+    if (sc.valid && !luz::debug_any() && ((tme && setup[12] == sc.zbp) || (fbp == sc.zbp && fpsm < 0x30u))) {  // (LUZ-01 world view: only the Z clears paint; dozens of A triggers a frame hang the GPU)
         trace_trigger(tme && setup[12] == sc.zbp ? 'A' : 'C');
-        run(sc);
+        run(sc, g_applied);
         g_applied = true;
         return;
     }
@@ -5328,8 +5659,15 @@ void draw(const State &st, const Vertex *v, int count) {
     miny = std::max(miny, 0);
     maxx = std::min(maxx, 2047);
     maxy = std::min(maxy, 2047);
-    if (minx > maxx || miny > maxy) return;
+    if (minx > maxx || miny > maxy) {
+        if (prim >= 3 && prim <= 5) {  // wholly outside the scissor: LUZ-RT2 still wants it as a caster off the screen (luz.hpp, round 2)
+            luz::note_offscreen(st);
+            if (luz::collect_offscreen()) aohook::luz_collect(st, v, count);
+        }
+        return;
+    }
     aohook::shape(setup, flags, prim, minx, miny, maxx, maxy);  // ReX Lighting: may queue the occlusion passes before this shape
+    aohook::luz_collect(st, v, count);
     if (stat::g_on) stat::shape(st, attr, v, count, flags, minx, miny, maxx, maxy, cache.tex.lo, cache.tex.hi);
     if (g_batch_log_frame > 1 && frame_count() == g_batch_log_frame) {  // PS2_BATCH_LOG=<frame>: every shape of that frame, for working out how the batches could be cut differently offline
         int r[4] = {0, 0, 0, 0};
@@ -5621,6 +5959,15 @@ void load_clut(std::uint64_t tex0, std::uint64_t texclut) {
 void texflush() { ++g_texflushes; }
 
 void camera(const float values[kCameraValues]) { aohook::set_camera(values); }
+
+void lights(const luz::MapLights &l) {
+    ++g_luz_frame;
+    if (std::memcmp(&g_lights, &l, sizeof l) != 0) luz::new_level(l);  // (they only change with the level)
+    g_lights = l;
+    // LUZ-01: the game's own shadow is only skipped when this vblank's values let the dynamic one be drawn (runs right after camera()).
+    // Here and not at init: only a device that is really drawing gets vblanks.
+    ::ps2::luz::set_renderer_ready(g_luz_slots && !hw::enabled() && l.directional >= 0 && aohook::g_cam_ok && aohook::g_pose.ok);
+}
 
 void flush() {
     if (g_mode == Mode::off) return;

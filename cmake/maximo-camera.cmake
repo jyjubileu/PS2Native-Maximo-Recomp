@@ -3,7 +3,8 @@
 # CameraCutManager::StartCutCamera (0x0017C700), in private copies of the generated units. The hook does nothing unless the modern camera
 # is on (host/maximo_camera.cpp). It calls no guest code, so the sites need not be entries. The units are looked up by label in PS2_UNITS,
 # so a unit that another maximo-*.cmake already replaced is chained on its copy.
-set(maximo_camera_sites 00178D0C 00177BF8 0017831C 00178D4C 001793C0 00179600 0017C700)
+# 0x001D9E08 (PShadowBuffer::Render) is not a camera site: LUZ-01 jumps over the player's round shadow to 0x001D9E24 there.
+set(maximo_camera_sites 00178D0C 00177BF8 0017831C 00178D4C 001793C0 00179600 0017C700 001D9E08 00132070 001320FC 00132120 00132278 0019CAD0 0019C8D0)
 
 foreach(site IN LISTS maximo_camera_sites)
     set(maximo_camera_unit "")
@@ -24,7 +25,20 @@ foreach(site IN LISTS maximo_camera_sites)
     if(at EQUAL -1 OR NOT at EQUAL last)
         message(FATAL_ERROR "Unexpected generated code: no single label L_${site} for the modern camera")
     endif()
-    string(REPLACE "\nL_${site}:\n" "\nL_${site}:\n    maximo::camera::hook(c, depth, 0x${site}u);\n"
+    set(maximo_camera_call "maximo::camera::hook(c, depth, 0x${site}u);")
+    if(site STREQUAL "001D9E08")
+        if(NOT maximo_camera_source MATCHES "\nL_001D9E24:\n")
+            message(FATAL_ERROR "Unexpected generated code: no label L_001D9E24 next to L_001D9E08")
+        endif()
+        set(maximo_camera_call "if (maximo::camera::skip_player_shadow(c.r[4].w[0])) goto L_001D9E24;")
+    endif()
+    if(site MATCHES "^00132|^0019C8D0")  # MaxEngine::RenderWorld and RenderSkybox, start and end, and where the world is drawn: LUZ-RT2 notes what they wrote in the display list
+        set(maximo_camera_call "maximo::camera::note_layer(0x${site}u, c.r[4].w[0]);")
+    endif()
+    if(site STREQUAL "0019CAD0")  # PWorld::Render in a cut scene: view at sp+32, projection at sp+96
+        set(maximo_camera_call "maximo::camera::note_cut_camera(c.r[29].w[0]);")
+    endif()
+    string(REPLACE "\nL_${site}:\n" "\nL_${site}:\n    ${maximo_camera_call}\n"
         maximo_camera_source "${maximo_camera_source}")
     get_filename_component(maximo_camera_name "${maximo_camera_unit}" NAME)
     set(maximo_camera_generated "${CMAKE_CURRENT_BINARY_DIR}/maximo-camera/${maximo_camera_name}")
