@@ -26,8 +26,8 @@
 		<div class="cena-brilho"/>
 		<div class="cena-lua"/>
 		<div class="cena-inimigos-caixa"><div class="cena-inimigos"/><div class="cena-inimigos-topo"/></div>
-		<img class="cena-duo" src="../ui/assets/maximo_e_companheira.png"/>
-		<img class="cena-logo" src="../ui/assets/logo_maximo_rex_vs_army_of_zin.png"/>
+		<img class="cena-duo" src="../../imagens/esquerda.png"/>
+		<img class="cena-logo" src="../../imagens/centro.png"/>
 		<div class="cena-chao"/>
 	</div>
 

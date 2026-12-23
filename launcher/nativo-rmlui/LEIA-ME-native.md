@@ -1,7 +1,7 @@
-# Maximo ReX Launcher: ReX Native (v0.7.0, experimental)
+# Maximo ReX Launcher: ReX Native (v0.8.0, experimental)
 
 Launcher do Maximo ReX com o visual aprovado (kit V1 da Duda). Instala o jogo a partir da **sua** ISO PAL
-(SLES_517.59): a fonte do runtime 0.7.0 (tag `maximo-rex-0.7.0`, commit `db2b7c9`) é compilada nesta máquina. A distribuição não contém a ISO, arquivos extraídos do disco
+(SLES_517.59): a fonte do runtime 0.8.0 (tag `maximo-rex-0.8.0`, commit `24f4f90`) é compilada nesta máquina. A distribuição não contém a ISO, arquivos extraídos do disco
 nem gravações de memória do jogo.
 
 ## Requisitos
@@ -11,14 +11,11 @@ Windows 10/11 64 bits com placa de vídeo com OpenGL 3.3 (qualquer uma dos últi
 SDK. Não usa o WebView2 nem servidor HTTP: a janela é desenhada pelo próprio
 launcher (C++, SDL3, RmlUi), que conversa com o backend em Python por pipes privados.
 
-**Duas variantes da mesma versão:**
-- **Completa:** traz o compilador (llvm-mingw) e o CMake na pasta `ferramentas\` e funciona offline.
-- **Leve:** ~145 MB. Na primeira instalação, baixa o llvm-mingw 20260908 e o CMake 4.4.4 das páginas oficiais no GitHub
-  (~234 MiB, mais ~890 MB descompactados). Cada arquivo é conferido pelo tamanho e pelo SHA-256 antes de ser extraído.
-  O download pode ser cancelado e retomado. Depois disso, o launcher não precisa mais de internet. Sem internet, use a
-  variante completa.
-  As ferramentas ficam em `ferramentas\` e não podem ser apagadas, porque o jogo usa o clang para compilar código na primeira
-  vez que precisa dele.
+**Internet na primeira instalação:** o launcher baixa o llvm-mingw 20260908 e o CMake 4.4.4 das páginas oficiais no GitHub
+(~234 MiB, mais ~890 MB descompactados). Cada arquivo é conferido pelo tamanho e pelo SHA-256 antes de ser extraído.
+O download pode ser cancelado e retomado. Depois disso, o launcher não precisa mais de internet.
+As ferramentas ficam em `ferramentas\` e não podem ser apagadas, porque o jogo usa o clang para compilar código na primeira
+vez que precisa dele.
 
 ## Como abrir
 
@@ -40,6 +37,11 @@ Esc) e mouse funcionam ao mesmo tempo.
 Ponha as suas músicas na pasta `Musica`, ao lado do `MaximoReX-Native.exe`: mp3, m4a, wma, flac ou wav. O launcher toca
 todas em ordem alfabética e recomeça; não precisa reabrir. O botão **Música**, no rodapé, liga e desliga (com a pasta vazia,
 ele abre a pasta). A música para com o jogo aberto ou a janela minimizada. O launcher não vem com nenhuma música.
+
+## Artes da tela inicial
+
+Troque os PNGs da pasta `imagens`, ao lado do `MaximoReX-Native.exe`, por outros com o mesmo nome e reabra o launcher (ou
+aperte F5). Os tamanhos estão no `LEIA-ME.txt` da pasta. Guarde uma cópia dos originais.
 
 ## Instalar
 
@@ -64,7 +66,7 @@ forma limpa e pode ser retomada.
 | Início | Arte, versão instalada, configurações rápidas e botão **JOGAR** |
 | Instalação | ISO conferida, pasta e espaço livre conferidos, ferramentas conferidas, compilação com progresso real, retomar, reparar e reinstalar |
 | JOGAR | Liberado só com a instalação verificada e a ISO conferida. A saída do jogo vai para `<pasta>\logs\jogo-*.log`. |
-| Configurações | Proporção, tela cheia, V-Sync, idioma do jogo, renderizador, anti-serrilhado, CAS e contador de FPS, gravados no `<pasta>\saves\rex-settings.ini`. Só aceita valores do runtime. Backup do original em `rex-settings.ini.launcher-bak`. Fica bloqueado com o jogo aberto. |
+| Configurações | As mesmas opções do F1 do jogo, gravadas no `<pasta>\saves\rex-settings.ini`. Só aceita valores do runtime. Backup do original em `rex-settings.ini.launcher-bak`. Fica bloqueado com o jogo aberto e antes da instalação. |
 | Controles | Câmera, controle, teclado e mouse, com as teclas remapeáveis. |
 | Mods | Reservada (Mod Loader e atualizações em desenvolvimento). |
 | Saves | Mostra o Memory Card (`<pasta>\saves\maximo.ps2`) e abre a pasta. |
@@ -89,12 +91,13 @@ Esses itens aparecem na interface como **EM DESENVOLVIMENTO** e não fazem nada:
 ## Arquivos
 
 ```
-MaximoReX-NATIVE-0.7.0\   distribuição (gerada por launcher\empacotar.py --host nativo na bancada)
+MaximoRex 0.8.0\          distribuição (gerada por launcher\empacotar.py --host nativo na bancada)
   MaximoReX-Native.exe     janela própria (C++17, SDL3, RmlUi, FreeType; OpenGL 3.3)
   SDL3.dll                 SDL 3.4 (licenças em licencas\)
+  imagens\                 artes da tela inicial, que você pode trocar
   licencas\                SDL3, RmlUi e FreeType
   ferramentas\             python, llvm-mingw (clang), cmake, ninja
-  runtime\                 fonte da tag maximo-rex-0.7.0 + third_party, PNACH 16:9, entries.txt, manifesto.json
+  runtime\                 fonte da tag maximo-rex-0.8.0 + third_party, PNACH 16:9, entries.txt, manifesto.json
   launcher\
     launcher.py            entrada do backend (--ipc: chamado pelo MaximoReX-Native.exe, pedidos JSON por stdin/stdout)
     ui-rml\                tela em RML/RCSS; idiomas\ com os textos dos 6 idiomas (JSON)
