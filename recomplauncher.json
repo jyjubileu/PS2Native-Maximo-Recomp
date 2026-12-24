@@ -1,0 +1,278 @@
+{
+  "$schema": "https://recomplauncher.com/schema/recomplauncher.json",
+  "format": 1,
+  "name": "Maximo ReX",
+  "repo": "jyjubileu/PS2Native-Maximo-Recomp",
+  "inputs": [
+    {
+      "id": "game",
+      "label": "Your disc image (.iso) of the European PlayStation 2 release, serial SLES-51759.",
+      "help": "The game is built from it on this PC, and it has to stay where it is while you play.",
+      "formats": [{"type": "file", "extensions": ["iso"]}],
+      "check": {"ids": ["SLES-51759"]},
+      "dumps": [{"name": "Europe", "size": 1241513984, "crc32": "ddf691f0"}]
+    }
+  ],
+  "start": {
+    "program": ["MaximoReX-Native.exe"],
+    "args": ["--play", "--game={input:game}"]
+  },
+  "prepare": {
+    "program": ["MaximoReX-Native.exe"],
+    "args": ["--prepare", "--game={input:game}"],
+    "label": "Building the game from your disc image",
+    "done": ["{install}/jogo/build/native/ps2run.exe"]
+  },
+  "saves": [
+    "{install}/jogo/saves"
+  ],
+  "config": [
+    {"id": "main", "format": "ini", "file": [{"path": "{install}/jogo/saves/rex-settings.ini"}]}
+  ],
+  "groups": [
+    {"id": "Advanced", "advanced": true}
+  ],
+  "settings": [
+    {
+      "id": "aspect",
+      "label": "Aspect Ratio",
+      "group": "Display",
+      "choices": [{"label": "4:3 (original)", "set": {"aspect": "4:3"}}, {"label": "16:9 (widescreen)", "set": {"aspect": "16:9"}}],
+      "defaults": {"aspect": "4:3"}
+    },
+    {
+      "id": "fmv_aspect",
+      "label": "Videos in 16:9",
+      "group": "Display",
+      "when": {"aspect": "16:9"},
+      "choices": [
+        {"label": "4:3 with bars", "set": {"fmv_aspect": "pillarbox"}},
+        {"label": "Stretch", "set": {"fmv_aspect": "stretch"}},
+        {"label": "4:3 zoomed", "set": {"fmv_aspect": "zoom"}}
+      ],
+      "defaults": {"fmv_aspect": "pillarbox"}
+    },
+    {
+      "id": "menu_aspect",
+      "label": "Menus in 16:9",
+      "group": "Display",
+      "when": {"aspect": "16:9"},
+      "choices": [
+        {"label": "Stretch", "set": {"menu_aspect": "stretch"}},
+        {"label": "4:3 with bars", "set": {"menu_aspect": "pillarbox"}},
+        {"label": "4:3 with art", "set": {"menu_aspect": "art"}}
+      ],
+      "defaults": {"menu_aspect": "stretch"}
+    },
+    {
+      "id": "scale",
+      "label": "Internal Resolution",
+      "group": "Display",
+      "help": "What the game draws at. Higher is sharper and needs a stronger graphics card.",
+      "choices": [
+        {"label": "1x (original)", "set": {"scale": "1"}},
+        {"label": "2x", "set": {"scale": "2"}},
+        {"label": "3x", "set": {"scale": "3"}},
+        {"label": "4x", "set": {"scale": "4"}}
+      ],
+      "defaults": {"scale": "1"}
+    },
+    {
+      "id": "fullscreen",
+      "label": "Fullscreen",
+      "group": "Display",
+      "choices": [{"label": "Off", "set": {"fullscreen": "off"}}, {"label": "On", "set": {"fullscreen": "on"}}],
+      "defaults": {"fullscreen": "off"}
+    },
+    {
+      "id": "sync",
+      "label": "Vertical Sync",
+      "group": "Display",
+      "choices": [
+        {"label": "Automatic", "set": {"sync": "auto"}},
+        {"label": "On", "set": {"sync": "fifo"}},
+        {"label": "Off", "set": {"sync": "immediate"}}
+      ],
+      "defaults": {"sync": "auto"}
+    },
+    {
+      "id": "language",
+      "label": "Game Language",
+      "group": "Game",
+      "choices": [
+        {"label": "English", "set": {"language": "english"}},
+        {"label": "French", "set": {"language": "french"}},
+        {"label": "Spanish", "set": {"language": "spanish"}},
+        {"label": "German", "set": {"language": "german"}},
+        {"label": "Italian", "set": {"language": "italian"}}
+      ],
+      "defaults": {"language": "english"}
+    },
+    {
+      "id": "camera_mode",
+      "label": "Camera",
+      "group": "Game",
+      "help": "Modern: the right stick tilts the camera too. Classic: as in the original game.",
+      "choices": [{"label": "Classic", "set": {"camera_mode": "classic"}}, {"label": "Modern", "set": {"camera_mode": "modern"}}],
+      "defaults": {"camera_mode": "classic"}
+    },
+    {
+      "id": "fps",
+      "label": "FPS Counter",
+      "group": "Game",
+      "choices": [{"label": "Off", "set": {"fps": "off"}}, {"label": "On", "set": {"fps": "on"}}],
+      "defaults": {"fps": "off"}
+    },
+    {
+      "id": "anisotropic",
+      "label": "Anisotropic Filtering",
+      "group": "Picture",
+      "choices": [
+        {"label": "Off", "set": {"anisotropic": "1"}},
+        {"label": "2x", "set": {"anisotropic": "2"}},
+        {"label": "4x", "set": {"anisotropic": "4"}},
+        {"label": "8x", "set": {"anisotropic": "8"}},
+        {"label": "16x", "set": {"anisotropic": "16"}}
+      ],
+      "defaults": {"anisotropic": "1"}
+    },
+    {
+      "id": "cas",
+      "label": "FidelityFX CAS Sharpening",
+      "group": "Picture",
+      "choices": [{"label": "Off", "set": {"cas": "off"}}, {"label": "On", "set": {"cas": "on"}}],
+      "defaults": {"cas": "off"}
+    },
+    {
+      "id": "cas_strength",
+      "label": "CAS Strength",
+      "group": "Picture",
+      "when": {"cas": "on"},
+      "slider": {"key": "cas_strength", "min": 0, "max": 100, "step": 5, "format": "%.0f"},
+      "defaults": {"cas_strength": "30"}
+    },
+    {
+      "id": "texture_pack",
+      "label": "HD Textures",
+      "group": "Picture",
+      "help": "Uses the PCSX2 texture pack you put in the textures folder.",
+      "choices": [{"label": "Off", "set": {"texture_pack": "off"}}, {"label": "On", "set": {"texture_pack": "on"}}],
+      "defaults": {"texture_pack": "off"}
+    },
+    {
+      "id": "dyn_light",
+      "label": "Dynamic Lighting",
+      "group": "Lighting",
+      "choices": [{"label": "Off", "set": {"dyn_light": "off"}}, {"label": "On", "set": {"dyn_light": "on"}}],
+      "defaults": {"dyn_light": "off"}
+    },
+    {
+      "id": "bloom",
+      "label": "Soft Bloom",
+      "group": "Lighting",
+      "when": {"dyn_light": "on"},
+      "choices": [{"label": "Off", "set": {"bloom": "off"}}, {"label": "On", "set": {"bloom": "on"}}],
+      "defaults": {"bloom": "on"}
+    },
+    {
+      "id": "color_grade",
+      "label": "Color Grading",
+      "group": "Lighting",
+      "when": {"dyn_light": "on"},
+      "choices": [{"label": "Off", "set": {"color_grade": "off"}}, {"label": "On", "set": {"color_grade": "on"}}],
+      "defaults": {"color_grade": "on"}
+    },
+    {
+      "id": "ao_mode",
+      "label": "Ambient Occlusion",
+      "group": "Lighting",
+      "choices": [
+        {"label": "Off", "set": {"ao_mode": "off"}},
+        {"label": "SSAO", "set": {"ao_mode": "ssao"}},
+        {"label": "GTAO", "set": {"ao_mode": "gtao"}}
+      ],
+      "defaults": {"ao_mode": "off"}
+    },
+    {
+      "id": "ao_quality",
+      "label": "Occlusion Quality",
+      "group": "Lighting",
+      "choices": [
+        {"label": "Low", "set": {"ao_quality": "low"}},
+        {"label": "Medium", "set": {"ao_quality": "medium"}},
+        {"label": "High", "set": {"ao_quality": "high"}}
+      ],
+      "defaults": {"ao_quality": "medium"}
+    },
+    {
+      "id": "pad_rumble",
+      "label": "Rumble",
+      "group": "Controls",
+      "choices": [{"label": "Off", "set": {"pad.rumble": "off"}}, {"label": "On", "set": {"pad.rumble": "on"}}],
+      "defaults": {"pad.rumble": "on"}
+    },
+    {
+      "id": "pad_deadzone",
+      "label": "Dead Zone",
+      "group": "Controls",
+      "slider": {"key": "pad.deadzone", "min": 0, "max": 40, "step": 5, "format": "%.0f"},
+      "defaults": {"pad.deadzone": "0"}
+    },
+    {
+      "id": "mouse_sensitivity",
+      "label": "Mouse Sensitivity",
+      "group": "Controls",
+      "slider": {"key": "mouse_sensitivity", "min": 20, "max": 300, "step": 10, "format": "%.0f"},
+      "defaults": {"mouse_sensitivity": "100"}
+    },
+    {
+      "id": "mouse_invert_x",
+      "label": "Invert Mouse Camera: X",
+      "group": "Controls",
+      "choices": [{"label": "Off", "set": {"mouse_invert_x": "off"}}, {"label": "On", "set": {"mouse_invert_x": "on"}}],
+      "defaults": {"mouse_invert_x": "off"}
+    },
+    {
+      "id": "mouse_invert_y",
+      "label": "Invert Mouse Camera: Y",
+      "group": "Controls",
+      "choices": [{"label": "Off", "set": {"mouse_invert_y": "off"}}, {"label": "On", "set": {"mouse_invert_y": "on"}}],
+      "defaults": {"mouse_invert_y": "off"}
+    },
+    {
+      "id": "renderer",
+      "label": "Renderer",
+      "group": "Advanced",
+      "help": "Leave it on Automatic unless the game doesn't start or draws wrong.",
+      "choices": [
+        {"label": "Automatic", "set": {"renderer": "auto"}},
+        {"label": "DirectX 12", "set": {"renderer": "dx12"}},
+        {"label": "Vulkan", "set": {"renderer": "vulkan"}},
+        {"label": "CPU (software)", "set": {"renderer": "cpu"}}
+      ],
+      "defaults": {"renderer": "auto"}
+    }
+  ],
+  "folders": {
+    "saves": [{"path": "{install}/jogo/saves"}],
+    "logs": [{"path": "{install}/jogo/logs"}],
+    "textures": [{"path": "{install}/jogo/texturas"}]
+  },
+  "actions": [
+    {"id": "saves", "label": "Saves", "help": "Your Memory Card and the game's settings.", "open": "saves"},
+    {"id": "logs", "label": "Logs", "help": "The logs of the build and of each game session.", "open": "logs"},
+    {
+      "id": "textures",
+      "label": "HD Textures",
+      "help": "Put a PCSX2 texture pack here, then turn on HD Textures.",
+      "open": "textures"
+    }
+  ],
+  "system": {
+    "windows": {"version": "10"}
+  },
+  "exit_codes": {
+    "40": "This isn't the European disc image (SLES-51759) the game was built from. Pick it again on the game's page.",
+    "41": "The game isn't ready to play. Set it up again on the game's page. If it's already open, close it first."
+  }
+}
