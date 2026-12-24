@@ -1,6 +1,7 @@
 """Tradução do jogo em .xdelta (o jogador baixa do site dos tradutores): aplica numa cópia da ISO, em <instalação>\\traducao.
 A ISO do jogador e a build não mudam: só os textos e as telas vêm da cópia. Uma tradução que troque o código do jogo é recusada,
 porque o código da build foi compilado do disco original.
+O português é um idioma a mais: a tradução ocupa a vaga de outra língua no disco dela, e essa língua continua no disco do jogador.
 """
 from __future__ import annotations
 
@@ -30,14 +31,18 @@ def estado() -> dict:
     try:
         info = json.loads((p / "traducao.json").read_text(encoding="utf-8"))
         pronta = (p / "disco.iso").stat().st_size == info["tamanho"] and (p / ambiente.ISO_SERIAL).is_file()
-        return {"nome": info["nome"], "lingua": info["lingua"]} if pronta else {"nome": ""}
+        return {"nome": info["nome"], "lingua": info["lingua"], "vaga": info["vaga"]} if pronta else {"nome": ""}
     except (OSError, ValueError, KeyError, TypeError):
         return {"nome": ""}
 
 
-def comando(cmd: list[str]) -> list[str]:
-    """O comando do jogo com o disco e o executável traduzidos, se houver uma tradução instalada."""
-    if not estado()["nome"]:
+def comando(cmd: list[str], env: dict) -> list[str]:
+    """O comando do jogo com o disco e o executável traduzidos, quando o idioma escolhido é o da tradução instalada."""
+    e, escolhido = estado(), configuracoes.ler()["valores"].get("language", "english")
+    usa = e["nome"] and e["lingua"] in ("", escolhido)  # "": só telas ou sons, vale para todos os idiomas
+    if escolhido == "portuguese":
+        env["PS2_MAXIMO_LANGUAGE"] = e["vaga"] if usa and e["vaga"] else "english"  # sem a tradução, inglês
+    if not usa:
         return cmd
     p, cmd = _pasta(), list(cmd)
     cmd[1] = str(p / ambiente.ISO_SERIAL)
@@ -95,9 +100,10 @@ def instalar(patch: Path) -> dict:
         fim = _posicao(FIM_DO_CODIGO)
         if len(antes) != len(depois) or antes[:fim] != depois[:fim]:
             raise ValueError(idioma.t("trad.erro_codigo"))
-        lingua = _lingua(antes, depois)
+        vaga = _lingua(antes, depois)
+        lingua = "portuguese" if vaga and depois.lower().count("você".encode("latin-1")) > 20 else vaga
         (novo / ambiente.ISO_SERIAL).write_bytes(depois)
-        (novo / "traducao.json").write_text(json.dumps({"nome": Path(patch).stem, "lingua": lingua, "tamanho": tamanho}, ensure_ascii=False),
+        (novo / "traducao.json").write_text(json.dumps({"nome": Path(patch).stem, "lingua": lingua, "vaga": vaga, "tamanho": tamanho}, ensure_ascii=False),
                                             encoding="utf-8")
         shutil.rmtree(d / "traducao", ignore_errors=True)
         novo.rename(d / "traducao")  # só troca no fim: uma falha mantém a tradução anterior
@@ -119,6 +125,8 @@ def remover() -> dict:
     p = _pasta()
     if p and p.is_dir():
         shutil.rmtree(p)
+    if configuracoes.ler()["valores"].get("language") == "portuguese":
+        configuracoes.gravar("language", "english")
     return estado()
 
 

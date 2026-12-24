@@ -211,7 +211,7 @@ std::string rotulo_opcao(const std::string& chave, const std::string& valor) {  
     if (tem_texto(k)) return t(k);
     static const std::map<std::string, std::string> proprios = {  // nomes próprios e idiomas do jogo: iguais em todos os idiomas
         {"dx12", "DirectX 12"}, {"vulkan", "Vulkan"}, {"fxaa", "FXAA"}, {"smaa", "SMAA 1x"}, {"english", "English"},
-        {"french", "Français"}, {"spanish", "Español"}, {"german", "Deutsch"}, {"italian", "Italiano"}};
+        {"french", "Français"}, {"spanish", "Español"}, {"german", "Deutsch"}, {"italian", "Italiano"}, {"portuguese", "Português (Brasil)"}};
     static const std::map<std::string, std::string> botoes = {{"a", "A"}, {"b", "B"}, {"x", "X"}, {"y", "Y"}, {"back", "Back / Share"}, {"start", "Start / Options"},
         {"leftstick", "L3"}, {"rightstick", "R3"}, {"leftshoulder", "LB / L1"}, {"rightshoulder", "RB / R1"}, {"lefttrigger", "LT / L2"},
         {"righttrigger", "RT / R2"}, {"dpup", "D-pad ↑"}, {"dpdown", "D-pad ↓"}, {"dpleft", "D-pad ←"}, {"dpright", "D-pad →"}, {"misc1", "Misc"},

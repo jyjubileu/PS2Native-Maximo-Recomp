@@ -21,10 +21,15 @@ configuracoes.gravar("language", "english")
 
 e = traducao.instalar(PATCH)
 print("instalada:", e)
-assert e == {"nome": PATCH.stem, "lingua": "spanish"} == traducao.estado()
-assert configuracoes.ler()["valores"]["language"] == "spanish"
-cmd = execucao.montar_comando()[0]
+assert e == {"nome": PATCH.stem, "lingua": "portuguese", "vaga": "spanish"} == traducao.estado()
+assert configuracoes.ler()["valores"]["language"] == "portuguese"
+cmd, env, _ = execucao.montar_comando()
+assert env["PS2_MAXIMO_LANGUAGE"] == "spanish"  # a vaga dela no disco traduzido
 assert cmd[1] == str(J / "traducao/SLES_517.59") and cmd[cmd.index("--disc") + 1] == str(J / "traducao/disco.iso") and len(cmd) == len(original)
+for outro in ("spanish", "english"):  # os outros idiomas continuam no disco do jogador
+    configuracoes.gravar("language", outro)
+    assert execucao.montar_comando()[0] == original and "PS2_MAXIMO_LANGUAGE" not in execucao.montar_comando()[1]
+configuracoes.gravar("language", "portuguese")
 
 
 def recusa(p, trecho):
@@ -55,7 +60,14 @@ t.rmdir()
 
 (J / "traducao/disco.iso").open("ab").write(b"x")  # cópia estragada: o jogo volta ao disco original
 assert not traducao.estado()["nome"] and execucao.montar_comando()[0] == original
+assert execucao.montar_comando()[1]["PS2_MAXIMO_LANGUAGE"] == "english"  # português sem a tradução
 assert traducao.instalar(PATCH) == e
 assert not traducao.remover()["nome"] and not (J / "traducao").exists() and execucao.montar_comando()[0] == original
+assert configuracoes.ler()["valores"]["language"] == "english"
+try:
+    configuracoes.gravar("language", "portuguese")
+    raise SystemExit("aceitou português sem a tradução")
+except ValueError:
+    pass
 assert (marca(ISO), marca(J / "build/native/ps2run.exe")) == (iso0, exe0)
 print("teste_traducao: ok")

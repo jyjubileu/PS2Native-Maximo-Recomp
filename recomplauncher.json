@@ -104,7 +104,8 @@
         {"label": "French", "set": {"language": "french"}},
         {"label": "Spanish", "set": {"language": "spanish"}},
         {"label": "German", "set": {"language": "german"}},
-        {"label": "Italian", "set": {"language": "italian"}}
+        {"label": "Italian", "set": {"language": "italian"}},
+        {"label": "Portuguese (needs the fan translation)", "set": {"language": "portuguese"}}
       ],
       "defaults": {"language": "english"}
     },

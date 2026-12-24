@@ -41,15 +41,14 @@ def montar_comando() -> tuple[list[str], dict, Path]:
         cmd[cmd.index("--disc") + 1] = est["iso"]["caminho"]
     else:
         cmd += ["--disc", est["iso"]["caminho"]]
-    from . import traducao  # import tardio: a tradução importa este módulo
-    cmd = traducao.comando(cmd)
     saves = destino / "saves"
     cmd += ["--memcard", str(saves / "maximo.ps2"), "--window"]
     env = {k: v for k, v in os.environ.items() if not k.upper().startswith("FENIX")}
     rec = ambiente.recursos()
     if rec:
         env["PS2_VU_CXX"] = str(rec["clang"])
-    return cmd, env, destino
+    from . import traducao  # import tardio: a tradução importa este módulo
+    return traducao.comando(cmd, env), env, destino
 
 
 def iniciar(simular: bool = False, tela_cheia: bool = False) -> dict:
