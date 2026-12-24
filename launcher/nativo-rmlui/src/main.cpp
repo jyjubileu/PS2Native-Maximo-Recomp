@@ -28,6 +28,7 @@
 #include "RmlUi_Renderer_GL3.h"
 #include "backend.hpp"
 #include "musica.hpp"
+#include <shellapi.h>
 
 #include <algorithm>
 #include <functional>
@@ -1484,7 +1485,62 @@ BOOL CALLBACK trazer_janela(HWND h, LPARAM) {
 
 }  // namespace
 
+// Um argumento na linha de comando do Windows (regras do CommandLineToArgvW: barras antes de aspas são dobradas).
+std::wstring citar(const std::wstring& a) {
+    if (!a.empty() && a.find_first_of(L" \t\"") == std::wstring::npos) return a;
+    std::wstring r = L"\"";
+    size_t barras = 0;
+    for (wchar_t c : a) {
+        if (c == L'\\') { ++barras; continue; }
+        r.append(c == L'"' ? barras * 2 + 1 : barras, L'\\');
+        barras = 0;
+        r += c;
+    }
+    r.append(barras * 2, L'\\');
+    return r + L"\"";
+}
+
+// RecompLauncher (recomplauncher.json): --prepare e --play rodam o backend sem janela, com os argumentos e o stdin/stdout/stderr
+// deste processo (as linhas "progress" do --prepare chegam ao RecompLauncher), e devolvem o código de saída dele.
+int sem_janela() {
+    const std::wstring raiz = largo(pasta_do_exe());
+    std::wstring cmd = citar(raiz + L"ferramentas\\python\\python.exe") + L" -X utf8 -I -B " + citar(raiz + L"launcher\\launcher.py");
+    int n = 0;
+    if (LPWSTR* av = CommandLineToArgvW(GetCommandLineW(), &n)) {
+        for (int i = 1; i < n; ++i) cmd += L" " + citar(av[i]);
+        LocalFree(av);
+    }
+    STARTUPINFOW si{};
+    si.cb = sizeof si;
+    si.dwFlags = STARTF_USESTDHANDLES;
+    HANDLE* destino[] = {&si.hStdInput, &si.hStdOutput, &si.hStdError};
+    const DWORD qual[] = {STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, STD_ERROR_HANDLE};
+    for (int k = 0; k < 3; ++k) {
+        *destino[k] = GetStdHandle(qual[k]);
+        if (*destino[k] && *destino[k] != INVALID_HANDLE_VALUE) SetHandleInformation(*destino[k], HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT);
+    }
+    // Encerrar este processo encerra também o Python, a compilação e o jogo que ele abriu.
+    HANDLE grupo = CreateJobObjectW(nullptr, nullptr);
+    JOBOBJECT_EXTENDED_LIMIT_INFORMATION limite{};
+    limite.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+    SetInformationJobObject(grupo, JobObjectExtendedLimitInformation, &limite, sizeof limite);
+    AssignProcessToJobObject(grupo, GetCurrentProcess());
+    PROCESS_INFORMATION pi{};
+    if (!CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi)) {
+        std::fprintf(stderr, "Could not start the launcher's Python (ferramentas\\python\\python.exe): error %lu\n", GetLastError());
+        return 1;
+    }
+    WaitForSingleObject(pi.hProcess, INFINITE);
+    DWORD codigo = 1;
+    GetExitCodeProcess(pi.hProcess, &codigo);
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    return int(codigo);
+}
+
 int main(int argc, char** argv) {
+    for (int i = 1; i < argc; ++i)
+        if (std::string(argv[i]) == "--prepare" || std::string(argv[i]) == "--play") return sem_janela();
     int larg = 0, alt = 0, quadros_captura = 30;
     const char* captura = nullptr;
     for (int i = 1; i < argc; ++i) {

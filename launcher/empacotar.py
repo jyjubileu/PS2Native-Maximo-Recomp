@@ -25,7 +25,7 @@ FERRAMENTAS = ("python", "llvm-mingw", "cmake", "ninja")
 ASSETS_NATIVO = ("inicio.rml", "rex.rcss", "icones.rcss", "icones.png",  # ui-rml/ lido pelo MaximoReX-Native.exe
                  *(f"idiomas/{i}.json" for i in ("pt-BR", "en", "es", "fr", "de", "it")),  # catálogos do idioma do launcher (REX-NATIVE-13)
                  *(f"../../imagens/{i}.png" for i in ("fundo", "esquerda", "centro", "direita", "lua")))  # artes da cena, fora do Git como os outros PNGs
-IGNORAR_LAUNCHER = shutil.ignore_patterns("data", "__pycache__", "empacotar.py", "testes", "nativo", "nativo-rmlui", "ferramentas",
+IGNORAR_LAUNCHER = shutil.ignore_patterns("data", "__pycache__", "empacotar.py", "zipar.py", "testes", "nativo", "nativo-rmlui", "ferramentas",
                                           "*.pyc")
 IMAGENS = "imagens"  # fora do manifesto: o usuário troca estas artes, e a verificação não deve acusá-las
 WEBVIEW2_SDK = "toolchain/webview2-sdk/1.0.4370.26/pacote"  # Microsoft.Web.WebView2 do nuget.org (REX-LAUNCHER-NATIVE-01)
@@ -113,6 +113,8 @@ def main() -> int:
     if a.host == "nativo":
         host_nativo(bancada, saida)
         shutil.copytree(AQUI.parent / "imagens", saida / IMAGENS)  # artes da cena, editáveis (lidas pelo ui-rml como ../../imagens)
+        # RecompLauncher: o arquivo vale só no topo da distribuição, ao lado do MaximoReX-Native.exe que ele chama
+        shutil.copy2(AQUI.parent / "recomplauncher.json", saida / "recomplauncher.json")
     else:
         host_webview2(bancada, saida)
 
