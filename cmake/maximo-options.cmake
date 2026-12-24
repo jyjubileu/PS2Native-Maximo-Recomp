@@ -1,10 +1,24 @@
 # The game's OPTIONS in the F1 menu (host/maximo_options.hpp): calls maximo::options at the entry of the OPTIONS screen
 # (MaximoMain::Options, 0x00137350) and of the start of every frame (MaxEngine::InitRenderFrame, 0x00132B70), in private copies of
-# the generated units (or of the copy another of these scripts already made).
-foreach(entry IN ITEMS "00137350:options_screen" "00132B70:frame_start")
+# the generated units (or of the copy another of these scripts already made). And EXIT GAME, the fourth line of the title's menu
+# (0x00139270): after its lines are made (0x001393D0, and 0x00139784 coming back from the difficulty), where up or down moves the
+# choice (0x001395AC, going on at 0x001395CC) and where the title leaves with that line chosen (0x00138E50).
+foreach(entry IN ITEMS "00137350:options_screen" "00132B70:frame_start" "001393D0:title_lines" "00139784:title_lines" "001395AC:title_step" "00138E50:title_exit")
     string(REPLACE ":" ";" parts "${entry}")
     list(GET parts 0 site)
     list(GET parts 1 hook)
+    set(entered TRUE)
+    if(hook STREQUAL "title_lines")
+        set(line "if (maximo::options::title_lines(c, depth, 0x${site}u)) return;")
+    elseif(hook STREQUAL "title_step")
+        set(line "if (maximo::options::title_step(c)) goto L_001395CC;")
+        set(entered FALSE)
+    elseif(hook STREQUAL "title_exit")
+        set(line "maximo::options::title_exit();")
+        set(entered FALSE)
+    else()
+        set(line "if (maximo::options::${hook}(c, depth)) return;")
+    endif()
     set(options_unit "")
     foreach(unit IN LISTS PS2_UNITS)
         file(STRINGS "${unit}" found REGEX "^L_${site}:$" LIMIT_COUNT 1)
@@ -21,10 +35,10 @@ foreach(entry IN ITEMS "00137350:options_screen" "00132B70:frame_start")
     string(REPLACE "\r\n" "\n" options_source "${options_source}")
     string(FIND "${options_source}" "\nL_${site}:\n" at)
     string(FIND "${options_source}" "\nL_${site}:\n" last REVERSE)
-    if(at EQUAL -1 OR NOT at EQUAL last OR NOT options_source MATCHES "case [0-9]+u: goto L_${site};")
-        message(FATAL_ERROR "Unexpected generated code: no single entry label L_${site} for the game's OPTIONS")
+    if(at EQUAL -1 OR NOT at EQUAL last OR (entered AND NOT options_source MATCHES "case [0-9]+u: goto L_${site};"))
+        message(FATAL_ERROR "Unexpected generated code: no single label L_${site} for the game's OPTIONS")
     endif()
-    string(REPLACE "\nL_${site}:\n" "\nL_${site}:\n    if (maximo::options::${hook}(c, depth)) return;\n"
+    string(REPLACE "\nL_${site}:\n" "\nL_${site}:\n    ${line}\n"
         options_source "${options_source}")
     get_filename_component(options_name "${options_unit}" NAME)
     set(options_generated "${CMAKE_CURRENT_BINARY_DIR}/maximo-options/${options_name}")

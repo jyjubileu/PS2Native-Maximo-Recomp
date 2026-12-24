@@ -1,5 +1,7 @@
 ﻿#include "maximo_menu_mouse.hpp"
 
+#include "maximo_hud.hpp"
+
 #include "ps2/memory.hpp"
 #include "ps2/os.hpp"
 #include "ps2/system.hpp"
@@ -55,8 +57,8 @@ std::vector<Item> list(std::initializer_list<int> ys, int half, int x0, int x1) 
 
 std::vector<Menu> build() {
     std::vector<Menu> t;
-    // the title's two steps share mode 3 and the index; 0x1ffe890 says which: 2 the main menu, 4 "select game difficulty"
-    t.push_back({"main", 3, 4, 0x01ffe8b0, 0, 2, list({344, 368, 391}, 11, 230, 410), {}, kTriangle, 0, kUp, kDown});
+    // the title's two steps share the index; 0x1ffe890 says which: 2 the main menu, 4 "select game difficulty"
+    t.push_back({"main", 4, 4, 0x01ffe8b0, 0, 3, list({344, 368, 391, 414}, 11, 230, 410), {}, kTriangle, 0, kUp, kDown});
     t.push_back({"difficulty", 3, 5, 0x01ffe8b0, 0, 1,
                  {cell(0, 0, 0, 170, 275, 373, 12), cell(1, 1, 0, 330, 410, 373, 12)}, {}, kTriangle, 0, kLeft, kRight});
     {
@@ -83,9 +85,9 @@ std::vector<Menu> build() {
         for (int r = 0; r < 2; ++r)
             for (int c = 0; c < 12; ++c) m.items.push_back(cell(r * 12 + c, c, r, xs[r][c] - 20, xs[r][c] + 20, ys[r][c], 20));
         // the counters at the top right (31 Death Coin, 32/33 Soul Stone, 34 Koin, 35 Iron Key) are a row above columns 7..11
-        // (row -1); 33 is the Soul Stone again, so it gets no area of its own
-        const int hud[5] = {405, 461, 461, 519, 572};
-        for (int c = 0; c < 5; ++c) m.items.push_back(cell(31 + c, 7 + c, -1, hud[c] - 25, c == 2 ? hud[c] - 25 : hud[c] + 25, 48, 22));
+        // (row -1); 33 is the Soul Stone again, reached from the right: detect() reads it as 32
+        const int hud[5] = {405, 461, 0, 519, 572};
+        for (int c : {0, 1, 3, 4}) m.items.push_back(cell(31 + c, 7 + c, -1, hud[c] - 25, hud[c] + 25, 48, 22));
         m.wrap = 12;
         t.push_back(std::move(m));
     }
@@ -125,7 +127,8 @@ bool log_on() {
 const Item *hit(const Menu &m, double x, double y) {
     for (const auto *list : {&m.values, &m.items})
         for (const Item &i : *list)
-            if (x >= i.x0 && x <= i.x1 && y >= i.y0 && y <= i.y1) return &i;
+            // in 16:9 the inventory's counters go to the edge of the screen (maximo_hud.cpp)
+            if (const double at = m.cond == 3 && i.row < 0 && ps2::widescreen() ? x - hud::kCounterShift : x; at >= i.x0 && at <= i.x1 && y >= i.y0 && y <= i.y1) return &i;
     return nullptr;
 }
 
@@ -186,7 +189,7 @@ const MenuMouse::Menu *MenuMouse::detect(int &idx) const {
         if (m.idx_addr) {
             const auto v = ps2::ld32(m.idx_addr);
             if (v < m.idx_lo || v > m.idx_hi) continue;
-            idx = static_cast<int>(v);
+            idx = static_cast<int>(m.cond == 3 && v == 33 ? 32 : v);
         }
         return &m;
     }

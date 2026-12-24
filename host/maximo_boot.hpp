@@ -23,7 +23,8 @@ bool language_screen(ps2::Cpu &cpu, std::uint32_t depth);
 bool video_mode_screen(ps2::Cpu &cpu, std::uint32_t depth);
 
 // Language codes of the game (the PS2 OSD codes): 1 English, 2 French, 3 Spanish, 4 German, 5 Italian. 0 for a word that is
-// none of english/french/spanish/german/italian (or 1 to 5).
+// none of english/french/spanish/german/italian (or 1 to 5). portuguese is 3: the fan translation takes Spanish's place on its
+// disc, and the launcher starts that disc for it.
 int language_code(const char *word);
 
 }  // namespace maximo::boot

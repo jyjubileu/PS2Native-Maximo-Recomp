@@ -25,7 +25,7 @@ constexpr std::uint32_t kApply = 0x00146f00, kRestore = 0x00146f28;
 constexpr float kHalfWidthPixels = 320.0f;                  // half of the 640-pixel GS frame the HUD is laid out on
 
 // SceneNode fields: children count and array, world matrix (its translation x at +0x70).
-constexpr std::uint32_t kChildCount = 0x14, kChildren = 0x1c, kWorldX = 0x70;
+constexpr std::uint32_t kChildCount = 0x14, kChildren = 0x1c, kNameHash = 0x08, kWorld = 0x40, kWorldX = 0x70;
 constexpr std::size_t kMaxNodes = 1024;
 constexpr unsigned kMaxDepth = 16;
 
@@ -218,6 +218,49 @@ void ring_apply(const ps2::Cpu &cpu) {
                      std::bit_cast<float>(g_ring.original), std::bit_cast<float>(g_ring.written));
 }
 
+// The menus' backgrounds only reach the edges of a 4:3 screen: in 16:9 they are drawn larger, and the logo, the lists and the
+// icons stay as they are. Scene nodes by the hash of their name (+0x08), read from saved states of the title and the inventory.
+struct Background {
+    std::uint32_t hash;
+    float size;
+    float still;  // the height that does not move, in HUD units (0 is the middle of the screen)
+    bool tree;    // with everything that hangs from it
+};
+constexpr Background kBackgrounds[] = {
+    {0x28cbcdc0, 1.34f, 0, false},                                 // title: the sky
+    {0x9fdfeb6d, 1.34f, 0, true}, {0x518e3ea5, 1.34f, 0, true},    // title: the meteors
+    {0x502b9713, 1.34f, 0, true}, {0x5453cb11, 1.34f, 0, true}, {0x55f662a7, 1.34f, 0, true},
+    {0x1b7e0a02, 1.15f, -13.3f, true},                             // title: the army, up from the line of the menu's text
+    {0x7bdfb173, 1.2f, 0, false}, {0xca435c86, 1.2f, 0, false},    // inventory: the two halves of the background
+};
+
+void enlarge(std::uint32_t node, const Background &b, unsigned depth) {
+    const auto change = [](std::uint32_t at, float by, float plus) {
+        const std::uint32_t original = ps2::ld32(at), written = std::bit_cast<std::uint32_t>(std::bit_cast<float>(original) * by + plus);
+        ps2::st32(at, written);
+        g_state.moved.push_back({at, original, written});
+    };
+    if (!scene_node(node) || depth > kMaxDepth || g_state.moved.size() > 8 * kMaxNodes) return;
+    for (std::uint32_t row = 0; row < 4; ++row) {
+        change(node + kWorld + 16 * row, b.size, 0);
+        change(node + kWorld + 16 * row + 4, b.size, row == 3 ? b.still * (1 - b.size) : 0);
+    }
+    const std::uint32_t count = ps2::ld32(node + kChildCount), children = ps2::ld32(node + kChildren);
+    if (!b.tree || count == 0 || count > 256 || !ram_pointer(children)) return;
+    for (std::uint32_t i = 0; i < count; ++i) enlarge(ps2::ld32(children + 4 * i), b, depth + 1);
+}
+
+void enlarge_backgrounds(std::uint32_t node, unsigned depth) {
+    if (!scene_node(node) || depth > 4) return;
+    for (const Background &b : kBackgrounds)
+        if (ps2::ld32(node + kNameHash) == b.hash) enlarge(node, b, 0);
+    const std::uint32_t count = ps2::ld32(node + kChildCount), children = ps2::ld32(node + kChildren);
+    if (count == 0 || count > 256 || !ram_pointer(children)) return;
+    for (std::uint32_t i = 0; i < count; ++i) enlarge_backgrounds(ps2::ld32(children + 4 * i), depth + 1);
+}
+
+constexpr std::uint32_t kPauseOrInventory = 0x0032d1ec, kInventoryChoice = 0x00345738, kInventoryCursor = kInterface + 0x320;
+
 void apply(const ps2::Cpu &cpu) {
     if (!g_state.moved.empty()) restore();  // a restore that never came (a state was loaded in between)
     const float unit = anchor_unit(cpu);
@@ -246,6 +289,10 @@ void apply(const ps2::Cpu &cpu) {
             }
         }
     }
+    // the inventory's cursor on a counter (31 to 35: maximo_menu_mouse.cpp) goes with the counters
+    if (ps2::ld32(kPauseOrInventory) == 2 && ps2::ld32(kInventoryChoice) - 31u <= 4u)
+        move_tree(ps2::ld32(kInventoryCursor), kLayout.right * unit, 0);
+    enlarge_backgrounds(ps2::ld32(kSceneRoot), 0);
     g_state.dx = unit;
     report();
 }
