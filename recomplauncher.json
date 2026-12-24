@@ -269,7 +269,8 @@
     }
   ],
   "system": {
-    "windows": {"version": "10"}
+    "windows": {"version": "10"},
+    "minimum": {"os": "Windows 10/11 64-bit", "gpu": "OpenGL 3.3", "storage": "1.5 GB"}
   },
   "exit_codes": {
     "40": "This isn't the European disc image (SLES-51759) the game was built from. Pick it again on the game's page.",
