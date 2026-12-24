@@ -21,7 +21,7 @@ ESQUEMA = {
     "fullscreen":      ("flag", _LIGA, "off"),
     "texture_pack":    ("flag", _LIGA, "off"),
     "sync":            ("opcao", ["auto", "fifo", "immediate"], "auto"),
-    "language":        ("opcao", ["english", "french", "spanish", "german", "italian"], "english"),
+    "language":        ("opcao", ["english", "french", "spanish", "german", "italian", "portuguese"], "english"),
     "renderer":        ("opcao", ["auto", "dx12", "vulkan", "cpu"], "auto"),
     "scale":           ("opcao", ["1", "2", "3", "4"], "1"),
     "anisotropic":     ("opcao", ["1", "2", "4", "8", "16"], "1"),
@@ -163,6 +163,10 @@ def _gravar(chave: str, valor: str) -> dict:
         valido = valor in ESQUEMA[chave][1]
     if not valido:
         raise ValueError(idioma.t("cfg.valor_invalido", valor=valor, chave=chave))
+    if (chave, valor) == ("language", "portuguese"):
+        from . import traducao  # import tardio: a tradução importa este módulo
+        if traducao.estado().get("lingua") != "portuguese":
+            raise ValueError(idioma.t("trad.sem_portugues"))
     if execucao.jogo_aberto():
         raise RuntimeError(idioma.t("cfg.feche_jogo"))
     p = arquivo()

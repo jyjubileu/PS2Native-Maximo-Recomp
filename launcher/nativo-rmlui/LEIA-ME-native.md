@@ -1,7 +1,7 @@
-# Maximo ReX Launcher: ReX Native (v0.8.1, experimental)
+# Maximo ReX Launcher: ReX Native (v0.8.5, experimental)
 
 Launcher do Maximo ReX com o visual aprovado (kit V1 da Duda). Instala o jogo a partir da **sua** ISO PAL
-(SLES_517.59): a fonte do runtime 0.8.0 (tag `maximo-rex-0.8.0`, commit `24f4f90`) é compilada nesta máquina. A distribuição não contém a ISO, arquivos extraídos do disco
+(SLES_517.59): a fonte do runtime 0.8.5 (tag `maximo-rex-0.8.5`, commit `c3445d5`) é compilada nesta máquina. A distribuição não contém a ISO, arquivos extraídos do disco
 nem gravações de memória do jogo.
 
 ## Requisitos
@@ -44,6 +44,20 @@ Os dois modos sem janela que ele usa (o código de saída diz se deu certo):
 MaximoReX-Native.exe --prepare --game="<ISO>"     instala ou atualiza, com linhas "progress 0.4 texto"
 MaximoReX-Native.exe --play --game="<ISO>"        abre o jogo instalado e espera ele fechar
 ```
+
+## Tradução do jogo (opcional)
+
+O português é o sexto idioma do jogo e vem da tradução feita por fãs, no formato `.xdelta`. O launcher a instala. Ele não vem com nenhuma e não baixa nenhuma: pegue o arquivo no
+site dos tradutores. A tradução precisa ser para o disco europeu (SLES_517.59).
+
+1. Instale o jogo normalmente, com a sua ISO original.
+2. Na página **Jogar**, em **4. Tradução (opcional)**, clique em **Escolher tradução…** e aponte o arquivo `.xdelta`.
+3. Espere terminar e clique em **JOGAR**. O idioma do jogo já fica em **Português (Brasil)**.
+
+Para trocar, use **Idioma do jogo**: os outros cinco, inclusive o espanhol, continuam no disco original.
+
+A sua ISO não é alterada: a cópia traduzida fica em `jogo\traducao\` e ocupa ~1,2 GB a mais. **Remover tradução** volta ao jogo original.
+Os saves são os mesmos nos dois casos. Traduções que mudam o código do jogo são recusadas, com um aviso.
 
 ## Música
 
@@ -104,14 +118,14 @@ Esses itens aparecem na interface como **EM DESENVOLVIMENTO** e não fazem nada:
 ## Arquivos
 
 ```
-MaximoRex 0.8.1\          distribuição (gerada por launcher\empacotar.py --host nativo na bancada)
+MaximoRex 0.8.5\          distribuição (gerada por launcher\empacotar.py --host nativo na bancada)
   MaximoReX-Native.exe     janela própria (C++17, SDL3, RmlUi, FreeType; OpenGL 3.3)
   SDL3.dll                 SDL 3.4 (licenças em licencas\)
   recomplauncher.json      como o RecompLauncher instala, configura e abre o jogo
   imagens\                 artes da tela inicial, que você pode trocar
   licencas\                SDL3, RmlUi e FreeType
   ferramentas\             python, llvm-mingw (clang), cmake, ninja
-  runtime\                 fonte da tag maximo-rex-0.8.0 + third_party, PNACH 16:9, entries.txt, manifesto.json
+  runtime\                 fonte da tag maximo-rex-0.8.5 + third_party, PNACH 16:9, entries.txt, manifesto.json
   launcher\
     launcher.py            entrada do backend (--ipc: chamado pelo MaximoReX-Native.exe, pedidos JSON por stdin/stdout)
     ui-rml\                tela em RML/RCSS; idiomas\ com os textos dos 6 idiomas (JSON)

@@ -1,4 +1,4 @@
-# Maximo ReX Launcher (v0.8.1, experimental)
+# Maximo ReX Launcher (v0.8.5, experimental)
 
 Launcher do Maximo ReX com o visual aprovado (kit V1 da Duda). Instala o jogo a partir da **sua** ISO PAL
 (SLES_517.59): a fonte da Base 3 é compilada nesta máquina. A distribuição não contém a ISO, arquivos extraídos do disco

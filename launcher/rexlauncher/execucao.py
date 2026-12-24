@@ -47,7 +47,8 @@ def montar_comando() -> tuple[list[str], dict, Path]:
     rec = ambiente.recursos()
     if rec:
         env["PS2_VU_CXX"] = str(rec["clang"])
-    return cmd, env, destino
+    from . import traducao  # import tardio: a tradução importa este módulo
+    return traducao.comando(cmd, env), env, destino
 
 
 def iniciar(simular: bool = False, tela_cheia: bool = False) -> dict:

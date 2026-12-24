@@ -58,7 +58,7 @@
       "group": "Display",
       "when": {"aspect": "16:9"},
       "choices": [
-        {"label": "Stretch", "set": {"menu_aspect": "stretch"}},
+        {"label": "Fullscreen", "set": {"menu_aspect": "stretch"}},
         {"label": "4:3 with bars", "set": {"menu_aspect": "pillarbox"}},
         {"label": "4:3 with art", "set": {"menu_aspect": "art"}}
       ],
@@ -104,7 +104,8 @@
         {"label": "French", "set": {"language": "french"}},
         {"label": "Spanish", "set": {"language": "spanish"}},
         {"label": "German", "set": {"language": "german"}},
-        {"label": "Italian", "set": {"language": "italian"}}
+        {"label": "Italian", "set": {"language": "italian"}},
+        {"label": "Portuguese (needs the fan translation)", "set": {"language": "portuguese"}}
       ],
       "defaults": {"language": "english"}
     },
@@ -269,7 +270,8 @@
     }
   ],
   "system": {
-    "windows": {"version": "10"}
+    "windows": {"version": "10"},
+    "minimum": {"os": "Windows 10/11 64-bit", "gpu": "OpenGL 3.3", "storage": "1.5 GB"}
   },
   "exit_codes": {
     "40": "This isn't the European disc image (SLES-51759) the game was built from. Pick it again on the game's page.",
