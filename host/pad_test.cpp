@@ -449,6 +449,8 @@ int settings_test(const std::string &path) {
         chosen.fps = false;
         check(rexsettings::save(language_path, chosen, why) && rexsettings::load(language_path).language == "german",
               "saving other preferences keeps the language line");
+        std::ofstream(ps2::os::path(language_path)) << "language = portuguese\n";
+        check(rexsettings::load(language_path).language == "portuguese", "language = portuguese, the fan translation, is read");
         std::ofstream(ps2::os::path(language_path)) << "language = klingon\n";
         check(rexsettings::load(language_path).language.empty(), "an unknown language is ignored");
     }

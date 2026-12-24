@@ -34,7 +34,7 @@ int chosen_language() {
     if (!v || !*v) return kDefaultLanguage;
     const int code = language_code(v);
     if (code) return code;
-    std::fprintf(stderr, "[boot] PS2_MAXIMO_LANGUAGE=%s is not english, french, spanish, german, italian or 1 to 5: English\n", v);
+    std::fprintf(stderr, "[boot] PS2_MAXIMO_LANGUAGE=%s is not english, french, spanish, german, italian, portuguese or 1 to 5: English\n", v);
     return kDefaultLanguage;
 }
 
@@ -54,6 +54,7 @@ int language_code(const char *word) {
     static constexpr const char *kWords[] = {"english", "french", "spanish", "german", "italian"};
     for (int i = 0; i < 5; ++i)
         if (std::strcmp(word, kWords[i]) == 0) return i + 1;
+    if (std::strcmp(word, "portuguese") == 0) return 3;
     if (word[0] >= '1' && word[0] <= '5' && word[1] == 0) return word[0] - '0';
     return 0;
 }
