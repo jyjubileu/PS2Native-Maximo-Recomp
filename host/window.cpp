@@ -1347,7 +1347,7 @@ quickmenu::View menu_view(int w, int h) {
         const char *const kSyncLabels[] = {tr("Automática"), tr("Ligada (FIFO)"), tr("Imediata")};
         const char *const kAntiAliasing[] = {tr("Desligado"), "FXAA", "SMAA 1x"};
         const char *const kMovieAspects[] = {tr("Esticar"), tr("4:3 com faixas"), tr("4:3 com zoom")};
-        const char *const kMenuAspects[] = {tr("Esticar"), tr("4:3 com faixas"), tr("4:3 com arte")};
+        const char *const kMenuAspects[] = {tr("Tela cheia"), tr("4:3 com faixas"), tr("4:3 com arte")};
         const bool gpu = gpu_choices();
 #ifdef PS2_GPU
         const bool change_renderer = !g_renderer_locked;
