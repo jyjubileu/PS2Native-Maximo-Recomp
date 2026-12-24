@@ -4,7 +4,7 @@
 # is on (host/maximo_camera.cpp). Only 0x001780B8 calls guest code (the ray test, start to end, every register put back), so the sites need not be entries. The units are looked up by label in PS2_UNITS,
 # so a unit that another maximo-*.cmake already replaced is chained on its copy.
 # 0x001D9E08 (PShadowBuffer::Render) is not a camera site: LUZ-01 jumps over the player's round shadow to 0x001D9E24 there.
-set(maximo_camera_sites 00178D0C 00178D74 00178D84 00177BB0 00177C34 001780B8 00177BF8 0017831C 00178D4C 001793C0 00179600 0017C700 001D9E08 00132070 001320FC 00132120 00132278 0019CAD0 0019C8D0 00165F14 00165F1C 00133950)
+set(maximo_camera_sites 00178B30 00178FB4 00178D0C 00178D74 00178D84 00177BB0 00177C34 001780B8 00177BF8 0017831C 00178D4C 001793C0 00179600 0017C700 001D9E08 00132070 001320FC 00132120 00132278 0019CAD0 0019C8D0 00165F14 00165F1C 00133950)
 
 foreach(site IN LISTS maximo_camera_sites)
     set(maximo_camera_unit "")

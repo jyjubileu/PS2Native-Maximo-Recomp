@@ -164,7 +164,7 @@ bool read_option(Preferences &p, std::string_view key, std::string_view value) {
     if (key == "bloom") return flag(value, p.bloom);
     if (key == "color_grade") return flag(value, p.color_grade);
     if (key == "language") {
-        static constexpr const char *kLanguages[] = {"english", "french", "spanish", "german", "italian"};
+        static constexpr const char *kLanguages[] = {"english", "french", "spanish", "german", "italian", "portuguese"};
         if (std::find(std::begin(kLanguages), std::end(kLanguages), value) == std::end(kLanguages)) return false;
         p.language = value;
         return true;

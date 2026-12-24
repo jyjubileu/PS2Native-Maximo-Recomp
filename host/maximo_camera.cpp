@@ -36,7 +36,8 @@ constexpr std::uint32_t kTargetOut = 0x00178D84;  // UpdateTargetPos returned
 constexpr std::uint32_t kOrbitIn = 0x00177BB0;   // CameraFollow::UpdateCameraPos, entry
 constexpr std::uint32_t kNoPush = 0x00177C34;    // UpdateCameraPos: the eye has moved, the native collision is next
 constexpr std::uint32_t kOrbitOut = 0x001780B8;  // UpdateCameraPos: the native collision is over, the look direction and the view matrix are next
-constexpr std::uint32_t kSites[] = {kMouse, kApply, kL1, kHeadcamSite, kStartCut, kInit, kReset, kTargetIn, kTargetOut, kOrbitIn, kNoPush, kOrbitOut};
+constexpr std::uint32_t kUpdateIn = 0x00178B30, kUpdateOut = 0x00178FB4;  // CameraFollow::Update, entry and the one way out
+constexpr std::uint32_t kSites[] = {kUpdateIn, kUpdateOut, kMouse, kApply, kL1, kHeadcamSite, kStartCut, kInit, kReset, kTargetIn, kTargetOut, kOrbitIn, kNoPush, kOrbitOut};
 
 constexpr float kDegPerFrame = 1.5f, kDeadZone = 0.3f, kMinDeg = -30.0f, kMaxDeg = 60.0f;
 // The view matrix rows are in the game's row vector convention (v_view = [v_world 1] * M, rows of 16 bytes in memory; row 3 is the
@@ -120,6 +121,18 @@ bool g_running = false;     // this UpdateCameraPos is ours
 bool showing(std::uint32_t follow) {  // false once the game itself moved the eye (reset, camera box, loaded state): start again from its eye
     const Vec e = get(follow + kEye);
     return g_orbit && e.x == g_shown.x && e.y == g_shown.y && e.z == g_shown.z;
+}
+
+// Between two Updates the game reads its eye elsewhere: the head camera puts it back when it ends (0x00179220), and the return from a scripted
+// camera takes its distance to the target for good (0x00177400). An eye brought in by a wall there left the camera stuck inside Maximo.
+// During the Update it is the shown one again: the free eye may be behind a wall, and the game would push it into Maximo.
+void park(std::uint32_t follow) {
+    if (showing(follow)) put(follow + kEye, g_free);
+}
+
+void unpark(std::uint32_t follow) {
+    const Vec e = get(follow + kEye);
+    if (g_orbit && e.x == g_free.x && e.y == g_free.y && e.z == g_free.z) put(follow + kEye, g_shown);
 }
 
 // Share of the way from a to b that is free (1 = all of it): the game's own ray test, on scratch below the stack, with every register put back.
@@ -353,6 +366,12 @@ void hook(ps2::Cpu &c, std::uint32_t depth, std::uint32_t site) {
         reset();
     }
     switch (site) {
+    case kUpdateIn:
+        unpark(c.r[4].w[0]);
+        break;
+    case kUpdateOut:
+        park(c.r[16].w[0]);
+        break;
     case kTargetIn:
         g_aiming = c.r[2].w[0] != 0 && ours(c.r[16].w[0]);
         if (g_aiming) aim_in(c.r[16].w[0]);
@@ -371,7 +390,7 @@ void hook(ps2::Cpu &c, std::uint32_t depth, std::uint32_t site) {
                 put(follow + kEye, g_free);
                 if (ps2::ld32(follow + kHeadcam) == 1) put(follow + kEyeBefore, g_free);
             }
-            g_orbit = false;
+            g_orbit = g_orbit && ps2::ld32(follow + kHeadcam) == 1;  // Maximo stands still in the head camera: the orbit goes on after it
         }
         break;
     case kNoPush:

@@ -1,10 +1,14 @@
 #include "maximo_options.hpp"
 
+#include "maximo_actions.hpp"
+
 #include "ps2/cpu.hpp"
 #include "ps2/generated.hpp"
 #include "ps2/memory.hpp"
+#include "ps2/system.hpp"
 
 #include <atomic>
+#include <bit>
 #include <cstdio>
 #include <mutex>
 #include <optional>
@@ -175,6 +179,46 @@ bool frame_start(ps2::Cpu &cpu, std::uint32_t depth) {
     set_reg(cpu, 4, kMemoryCard);
     set_reg(cpu, 5, at);
     return call(cpu, depth, kSetSetting, kInitRenderFrame);
+}
+
+// The menu keeps the chosen line in s2 and FontManager's list of texts (0x00345490: how many there are) in the order of the lines. The
+// disc's own lines are at -140, -165 and -190, centred, in style 7 when not chosen.
+constexpr std::uint32_t kFonts = 0x00345490, kAddText = 0x00133490, kTextFrame = 48, kTextMark = 0x54495845;
+
+bool title_lines(ps2::Cpu &cpu, std::uint32_t depth, std::uint32_t site) {
+    const auto lines = ps2::ld32(kFonts), sp = cpu.r[29].w[0];
+    if (lines == 4 && ps2::ld32(sp + 32) == kTextMark) {  // back from the call below
+        ps2::st32(sp + 32, 0);
+        set_reg(cpu, 29, sp + kTextFrame);
+        return false;
+    }
+    if (lines != 3) return false;
+    const auto at = sp - kTextFrame;  // the text, on the game's stack: the game makes a mesh of it and keeps no pointer
+    const char *text = actions::exit_text();
+    std::uint32_t i = 0;
+    do ps2::st8(at + i, static_cast<std::uint8_t>(text[i]));
+    while (text[i++] && i < 32);
+    ps2::st32(at + 32, kTextMark);
+    set_reg(cpu, 29, at);
+    set_reg(cpu, 4, kFonts);
+    set_reg(cpu, 5, at);
+    set_reg(cpu, 6, 0);
+    set_reg(cpu, 7, 7);
+    set_reg(cpu, 8, 1);
+    cpu.f[12] = 0;
+    cpu.f[13] = std::bit_cast<std::uint32_t>(-215.0f);
+    return call(cpu, depth, kAddText, site);
+}
+
+bool title_step(ps2::Cpu &cpu) {
+    if (ps2::ld32(kFonts) != 4) return false;
+    set_reg(cpu, 18, (cpu.r[18].w[0] + cpu.r[2].w[0]) & 3u);
+    return true;
+}
+
+void title_exit() {
+    ps2::flush_memory_card();
+    ps2::halt("EXIT GAME");
 }
 
 }  // namespace maximo::options

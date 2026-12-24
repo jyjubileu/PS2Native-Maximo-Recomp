@@ -66,7 +66,7 @@ struct Preferences {
     bool bloom = true, color_grade = true;  // LUZ-RT2 round 6 (F1: "Brilho suave", "Correção de cor"): only drawn with dyn_light on
     int aspect = -1;  // -1 not chosen (4:3), 0 4:3, 1 16:9: only a build that can change the shape in play uses it
     std::string ui_language = "pt-BR";  // F1 menu language (f1text codes); PS2_UI_LANGUAGE wins; the launcher writes it too
-    std::string language;  // empty: not chosen; english, french, spanish, german or italian (only a modern boot build uses it)
+    std::string language;  // empty: not chosen; english, french, spanish, german, italian or portuguese (only a modern boot build uses it)
     bool default_keys = false;
     std::array<std::optional<std::vector<int>>, keymap::kChangeableCount> keys;
     Pad pad;

@@ -32,5 +32,9 @@ void change(const Settings &to);     // takes effect at the start of the game's 
 // The game's side, called by the generated code (cmake/maximo-options.cmake). True: the generated function returns at once.
 bool options_screen(ps2::Cpu &cpu, std::uint32_t depth);
 bool frame_start(ps2::Cpu &cpu, std::uint32_t depth);
+// The title's menu (0x00139270) with a fourth line, EXIT GAME.
+bool title_lines(ps2::Cpu &cpu, std::uint32_t depth, std::uint32_t site);  // where its three lines were just made: adds the fourth
+bool title_step(ps2::Cpu &cpu);  // up or down: true when it chose the line among the four
+void title_exit();               // the fourth line was chosen and the screen has faded out
 
 }  // namespace maximo::options

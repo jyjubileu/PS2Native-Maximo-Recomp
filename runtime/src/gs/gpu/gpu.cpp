@@ -4979,7 +4979,7 @@ struct LuzSlot {
 struct LuzFrameStats {
     std::uint64_t frame = ~0ull, triggers = 0, passes = 0, revoked = 0, sent = 0, tris = 0;
     std::uint32_t predicted = 0;
-    char seq[40] = {};  // the triggers in order (A Z read as a texture, B Z clear, C Z drawn as colour), first 39
+    char seq[40] = {};  // the triggers in order (A Z read as a texture, B Z clear, C Z drawn as colour, D screen distortion), first 39
 } g_luz_stats;
 char g_luz_kind = '?';  // the trigger being run (set by shape())
 std::uint32_t g_luz_history[4] = {};  // trigger counts of the last frames (0: none yet)
@@ -5535,6 +5535,17 @@ void shape(const std::uint32_t *setup, std::uint32_t flags, std::uint32_t prim, 
             sc.valid = false;
             return;
         }
+    }
+    // D: a distortion of the whole screen (Maximo turning into Grim): a grid of triangles blends the last picture over the finished scene and clears
+    // the Z on the way, before the clear above. The light goes on the scene first, while its Z is still there.
+    if (luz::enabled() && !luz::debug_any() && prim == 4 && zte && ztst == 1 && !zmsk && tme && (flags & 8u) && sc.valid && zbp == sc.zbp && fbp == sc.fbp &&
+        setup[12] != sc.fbp && setup[13] == sc.fbw && (setup[14] == 0x00u || setup[14] == 0x01u)) {
+        trace_trigger('D');
+        run(sc, g_applied);
+        if (luz::rt2()) luz::background_done(true);
+        g_applied = true;
+        sc.valid = false;
+        return;
     }
     if (g_applied && !multi) {
         // REX-LIGHTING-08 trace: 3D triangles drawn into the effect's Z after it ran (not occluded by it)

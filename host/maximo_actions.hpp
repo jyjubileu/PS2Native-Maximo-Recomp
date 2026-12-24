@@ -32,5 +32,6 @@ using KeyName = std::string (*)(unsigned button, bool menu);
 void show_keys(KeyName name);
 // Called where FontNode::FontNode starts, which every text of the game goes through: r6 is the text.
 void name_keys(std::uint32_t &text, std::uint32_t sp);
+const char *exit_text();  // "EXIT GAME" in the language of the game's texts
 
 }  // namespace maximo::actions
