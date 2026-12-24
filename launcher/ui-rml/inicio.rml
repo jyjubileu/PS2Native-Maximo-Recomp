@@ -107,6 +107,12 @@
 					<div class="btn" id="btn-cancelar"><span data-t="jogar.cancelar">Cancelar</span></div>
 				</div>
 				<div class="nota" id="j-inst-log"/>
+				<h3 data-t="trad.titulo">4. Tradução (opcional)</h3>
+				<div class="iso-estado" id="j-trad-estado"/>
+				<div class="botoes-inst">
+					<div class="btn" id="btn-traducao"><span data-t="trad.escolher">Escolher tradução…</span></div>
+					<div class="btn" id="btn-traducao-remover"><span data-t="trad.remover">Remover tradução</span></div>
+				</div>
 			</div>
 			<div class="bloco">
 				<h2><img sprite="i-cartao"/><span>Memory Card</span></h2>

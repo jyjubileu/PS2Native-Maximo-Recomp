@@ -41,6 +41,8 @@ def montar_comando() -> tuple[list[str], dict, Path]:
         cmd[cmd.index("--disc") + 1] = est["iso"]["caminho"]
     else:
         cmd += ["--disc", est["iso"]["caminho"]]
+    from . import traducao  # import tardio: a tradução importa este módulo
+    cmd = traducao.comando(cmd)
     saves = destino / "saves"
     cmd += ["--memcard", str(saves / "maximo.ps2"), "--window"]
     env = {k: v for k, v in os.environ.items() if not k.upper().startswith("FENIX")}

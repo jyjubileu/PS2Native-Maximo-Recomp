@@ -348,6 +348,7 @@ void pedir_simples(const char* rota) {
 
 // ---------- aba Jogar, modal e diálogo de confirmação (REX-NATIVE-03, B2; app.js da v0.3.2) ----------
 bool g_destino_editado = false, g_cancelando = false;
+bool g_traduzindo = false;  // instalando ou removendo a tradução
 Uint32 g_evt_teste = 0;  // canal de teste (--teste): evento dos comandos do stdin
 bool g_teste_mouse = false;  // o teste assumiu o mouse: só valem os eventos injetados (marca kMouseTeste)
 constexpr SDL_MouseID kMouseTeste = 0x52455854;  // "REXT"
@@ -496,6 +497,13 @@ void render_jogar() {
     }
     classe("btn-cancelar", "oculto", !andando);
     classe("btn-cancelar", "desabilitado", g_cancelando);
+    // tradução (.xdelta)
+    const std::string trad = E["traducao"]["nome"].str();
+    texto("j-trad-estado", g_traduzindo ? t("trad.instalando") : trad.empty() ? t("trad.nenhuma") : "✔ " + trad);
+    classe("j-trad-estado", "ok", !g_traduzindo && !trad.empty());
+    classe("btn-traducao", "desabilitado", !ok || rodando || g_traduzindo);
+    classe("btn-traducao-remover", "oculto", trad.empty());
+    classe("btn-traducao-remover", "desabilitado", rodando || g_traduzindo);
     // Memory Card e execução
     texto("j-cartao", sv["cartao"].str().empty() ? "—" : sv["cartao"].str());
     texto("j-cartao-info", sv["cartao_existe"].verdade() ? tv("jogar.cartao_info", {{"mb", num(sv["tamanho"].num() / 1048576, 1)},
@@ -528,6 +536,21 @@ void escolher_menu_arte() {  // caixa de arquivo do backend; a conversão para s
     g_back.pedir("/api/menu_arte/escolher", "{}", [](bool ok, const json::Valor& d, const std::string& erro) {
         if (!ok) return aviso(erro);
         if (!d["ok"].verdade() && !d["cancelado"].verdade()) aviso(d["erro"].str());
+    });
+}
+void pedir_traducao(const char* rota, const std::string& corpo) {
+    g_traduzindo = true;
+    render_jogar();
+    g_back.pedir(rota, corpo, [](bool ok, const json::Valor&, const std::string& erro) {
+        g_traduzindo = false;
+        if (!ok) aviso(erro);
+        atualizar_estado();
+    });
+}
+void escolher_traducao() {
+    g_back.pedir("/api/traducao/escolher", "{}", [](bool ok, const json::Valor& d, const std::string& erro) {
+        if (!ok) return aviso(erro);
+        if (!d["caminho"].str().empty()) pedir_traducao("/api/traducao/instalar", "{\"caminho\":" + json::aspas(d["caminho"].str()) + "}");
     });
 }
 void iniciar_instalacao(const std::string& modo) {
@@ -1177,6 +1200,8 @@ public:
             if (id == "btn-abrir-saves-2") return pedir_simples("/api/saves/abrir");
             if (id == "btn-procurar") return procurar_iso();
             if (id == "btn-menu-arte") return escolher_menu_arte();
+            if (id == "btn-traducao") return escolher_traducao();
+            if (id == "btn-traducao-remover") return pedir_traducao("/api/traducao/remover", "{}");
             if (id == "btn-verificar") return verificar();
             if (id == "btn-cancelar") return cancelar_instalacao();
             if (e->HasAttribute("data-tecla")) {
