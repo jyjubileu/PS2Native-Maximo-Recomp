@@ -50,7 +50,7 @@ def montar_comando() -> tuple[list[str], dict, Path]:
     return cmd, env, destino
 
 
-def iniciar(simular: bool = False) -> dict:
+def iniciar(simular: bool = False, tela_cheia: bool = False) -> dict:
     global _proc, _log
     from . import instalador
     if instalador.em_andamento():
@@ -58,6 +58,8 @@ def iniciar(simular: bool = False) -> dict:
     if jogo_aberto():
         raise RuntimeError(idioma.t("msg.jogo_aberto"))
     cmd, env, destino = montar_comando()
+    if tela_cheia:
+        cmd.append("--fullscreen")
     if simular:
         return {"simulado": True, "comando": cmd}
     (destino / "saves").mkdir(parents=True, exist_ok=True)
@@ -71,6 +73,11 @@ def iniciar(simular: bool = False) -> dict:
     _proc = subprocess.Popen(cmd, env=env, cwd=str(Path(cmd[0]).parent), stdin=subprocess.DEVNULL, stdout=saida,
                              stderr=subprocess.STDOUT, creationflags=subprocess.CREATE_NO_WINDOW)
     return {"iniciado": True, "pid": _proc.pid, "log": str(_log)}
+
+
+def esperar() -> int:
+    """Espera o jogo aberto por iniciar() fechar e devolve o código de saída dele (--play do RecompLauncher)."""
+    return _proc.wait() if _proc is not None else 1
 
 
 def estado() -> dict:
