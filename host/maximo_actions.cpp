@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <string>
 #include <string_view>
 
 namespace ps2::ipu {
@@ -39,6 +40,45 @@ bool menu_text(std::uint32_t text) {
     if (table > ps2::kRamSize - 4096 * 12) return false;
     return std::any_of(std::begin(kMenuTexts), std::end(kMenuTexts),
                        [&](unsigned i) { return i < count && ps2::ld32(table + i * 12) == text; });
+}
+
+struct SaveText { unsigned line; const char *text[5]; };
+constexpr SaveText kSaveTexts[] = {
+#include "maximo_save_texts.inc"
+};
+
+std::string game_string(std::uint32_t at, std::size_t longest) {
+    std::string out;
+    for (; out.size() <= longest && at < ps2::kRamSize; ++at) {
+        const char c = static_cast<char>(ps2::ld8(at));
+        if (!c) break;
+        out += c;
+    }
+    return out;
+}
+
+// The PC's words for a line about the memory card (UTF-8), or nullptr. The disc's own "saving" line tells the language; a translated
+// disc has another one and keeps all its texts.
+const char *save_text(std::uint32_t text) {
+    constexpr unsigned kSaving = 58;
+    constexpr const char *kSavingStarts[] = {"Saving Data.", "Sauvegarde des donn", "Daten werden gespeichert.", "Guardando los datos.", "Salvataggio dei dati"};
+    const auto table = ps2::ld32(kTexts);
+    if (ps2::ld32(kTextCount) < 89 || table > ps2::kRamSize - 4096 * 12) return nullptr;
+    const auto saving = game_string(ps2::ld32(table + kSaving * 12), 64);
+    for (std::size_t i = 0; i < 5; ++i)
+        if (saving.starts_with(kSavingStarts[i]))
+            for (const auto &t : kSaveTexts)
+                if (t.text[i] && ps2::ld32(table + t.line * 12) == text) return t.text[i];
+    return nullptr;
+}
+
+std::string latin1(std::string_view utf8) {  // the game's own encoding; the texts above only use letters it has
+    std::string out;
+    for (std::size_t i = 0; i < utf8.size(); ++i) {
+        const auto c = static_cast<unsigned char>(utf8[i]);
+        out += static_cast<char>(c < 0x80 ? c : ((c & 3) << 6) | (static_cast<unsigned char>(utf8[++i]) & 0x3F));
+    }
+    return out;
 }
 
 }  // namespace
@@ -82,15 +122,13 @@ void show_keys(KeyName name) { g_key_name.store(name, std::memory_order_relaxed)
 
 void name_keys(std::uint32_t &text, std::uint32_t sp) {
     const auto name = g_key_name.load(std::memory_order_relaxed);
-    if (!name || !pal_menus()) return;
+    if (!pal_menus()) return;
     constexpr std::uint32_t kBelow = 4096, kLongest = 255;  // free stack, under what the constructor and its callees use
     if (text > ps2::kRamSize - 1024 || sp > ps2::kRamSize || sp < 0x00100000 + kBelow) return;
-    std::string from, to;
-    for (std::uint32_t at = text; from.size() <= kLongest; ++at) {
-        const char c = static_cast<char>(ps2::ld8(at));
-        if (!c) break;
-        from += c;
-    }
+    const std::string original = game_string(text, kLongest);
+    const char *const pc = save_text(text);
+    const std::string from = pc ? latin1(pc) : original;
+    std::string to;
     // where the game's font keeps its pictures of buttons, and the two it writes in full, in every language
     constexpr struct { std::string_view mark; unsigned button; } kMarks[] = {
         {"\\", 0x4000}, {"^", 0x1000}, {"]", 0x8000}, {"[", 0x2000}, {"#", 0x400}, {"{", 0x800}, {"$", 0x100}, {"|", 0x200}, {"START", 8}, {"SELECT", 1},
@@ -102,11 +140,11 @@ void name_keys(std::uint32_t &text, std::uint32_t sp) {
     const bool menu = menu_text(text);
     for (std::size_t i = 0; i < from.size();) {
         const auto mark = std::find_if(std::begin(kMarks), std::end(kMarks), [&](const auto &m) { return from.compare(i, m.mark.size(), m.mark) == 0; });
-        const auto key = mark == std::end(kMarks) ? std::string() : name(mark->button, menu);
+        const auto key = !name || mark == std::end(kMarks) ? std::string() : name(mark->button, menu);
         if (key.empty()) to += from[i++];
         else to += key, i += mark->mark.size();
     }
-    if (to == from) return;
+    if (to == original) return;
     constexpr std::size_t kLine = 42;  // letters across the box of the inventory
     const auto shorten = [&](std::string_view what, std::string_view with) {
         for (std::size_t at; to.size() > kLine && (at = to.find(what)) != std::string::npos;) to.replace(at, what.size(), with);
