@@ -193,7 +193,7 @@
  "opt.fmv_aspect.pillarbox": "4:3 mit Balken",
  "opt.fmv_aspect.zoom": "4:3 mit Zoom",
  "rot.menu_aspect": "Menüs in 16:9",
- "opt.menu_aspect.stretch": "Strecken",
+ "opt.menu_aspect.stretch": "Vollbild",
  "opt.menu_aspect.pillarbox": "4:3 mit Balken",
  "opt.menu_aspect.art": "4:3 mit Bild",
  "cfg.menu_arte.escolher": "Bild auswählen…",

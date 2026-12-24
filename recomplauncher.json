@@ -58,7 +58,7 @@
       "group": "Display",
       "when": {"aspect": "16:9"},
       "choices": [
-        {"label": "Stretch", "set": {"menu_aspect": "stretch"}},
+        {"label": "Fullscreen", "set": {"menu_aspect": "stretch"}},
         {"label": "4:3 with bars", "set": {"menu_aspect": "pillarbox"}},
         {"label": "4:3 with art", "set": {"menu_aspect": "art"}}
       ],

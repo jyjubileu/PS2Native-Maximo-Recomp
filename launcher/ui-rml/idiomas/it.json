@@ -193,7 +193,7 @@
  "opt.fmv_aspect.pillarbox": "4:3 con bande",
  "opt.fmv_aspect.zoom": "4:3 con zoom",
  "rot.menu_aspect": "Menu in 16:9",
- "opt.menu_aspect.stretch": "Allunga",
+ "opt.menu_aspect.stretch": "Schermo intero",
  "opt.menu_aspect.pillarbox": "4:3 con bande",
  "opt.menu_aspect.art": "4:3 con immagine",
  "cfg.menu_arte.escolher": "Scegli immagine…",
