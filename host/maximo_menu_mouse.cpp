@@ -85,9 +85,9 @@ std::vector<Menu> build() {
         for (int r = 0; r < 2; ++r)
             for (int c = 0; c < 12; ++c) m.items.push_back(cell(r * 12 + c, c, r, xs[r][c] - 20, xs[r][c] + 20, ys[r][c], 20));
         // the counters at the top right (31 Death Coin, 32/33 Soul Stone, 34 Koin, 35 Iron Key) are a row above columns 7..11
-        // (row -1); 33 is the Soul Stone again, so it gets no area of its own
-        const int hud[5] = {405, 461, 461, 519, 572};
-        for (int c = 0; c < 5; ++c) m.items.push_back(cell(31 + c, 7 + c, -1, hud[c] - 25, c == 2 ? hud[c] - 25 : hud[c] + 25, 48, 22));
+        // (row -1); 33 is the Soul Stone again, reached from the right: detect() reads it as 32
+        const int hud[5] = {405, 461, 0, 519, 572};
+        for (int c : {0, 1, 3, 4}) m.items.push_back(cell(31 + c, 7 + c, -1, hud[c] - 25, hud[c] + 25, 48, 22));
         m.wrap = 12;
         t.push_back(std::move(m));
     }
@@ -189,7 +189,7 @@ const MenuMouse::Menu *MenuMouse::detect(int &idx) const {
         if (m.idx_addr) {
             const auto v = ps2::ld32(m.idx_addr);
             if (v < m.idx_lo || v > m.idx_hi) continue;
-            idx = static_cast<int>(v);
+            idx = static_cast<int>(m.cond == 3 && v == 33 ? 32 : v);
         }
         return &m;
     }
