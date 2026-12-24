@@ -46,6 +46,19 @@ struct SaveText { unsigned line; const char *text[5]; };
 constexpr SaveText kSaveTexts[] = {
 #include "maximo_save_texts.inc"
 };
+// The Brazilian fan translation (it takes Spanish's place). Its font draws the a with a tilde where the disc has the one with two dots.
+struct PortugueseText { unsigned line; const char *text; };
+constexpr PortugueseText kPortugueseTexts[] = {
+    {16, "Nenhum arquivo de save neste PC."}, {17, "Você pode jogar, mas o jogo näo será salvo."}, {18, " "},
+    {20, "Ainda näo há um arquivo"}, {21, "de save neste PC."}, {23, "Näo há jogos salvos neste PC."}, {24, " "},
+    {26, "Os jogos salvos neste PC"}, {27, "podem estar corrompidos."}, {29, "Os jogos salvos neste PC"}, {30, "podem estar corrompidos."},
+    {33, "Ainda näo há um arquivo"}, {34, "de save neste PC."}, {35, "Criar um novo arquivo de save?"},
+    {38, "Aperte o botäo ~\\ ; para continuar."}, {39, "Criando o arquivo de save..."}, {40, "Näo feche o jogo."}, {41, " "},
+    {42, "Arquivo de save näo criado."}, {43, "Ainda näo há um arquivo"}, {44, "de save neste PC."}, {46, "Arquivo de save criado."},
+    {47, "Näo há espaço livre suficiente"}, {48, "no arquivo de save deste PC."}, {49, " "}, {51, "Nenhum arquivo de save neste PC."}, {52, " "},
+    {54, "Näo há espaço livre suficiente"}, {55, "no arquivo de save deste PC."}, {56, " "},
+    {58, "Salvando o jogo..."}, {59, "Näo feche o jogo."}, {60, " "}, {62, "Erro ao criar o arquivo de save!"},
+    {67, "Carregando o jogo..."}, {68, "Näo feche o jogo."}, {69, " "}, {73, "Näo há jogos salvos neste PC."}, {74, " "}};
 
 std::string game_string(std::uint32_t at, std::size_t longest) {
     std::string out;
@@ -57,8 +70,8 @@ std::string game_string(std::uint32_t at, std::size_t longest) {
     return out;
 }
 
-// The PC's words for a line about the memory card (UTF-8), or nullptr. The disc's own "saving" line tells the language; a translated
-// disc has another one and keeps all its texts.
+// The PC's words for a line about the memory card (UTF-8), or nullptr. The disc's own "saving" line tells the language; a
+// translated disc has another one and keeps all its texts, but for the Portuguese one above.
 const char *save_text(std::uint32_t text) {
     constexpr unsigned kSaving = 58;
     constexpr const char *kSavingStarts[] = {"Saving Data.", "Sauvegarde des donn", "Daten werden gespeichert.", "Guardando los datos.", "Salvataggio dei dati"};
@@ -69,6 +82,9 @@ const char *save_text(std::uint32_t text) {
         if (saving.starts_with(kSavingStarts[i]))
             for (const auto &t : kSaveTexts)
                 if (t.text[i] && ps2::ld32(table + t.line * 12) == text) return t.text[i];
+    if (saving.starts_with("Salvando. N\xE4o remova"))
+        for (const auto &t : kPortugueseTexts)
+            if (ps2::ld32(table + t.line * 12) == text) return t.text;
     return nullptr;
 }
 
