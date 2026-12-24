@@ -259,6 +259,8 @@ void enlarge_backgrounds(std::uint32_t node, unsigned depth) {
     for (std::uint32_t i = 0; i < count; ++i) enlarge_backgrounds(ps2::ld32(children + 4 * i), depth + 1);
 }
 
+constexpr std::uint32_t kPauseOrInventory = 0x0032d1ec, kInventoryChoice = 0x00345738, kInventoryCursor = kInterface + 0x320;
+
 void apply(const ps2::Cpu &cpu) {
     if (!g_state.moved.empty()) restore();  // a restore that never came (a state was loaded in between)
     const float unit = anchor_unit(cpu);
@@ -287,6 +289,9 @@ void apply(const ps2::Cpu &cpu) {
             }
         }
     }
+    // the inventory's cursor on a counter (31 to 35: maximo_menu_mouse.cpp) goes with the counters
+    if (ps2::ld32(kPauseOrInventory) == 2 && ps2::ld32(kInventoryChoice) - 31u <= 4u)
+        move_tree(ps2::ld32(kInventoryCursor), kLayout.right * unit, 0);
     enlarge_backgrounds(ps2::ld32(kSceneRoot), 0);
     g_state.dx = unit;
     report();

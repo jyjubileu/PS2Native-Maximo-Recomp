@@ -1,5 +1,7 @@
 ﻿#include "maximo_menu_mouse.hpp"
 
+#include "maximo_hud.hpp"
+
 #include "ps2/memory.hpp"
 #include "ps2/os.hpp"
 #include "ps2/system.hpp"
@@ -55,8 +57,8 @@ std::vector<Item> list(std::initializer_list<int> ys, int half, int x0, int x1) 
 
 std::vector<Menu> build() {
     std::vector<Menu> t;
-    // the title's two steps share mode 3 and the index; 0x1ffe890 says which: 2 the main menu, 4 "select game difficulty"
-    t.push_back({"main", 3, 4, 0x01ffe8b0, 0, 2, list({344, 368, 391}, 11, 230, 410), {}, kTriangle, 0, kUp, kDown});
+    // the title's two steps share the index; 0x1ffe890 says which: 2 the main menu, 4 "select game difficulty"
+    t.push_back({"main", 4, 4, 0x01ffe8b0, 0, 3, list({344, 368, 391, 414}, 11, 230, 410), {}, kTriangle, 0, kUp, kDown});
     t.push_back({"difficulty", 3, 5, 0x01ffe8b0, 0, 1,
                  {cell(0, 0, 0, 170, 275, 373, 12), cell(1, 1, 0, 330, 410, 373, 12)}, {}, kTriangle, 0, kLeft, kRight});
     {
@@ -125,7 +127,8 @@ bool log_on() {
 const Item *hit(const Menu &m, double x, double y) {
     for (const auto *list : {&m.values, &m.items})
         for (const Item &i : *list)
-            if (x >= i.x0 && x <= i.x1 && y >= i.y0 && y <= i.y1) return &i;
+            // in 16:9 the inventory's counters go to the edge of the screen (maximo_hud.cpp)
+            if (const double at = m.cond == 3 && i.row < 0 && ps2::widescreen() ? x - hud::kCounterShift : x; at >= i.x0 && at <= i.x1 && y >= i.y0 && y <= i.y1) return &i;
     return nullptr;
 }
 

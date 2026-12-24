@@ -94,7 +94,7 @@ bool menu_wants_43() {
     // 1..4 in the title menu (1 fade-in, 2 main menu, 3 fade-out, 4 difficulty) and a return address (0x19d9bc) in play
     const auto step = ps2::ld32(kTitleStep);
     if ((mode == 0 || mode == 1) && step == 0x50000 && ps2::ld32(kLevel) != 0) return true;  // a loading screen can show 0x50000 too, without a level
-    if (mode == 3 && step >= 1 && step <= 4) return true;
+    if ((mode == 3 || mode == 4) && step >= 1 && step <= 4) return true;  // (4 lines in the main menu, with EXIT GAME)
     if (ps2::ld32(kLevel) == 0) return mode == 0xC || mode == 0xE || mode == 0x12 || mode == 0x17;
     // 0x32d1ec turns 2 when Select is pressed. Not the mode: it is how many texts are on the screen, and each item's hint has its own
     return ps2::ld32(kPauseOrInventory) == 2;

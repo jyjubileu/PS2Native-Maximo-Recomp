@@ -70,19 +70,27 @@ std::string game_string(std::uint32_t at, std::size_t longest) {
     return out;
 }
 
-// The PC's words for a line about the memory card (UTF-8), or nullptr. The disc's own "saving" line tells the language; a
-// translated disc has another one and keeps all its texts, but for the Portuguese one above.
-const char *save_text(std::uint32_t text) {
+// The language of the disc's texts, by its own "saving" line: 0 to 4 as in SaveText, kPortuguese, or -1 (another translation).
+constexpr int kPortuguese = 5;
+int text_language() {
     constexpr unsigned kSaving = 58;
     constexpr const char *kSavingStarts[] = {"Saving Data.", "Sauvegarde des donn", "Daten werden gespeichert.", "Guardando los datos.", "Salvataggio dei dati"};
     const auto table = ps2::ld32(kTexts);
-    if (ps2::ld32(kTextCount) < 89 || table > ps2::kRamSize - 4096 * 12) return nullptr;
+    if (ps2::ld32(kTextCount) < 89 || table > ps2::kRamSize - 4096 * 12) return -1;
     const auto saving = game_string(ps2::ld32(table + kSaving * 12), 64);
-    for (std::size_t i = 0; i < 5; ++i)
-        if (saving.starts_with(kSavingStarts[i]))
-            for (const auto &t : kSaveTexts)
-                if (t.text[i] && ps2::ld32(table + t.line * 12) == text) return t.text[i];
-    if (saving.starts_with("Salvando. N\xE4o remova"))
+    for (int i = 0; i < 5; ++i)
+        if (saving.starts_with(kSavingStarts[i])) return i;
+    return saving.starts_with("Salvando. N\xE4o remova") ? kPortuguese : -1;
+}
+
+// The PC's words for a line about the memory card (UTF-8), or nullptr. An unknown translation keeps all its texts.
+const char *save_text(std::uint32_t text) {
+    const int language = text_language();
+    const auto table = ps2::ld32(kTexts);
+    if (language >= 0 && language < kPortuguese)
+        for (const auto &t : kSaveTexts)
+            if (t.text[language] && ps2::ld32(table + t.line * 12) == text) return t.text[language];
+    if (language == kPortuguese)
         for (const auto &t : kPortugueseTexts)
             if (ps2::ld32(table + t.line * 12) == text) return t.text;
     return nullptr;
@@ -98,6 +106,11 @@ std::string latin1(std::string_view utf8) {  // the game's own encoding; the tex
 }
 
 }  // namespace
+
+const char *exit_text() {
+    constexpr const char *kExit[] = {"EXIT GAME", "QUITTER LE JEU", "SPIEL BEENDEN", "SALIR DEL JUEGO", "ESCI DAL GIOCO", "SAIR DO JOGO"};
+    return kExit[std::max(text_language(), 0)];
+}
 
 Moment moment() {
     if (ps2::ipu::movie_active()) return Moment::scene;
