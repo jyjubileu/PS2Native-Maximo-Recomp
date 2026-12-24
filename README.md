@@ -33,13 +33,13 @@ performance, reproducibility and widescreen gameplay.
 
 ## ⬇️ Download: ReX Native launcher
 
-**[MaximoRex 0.8.1 (experimental) — latest release](https://github.com/jyjubileu/PS2Native-Maximo-Recomp/releases/latest)**
+**[MaximoRex 0.8.5 (experimental) — latest release](https://github.com/jyjubileu/PS2Native-Maximo-Recomp/releases/latest)**
 
 <a href="https://recomplauncher.com/game/ps2native-maximo-recomp"><picture><source media="(prefers-color-scheme: dark)" srcset="https://recomplauncher.com/assets/press/launcher/badge-light.svg"><img alt="Get it on RecompLauncher" src="https://recomplauncher.com/assets/press/launcher/badge-dark.svg" height="48"></picture></a>
 
 Two ways to play, with the same game, saves and settings: our own launcher (below), or [RecompLauncher](https://recomplauncher.com/game/ps2native-maximo-recomp), which installs, sets up and starts the game for you.
 
-1. Download `MaximoRex-0.8.1-Windows-x64.zip` and extract it to a folder of your own. Updating from an older version? Copy the new files over the old folder and use **Repair** on the Play page: it rebuilds the game and keeps your saves. Coming from 0.8.0, no repair is needed.
+1. Download `MaximoRex-0.8.5-Windows-x64.zip` and extract it to a folder of your own. Updating from an older version? Copy the new files over the old folder and use **Repair** on the Play page: it rebuilds the game and keeps your saves.
 2. Run `MaximoReX-Native.exe`, point it to **your own PAL disc image** (`SLES_517.59`) and click **Install**.
 3. The installer downloads the build tools (llvm-mingw and CMake, ~234 MiB, SHA-256 checked, cancel and resume supported) and compiles the native game on your PC. Then press **Play**.
 
@@ -47,6 +47,7 @@ The launcher is a native window (SDL3 + RmlUi) in six languages (Portuguese, Eng
 
 ## ✨ Current highlights
 
+- **0.8.5:** the game's menus fill a 16:9 screen with their original art, Portuguese as a sixth game language (bring the fan translation's `.xdelta`; it is not included), save messages that talk about the PC, EXIT GAME in the main menu, and fixes for the modern camera, the transformation's lighting and the inventory cursor.
 - **0.8.1:** works with RecompLauncher (one-click setup from your ISO, settings on the game's page, saves backup), and the download is now a `.zip`.
 - **0.8.0:** keyboard and mouse like a PC game's, an F1 menu that looks and sounds like the game's OPTIONS, a modern camera that comes closer at walls, optional dynamic lighting with new shadows, a cleaner picture, and a launcher that plays your own music and lets you replace its art.
 - **0.7.0:** left stick with DualShock 2 diagonals, mouse in the game's menus, 4:3 videos and in-engine cutscenes in 16:9 without stretching, title menu and inventory in 4:3 with bars or your own art, optional modern camera, PCSX2 HD texture packs, GTAO, fewer hitches on rebuilds, and the F1 menu in six languages synced with the launcher.
@@ -108,10 +109,10 @@ Generated game-specific material stays under ignored local directories. For deta
 | [3](docs/maximo-rex/stage-3-vif-vu-timing.md) | DMA1, VIF1 and VU1 timing | Identified VI branch-backup lifetime issue |
 | [4](docs/maximo-rex/stage-4-vi-branch-timing.md) | Correct VU1 timing | Fixed branch behavior and validated the terrain scene |
 
-Later stages (Base 3 and Base 4: aspect ratio, modern boot, anchored HUD, image clarity, SSAO, Fluidez; Evolution E1–E5f; the 0.7.0 and 0.8.0 runtimes) are merged into `main`. The ReX Native launcher lives in [`launcher/`](launcher/LEIA-ME.md); each launcher version has a `launcher-*` tag.
+Later stages (Base 3 and Base 4: aspect ratio, modern boot, anchored HUD, image clarity, SSAO, Fluidez; Evolution E1–E5f; the 0.7.0, 0.8.0 and 0.8.5 runtimes) are merged into `main`. The ReX Native launcher lives in [`launcher/`](launcher/LEIA-ME.md); each launcher version has a `launcher-*` tag.
 
 **Code provenance:** [upstream revision and project history](docs/maximo-rex/provenance.md).  
-**Current release:** [`launcher-native-v0.8.0`](https://github.com/jyjubileu/PS2Native-Maximo-Recomp/releases/tag/launcher-native-v0.8.0).
+**Current release:** [`launcher-native-v0.8.5`](https://github.com/jyjubileu/PS2Native-Maximo-Recomp/releases/tag/launcher-native-v0.8.5).
 
 ## ❤️ Support development
 
