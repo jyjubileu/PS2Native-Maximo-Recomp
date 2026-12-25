@@ -116,6 +116,8 @@
  "rot.dyn_light": "Dynamische Beleuchtung",
  "rot.bloom": "Sanftes Leuchten",
  "rot.color_grade": "Farbkorrektur",
+ "rot.bloom_strength": "Leuchtstärke",
+ "rot.color_grade_strength": "Farbkorrekturstärke",
  "rot.ao_mode": "Umgebungsverdeckung",
  "rot.ao_quality": "Verdeckungsqualität",
  "rot.ao_intensity": "Verdeckungsstärke",

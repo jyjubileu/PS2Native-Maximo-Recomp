@@ -116,6 +116,8 @@
  "rot.dyn_light": "Iluminação dinâmica",
  "rot.bloom": "Brilho suave",
  "rot.color_grade": "Correção de cor",
+ "rot.bloom_strength": "Intensidade do brilho",
+ "rot.color_grade_strength": "Intensidade da cor",
  "rot.ao_mode": "Oclusão ambiente",
  "rot.ao_quality": "Qualidade da oclusão",
  "rot.ao_intensity": "Intensidade da oclusão",

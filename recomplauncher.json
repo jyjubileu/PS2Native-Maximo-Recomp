@@ -176,12 +176,28 @@
       "defaults": {"bloom": "on"}
     },
     {
+      "id": "bloom_strength",
+      "label": "Soft Bloom Strength",
+      "group": "Lighting",
+      "when": {"dyn_light": "on", "bloom": "on"},
+      "slider": {"key": "bloom_strength", "min": 0, "max": 100, "step": 5, "format": "%.0f"},
+      "defaults": {"bloom_strength": "60"}
+    },
+    {
       "id": "color_grade",
       "label": "Color Grading",
       "group": "Lighting",
       "when": {"dyn_light": "on"},
       "choices": [{"label": "Off", "set": {"color_grade": "off"}}, {"label": "On", "set": {"color_grade": "on"}}],
       "defaults": {"color_grade": "on"}
+    },
+    {
+      "id": "color_grade_strength",
+      "label": "Color Grading Strength",
+      "group": "Lighting",
+      "when": {"dyn_light": "on", "color_grade": "on"},
+      "slider": {"key": "color_grade_strength", "min": 0, "max": 100, "step": 5, "format": "%.0f"},
+      "defaults": {"color_grade_strength": "60"}
     },
     {
       "id": "ao_mode",

@@ -116,6 +116,8 @@
  "rot.dyn_light": "Dynamic lighting",
  "rot.bloom": "Soft bloom",
  "rot.color_grade": "Color grading",
+ "rot.bloom_strength": "Bloom strength",
+ "rot.color_grade_strength": "Color grading strength",
  "rot.ao_mode": "Ambient occlusion",
  "rot.ao_quality": "Occlusion quality",
  "rot.ao_intensity": "Occlusion intensity",
