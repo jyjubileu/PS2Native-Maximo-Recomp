@@ -118,6 +118,7 @@
  "rot.color_grade": "Corrección de color",
  "rot.bloom_strength": "Intensidad del brillo",
  "rot.color_grade_strength": "Intensidad del color",
+ "rot.fog": "Niebla",
  "rot.ao_mode": "Oclusión ambiental",
  "rot.ao_quality": "Calidad de la oclusión",
  "rot.ao_intensity": "Intensidad de la oclusión",

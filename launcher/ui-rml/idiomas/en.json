@@ -118,6 +118,7 @@
  "rot.color_grade": "Color grading",
  "rot.bloom_strength": "Bloom strength",
  "rot.color_grade_strength": "Color grading strength",
+ "rot.fog": "Fog",
  "rot.ao_mode": "Ambient occlusion",
  "rot.ao_quality": "Occlusion quality",
  "rot.ao_intensity": "Occlusion intensity",

@@ -118,6 +118,7 @@
  "rot.color_grade": "Correction des couleurs",
  "rot.bloom_strength": "Intensité de la lueur",
  "rot.color_grade_strength": "Intensité des couleurs",
+ "rot.fog": "Brouillard",
  "rot.ao_mode": "Occlusion ambiante",
  "rot.ao_quality": "Qualité de l'occlusion",
  "rot.ao_intensity": "Intensité de l'occlusion",

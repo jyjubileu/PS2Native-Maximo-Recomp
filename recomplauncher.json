@@ -200,6 +200,14 @@
       "defaults": {"color_grade_strength": "60"}
     },
     {
+      "id": "fog",
+      "label": "Fog",
+      "group": "Lighting",
+      "when": {"dyn_light": "on"},
+      "slider": {"key": "fog", "min": 0, "max": 100, "step": 5, "format": "%.0f"},
+      "defaults": {"fog": "50"}
+    },
+    {
       "id": "ao_mode",
       "label": "Ambient Occlusion",
       "group": "Lighting",

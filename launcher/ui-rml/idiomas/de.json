@@ -118,6 +118,7 @@
  "rot.color_grade": "Farbkorrektur",
  "rot.bloom_strength": "Leuchtstärke",
  "rot.color_grade_strength": "Farbkorrekturstärke",
+ "rot.fog": "Nebel",
  "rot.ao_mode": "Umgebungsverdeckung",
  "rot.ao_quality": "Verdeckungsqualität",
  "rot.ao_intensity": "Verdeckungsstärke",
