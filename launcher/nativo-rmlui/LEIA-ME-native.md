@@ -1,7 +1,7 @@
-# Maximo ReX Launcher: ReX Native (v0.8.5, experimental)
+# Maximo ReX Launcher: ReX Native (v0.9.0-plus-teste, experimental)
 
 Launcher do Maximo ReX com o visual aprovado (kit V1 da Duda). Instala o jogo a partir da **sua** ISO PAL
-(SLES_517.59): a fonte do runtime 0.8.5 (tag `maximo-rex-0.8.5`, commit `c3445d5`) é compilada nesta máquina. A distribuição não contém a ISO, arquivos extraídos do disco
+(SLES_517.59): a fonte da MaximoRex Plus (base nova do PS2Native com o renderizador do PCSX2) é compilada nesta máquina. A distribuição não contém a ISO, arquivos extraídos do disco
 nem gravações de memória do jogo.
 
 ## Requisitos
@@ -118,14 +118,14 @@ Esses itens aparecem na interface como **EM DESENVOLVIMENTO** e não fazem nada:
 ## Arquivos
 
 ```
-MaximoRex 0.8.5\          distribuição (gerada por launcher\empacotar.py --host nativo na bancada)
+MaximoRex Plus\           distribuição (gerada por launcher\empacotar.py --host nativo na bancada)
   MaximoReX-Native.exe     janela própria (C++17, SDL3, RmlUi, FreeType; OpenGL 3.3)
   SDL3.dll                 SDL 3.4 (licenças em licencas\)
   recomplauncher.json      como o RecompLauncher instala, configura e abre o jogo
   imagens\                 artes da tela inicial, que você pode trocar
   licencas\                SDL3, RmlUi e FreeType
   ferramentas\             python, llvm-mingw (clang), cmake, ninja
-  runtime\                 fonte da tag maximo-rex-0.8.5 + third_party, PNACH 16:9, entries.txt, manifesto.json
+  runtime\                 fonte da MaximoRex Plus (GPL-3.0-or-later, LICENSE e NOTICE.txt em runtime\fonte) + third_party, PNACH 16:9, entries.txt, manifesto.json
   launcher\
     launcher.py            entrada do backend (--ipc: chamado pelo MaximoReX-Native.exe, pedidos JSON por stdin/stdout)
     ui-rml\                tela em RML/RCSS; idiomas\ com os textos dos 6 idiomas (JSON)
