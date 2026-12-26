@@ -47,11 +47,23 @@ def git(bancada: Path, *args: str, binario: bool = False):
     return r.stdout if binario else r.stdout.decode("utf-8").strip()
 
 
+def arquivos_da_pasta(bancada: Path, fonte: Path) -> tuple[list[str], str]:
+    """Os arquivos do Git e os novos ainda sem commit, e o SHA-1 do conteúdo: é ele que diz ao launcher que a build é de outra versão."""
+    exe = bancada / "toolchain" / "mingit" / "cmd" / "git.exe"
+    saida = subprocess.run([str(exe), "-C", str(fonte), "ls-files", "-coz", "--exclude-standard"], capture_output=True, check=True).stdout
+    arquivos = sorted({r for r in saida.decode("utf-8").split("\0") if r and (fonte / r).is_file()})
+    soma = hashlib.sha1()
+    for r in arquivos:
+        soma.update(r.encode() + b"\0" + hashlib.sha1((fonte / r).read_bytes()).digest())
+    return arquivos, soma.hexdigest()
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("saida", type=Path)
     ap.add_argument("--bancada", type=Path, default=AQUI.parents[2] if len(AQUI.parents) > 2 else Path("C:/MaximoRex-Fenix"))
     ap.add_argument("--tag", default="maximo-rex-base-3")
+    ap.add_argument("--fonte", type=Path, help="MaximoRex Plus: leva os arquivos desta pasta como estão (com o que ainda não tem commit) em vez da --tag")
     ap.add_argument("--host", choices=("webview2", "nativo"), default="webview2",
                     help="nativo: ReX Native (C++ + SDL3 + RmlUi + FreeType, REX-NATIVE-03), sem WebView2")
     ap.add_argument("--ferramentas", choices=("completas", "baixar"), default="completas",
@@ -73,17 +85,27 @@ def main() -> int:
     if a.ferramentas == "baixar":  # antes de copiar qualquer coisa: a toolchain da bancada precisa ser exatamente a da lista
         extras = entradas_baixaveis(bancada / "toolchain", baixar.lista())
 
-    commit = git(bancada, "rev-parse", f"{a.tag}^{{commit}}")
-    log(f"tag {a.tag} = {commit[:7]}")
+    if a.fonte:
+        arquivos, commit = arquivos_da_pasta(bancada, a.fonte.resolve())
+        log(f"pasta {a.fonte}: {len(arquivos)} arquivos, conteúdo {commit[:7]}")
+    else:
+        commit = git(bancada, "rev-parse", f"{a.tag}^{{commit}}")
+        log(f"tag {a.tag} = {commit[:7]}")
     runtime = saida / "runtime"
     fonte = runtime / "fonte"
     fonte.mkdir(parents=True)
 
-    log("fonte: git archive da tag")
-    with zipfile.ZipFile(io.BytesIO(git(bancada, "archive", "--format=zip", a.tag, binario=True))) as z:
-        z.extractall(fonte)
-    log("third_party (wgpu-native, SDL2, DXC)")
-    shutil.copytree(bancada / "repo" / "third_party", fonte / "third_party")
+    if a.fonte:
+        for rel in arquivos:
+            (fonte / rel).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(a.fonte / rel, fonte / rel)
+    else:
+        log("fonte: git archive da tag")
+        with zipfile.ZipFile(io.BytesIO(git(bancada, "archive", "--format=zip", a.tag, binario=True))) as z:
+            z.extractall(fonte)
+    log("third_party (wgpu-native, SDL2, shaderc)")
+    # O DXC fica de fora: os termos da Microsoft não combinam com a GPL. Só o renderizador antigo o usava; sem ele, vale o FXC do Windows
+    shutil.copytree((a.fonte or bancada / "repo") / "third_party", fonte / "third_party", dirs_exist_ok=True, ignore=shutil.ignore_patterns("dxc"))
 
     log("gravações: só entries.txt (endereços); overlays/vu0/vu1 ficam de fora")
     for perfil in ("4x3", "16x9"):
@@ -164,7 +186,15 @@ def host_nativo(bancada: Path, saida: Path) -> None:
     shutil.copy2(deps / "rmlui-src/RmlUi-6.3/LICENSE.txt", lic / "RmlUi-LICENSE.txt")
     shutil.copy2(deps / "freetype-src/freetype-2.15.0/LICENSE.TXT", lic / "FreeType-LICENSE.txt")
     shutil.copy2(deps / "freetype-src/freetype-2.15.0/docs/FTL.TXT", lic / "FreeType-FTL.txt")
+    for nome in ("LICENSE", "LICENSE-MIT.txt", "NOTICE.txt"):
+        shutil.copy2(AQUI.parent / nome, lic / f"MaximoRex-{nome}")
+    shutil.copy2(saida / "runtime/fonte/pcsx2-gs/shaderc/LICENSE", lic / "Apache-2.0.txt")
     (lic / "LEIA-ME.txt").write_text(
+        "MaximoRex: GPL-3.0-or-later (MaximoRex-LICENSE e MaximoRex-NOTICE.txt). O código do jogo está em runtime\\fonte; o do launcher, em "
+        "https://github.com/jyjubileu/PS2Native-Maximo-Recomp.\n"
+        "O jogo é da Capcom e não acompanha o programa: vem do disco do próprio jogador.\n"
+        "wgpu-native (MIT ou Apache-2.0), shaderc e Ninja (Apache-2.0): Apache-2.0.txt. SDL2: zlib, o mesmo texto de SDL3-LICENSE.txt.\n"
+        "Python, CMake e llvm-mingw levam as suas licenças na própria pasta, em ferramentas.\n"
         "O MaximoReX-Native.exe usa SDL3 3.4.20 (zlib), RmlUi 6.3 (MIT) e FreeType 2.15.0 (FreeType License, FTL).\n"
         "Portions of this software are copyright (c) 2026 The FreeType Project (www.freetype.org). All rights reserved.\n"
         "As fontes Segoe UI e Georgia são lidas da pasta de fontes do Windows e não acompanham o launcher.\n", encoding="utf-8")
@@ -194,7 +224,7 @@ def manifesto_final(saida: Path, runtime: Path, commit: str, a, ambiente, extras
                                                          "sha256": hashlib.sha256(p.read_bytes()).hexdigest()}
     arquivos.update(extras or {})  # ferramentas baixadas: ausentes da pasta, presentes no manifesto
     manifesto = {
-        "launcher": ambiente.LAUNCHER_VERSAO, "base": a.tag, "commit": commit, "ferramentas": a.ferramentas,
+        "launcher": ambiente.LAUNCHER_VERSAO, "base": "Plus (teste)" if a.fonte else a.tag, "commit": commit, "ferramentas": a.ferramentas,
         "gerado": time.strftime("%Y-%m-%d %H:%M:%S"), "iso_sha256": ambiente.ISO_SHA256,
         "total_bytes": sum(v["tam"] for v in arquivos.values()), "arquivos": arquivos,
     }

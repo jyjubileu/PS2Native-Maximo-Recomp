@@ -13,7 +13,7 @@ from . import execucao, idioma, preferencias
 _LIGA = ["on", "off"]
 # chave: (tipo, valores aceitos pelo runtime, padrão do runtime quando a linha falta)
 ESQUEMA = {
-    "aspect":          ("opcao", ["16:9", "4:3"], "4:3"),
+    "aspect":          ("opcao", ["16:9", "4:3"], "16:9"),
     "fmv_aspect":      ("opcao", ["stretch", "pillarbox", "zoom"], "pillarbox"),
     "ui_language":     ("opcao", ["pt-BR", "en", "es", "fr", "de", "it"], "pt-BR"),  # idioma do menu do jogo = o do launcher (F1IDIOMA-01)
     "menu_aspect":     ("opcao", ["stretch", "pillarbox", "art"], "stretch"),
@@ -23,15 +23,21 @@ ESQUEMA = {
     "sync":            ("opcao", ["auto", "fifo", "immediate"], "auto"),
     "language":        ("opcao", ["english", "french", "spanish", "german", "italian", "portuguese"], "english"),
     "renderer":        ("opcao", ["auto", "dx12", "vulkan", "cpu"], "auto"),
-    "scale":           ("opcao", ["1", "2", "3", "4"], "1"),
+    "scale":           ("opcao", ["1", "2", "3", "4"], "2"),
     "anisotropic":     ("opcao", ["1", "2", "4", "8", "16"], "1"),
     "anti_aliasing":   ("opcao", ["off", "fxaa", "smaa"], "off"),
     "cas":             ("flag", _LIGA, "off"),
     "cas_strength":    ("opcao", [str(n) for n in range(0, 101, 5)], "30"),
     "fps":             ("flag", _LIGA, "off"),
     "dyn_light":       ("flag", _LIGA, "off"),
-    "bloom":           ("flag", _LIGA, "on"),
-    "color_grade":     ("flag", _LIGA, "on"),
+    "bloom_strength":  ("opcao", [str(n) for n in range(0, 101, 5)], "60"),
+    "color_grade_strength": ("opcao", [str(n) for n in range(0, 101, 5)], "60"),
+    "fog":             ("opcao", [str(n) for n in range(0, 101, 5)], "50"),
+    "particles":       ("opcao", [str(n) for n in range(0, 101, 5)], "50"),
+    "effect_light":    ("opcao", [str(n) for n in range(0, 101, 5)], "100"),
+    "depth_of_field":  ("opcao", [str(n) for n in range(0, 101, 5)], "0"),
+    "bounce_light":    ("opcao", [str(n) for n in range(0, 101, 5)], "50"),
+    "water_reflection": ("opcao", [str(n) for n in range(0, 101, 5)], "50"),
     "ao_mode":         ("opcao", ["off", "ssao", "gtao"], "off"),
     "ao_quality":      ("opcao", ["low", "medium", "high"], "medium"),
     "ao_intensity":    ("opcao", [str(n) for n in range(0, 101, 10)], "65"),
@@ -75,7 +81,7 @@ _MOMENTO = dict.fromkeys(TECLAS, _JOGANDO | _MENUS | _CENAS) | dict.fromkeys(_NO
     "cross": _JOGANDO, "circle": _JOGANDO, "square": _JOGANDO, "triangle": _JOGANDO, "start": _JOGANDO, "select": _JOGANDO | _MENUS,
     "confirm": _MENUS, "back": _MENUS, "skip": _CENAS}
 _RESERVADAS = {58, 62, 65, 66, 68}  # as teclas F que o jogo não aceita remapear (keymap.cpp, is_reserved())
-_ILUMINACAO = ("dyn_light", "bloom", "color_grade", "ao_")
+_ILUMINACAO = ("dyn_light", "bloom", "color_grade", "fog", "particles", "effect_light", "depth_of_field", "bounce_light", "water_reflection", "ao_")
 
 _TRAVA = threading.Lock()  # o IPC atende cada pedido numa thread: duas gravações nunca leem/escrevem ao mesmo tempo
 _LINHA = re.compile(r"^\s*([A-Za-z0-9_.]+)\s*=\s*(.*?)\s*$")

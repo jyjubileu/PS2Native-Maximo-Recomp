@@ -222,7 +222,7 @@ std::string rotulo_opcao(const std::string& chave, const std::string& valor) {  
         return std::to_string(640 * n) + " x " + std::to_string(448 * n);
     }
     if (chave == "anisotropic") return valor + "x";
-    for (const char* c : {"cas_strength", "ao_intensity", "ao_radius", "mouse_sensitivity", "pad.deadzone", "pad.sensitivity"})
+    for (const char* c : {"cas_strength", "bloom_strength", "color_grade_strength", "fog", "particles", "effect_light", "depth_of_field", "bounce_light", "water_reflection", "ao_intensity", "ao_radius", "mouse_sensitivity", "pad.deadzone", "pad.sensitivity"})
         if (chave == c) return valor + "%";
     if (chave.rfind("pad.", 0) == 0)
         if (auto b = botoes.find(valor); b != botoes.end()) return b->second;
@@ -409,7 +409,7 @@ void confirmar(const std::string& chave, bool perigo, std::function<void(bool)> 
 }
 void modal(const std::string& titulo, const std::string& corpo_rml) {
     texto("modal-titulo", titulo);
-    if (auto* c = el("modal-corpo")) c->SetInnerRML(corpo_rml);
+    if (auto* c = el("modal-corpo")) c->SetInnerRML(corpo_rml), c->SetScrollTop(0);
     classe("modal", "visivel", true);
     if (auto* f = el("modal-fechar")) f->Focus();
 }
@@ -597,7 +597,7 @@ void pedir_fechar() {
 // Rótulos e opções vêm do catálogo: rot.<chave>, opt.<chave>.<valor> (ver rotulo_opcao), pad.<id> (direcionais e ajustes).
 const std::vector<const char*> GRAFICOS = {"aspect", "fmv_aspect", "menu_aspect", "scale", "fullscreen", "texture_pack", "sync", "renderer", "anisotropic",
     "anti_aliasing", "cas", "cas_strength", "fps"};
-const std::vector<const char*> ILUMINACAO = {"dyn_light", "bloom", "color_grade", "ao_mode", "ao_quality", "ao_intensity", "ao_radius", "ao_temporal", "ao_debug"};
+const std::vector<const char*> ILUMINACAO = {"dyn_light", "bounce_light", "effect_light", "bloom_strength", "color_grade_strength", "fog", "particles", "water_reflection", "depth_of_field", "ao_mode", "ao_quality", "ao_intensity", "ao_radius", "ao_temporal", "ao_debug"};
 const std::vector<const char*> CAMERA = {"camera_mode"};
 const std::vector<const char*> CONTROLE = {"pad.deadzone", "pad.sensitivity", "pad.weapon_switch", "pad.weapon_wheel", "pad.invert_lx", "pad.invert_ly",
     "pad.invert_rx", "pad.invert_ry", "pad.rumble", "pad.cross", "pad.circle", "pad.square", "pad.triangle", "pad.l1", "pad.r1", "pad.l2", "pad.r2",
@@ -921,6 +921,8 @@ void mover(int dir) {
         if (auto* o = g_lista.sel->GetOption(g_lista.realce)) o->ScrollIntoView(false);
         return;
     }
+    if (auto* t = el("modal-corpo"); t && dir < 2 && !g_dlg.aberto && modal_aberto() && t->GetScrollHeight() > t->GetClientHeight() + 1)
+        return t->SetScrollTop(t->GetScrollTop() + (dir == 0 ? -60.f : 60.f) * g.escala);  // setas e controle rolam o texto
     Rml::ElementList c;
     candidatos(c);
     Rml::Element* f = foco_atual();

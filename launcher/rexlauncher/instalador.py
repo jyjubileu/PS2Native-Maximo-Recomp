@@ -13,6 +13,7 @@ Pasta de instalação:
 """
 from __future__ import annotations
 
+import ctypes
 import hashlib
 import json
 import os
@@ -384,10 +385,16 @@ def _salvar_estado(d: Path, estado: dict) -> None:
     tmp.replace(d / ESTADO_ARQ)
 
 
+def _memoria_gb() -> int:
+    m = (ctypes.c_ulonglong * 8)(64)  # MEMORYSTATUSEX: dwLength e dwMemoryLoad na 1ª palavra, ullTotalPhys na 2ª
+    return round(m[1] / 2**30) if ctypes.WinDLL("kernel32").GlobalMemoryStatusEx(ctypes.byref(m)) else 8
+
+
 def _jobs() -> int:
-    """Compiladores simultâneos: REX_JOBS (inteiro >= 1) se definido e válido; senão max(2, CPUs), como antes (REX-NATIVE-08)."""
+    """Compiladores simultâneos: REX_JOBS (inteiro >= 1) se definido e válido; senão max(2, CPUs), como antes (REX-NATIVE-08),
+    mas no máximo um a cada 2 GB de memória do PC: o renderizador do PCSX2 passa de 300 MB em cada um."""
     v = os.environ.get("REX_JOBS", "").strip()
-    return int(v) if v.isdigit() and int(v) >= 1 else max(2, os.cpu_count() or 4)
+    return int(v) if v.isdigit() and int(v) >= 1 else max(2, min(os.cpu_count() or 4, _memoria_gb() // 2))
 
 
 def _ambiente_build(rec: dict) -> dict:

@@ -217,11 +217,11 @@ select selectbox option:hover, select selectbox option:checked { background-colo
 .oculto { display: none; }
 .pagina-cheia { overflow-y: auto; }
 .rolagem { height: 540dp; padding-right: 14dp; overflow-y: auto; }
-.pagina-cheia scrollbarvertical { width: 10dp; }
-.pagina-cheia scrollbarvertical slidertrack { background-color: #ffffff12; border-radius: 5dp; }
-.pagina-cheia scrollbarvertical sliderbar { width: 10dp; min-height: 40dp; background-color: #a70922; border-radius: 5dp; }
-.pagina-cheia scrollbarvertical sliderbar:hover, .pagina-cheia scrollbarvertical sliderbar:active { background-color: #e3263f; }
-.pagina-cheia scrollbarvertical sliderarrowdec, .pagina-cheia scrollbarvertical sliderarrowinc { width: 0; height: 0; }
+.pagina-cheia scrollbarvertical, #modal-corpo scrollbarvertical { width: 10dp; }
+.pagina-cheia scrollbarvertical slidertrack, #modal-corpo scrollbarvertical slidertrack { background-color: #ffffff12; border-radius: 5dp; }
+.pagina-cheia scrollbarvertical sliderbar, #modal-corpo scrollbarvertical sliderbar { width: 10dp; min-height: 40dp; background-color: #a70922; border-radius: 5dp; }
+.pagina-cheia scrollbarvertical sliderbar:hover, .pagina-cheia scrollbarvertical sliderbar:active, #modal-corpo scrollbarvertical sliderbar:hover, #modal-corpo scrollbarvertical sliderbar:active { background-color: #e3263f; }
+.pagina-cheia scrollbarvertical sliderarrowdec, .pagina-cheia scrollbarvertical sliderarrowinc, #modal-corpo scrollbarvertical sliderarrowdec, #modal-corpo scrollbarvertical sliderarrowinc { width: 0; height: 0; }
 .pagina-cheia h2 { display: flex; align-items: center; font-size: 19dp; margin: 0 0 12dp; }
 .pagina-cheia h2 img { width: 22dp; height: 22dp; margin-right: 10dp; image-color: #ff5a6b; }
 .pagina-cheia h2.mt { margin-top: 22dp; }
@@ -283,7 +283,8 @@ input.text.desabilitado { opacity: 0.5; }
 .modal p { display: block; color: #d5cfd6; line-height: 1.5; margin: 0 0 10dp; }
 .modal li { display: block; color: #d5cfd6; line-height: 1.5; margin-left: 20dp; }
 .modal b { font-weight: bold; }
-#modal-fechar { margin-top: 8dp; }
+#modal-corpo { max-height: 400dp; padding-right: 14dp; overflow-y: auto; }
+#modal-fechar { margin-top: 14dp; }
 .sombra-dialogo { z-index: 120; decorator: radial-gradient(circle at center, #1a0408cc 0%, #000000e0 70%); background-color: transparent; }
 .dialogo { position: relative; width: 520dp; padding: 26dp 30dp 22dp; text-align: center; border: 1dp #c9a24a; border-radius: 4dp;
 	decorator: vertical-gradient(#1b0d12 #08080d); box-shadow: #08080d 0 0 0 6dp, #e3263f40 0 0 26dp 0, #000 0 26dp 70dp 0;
