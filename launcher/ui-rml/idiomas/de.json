@@ -119,6 +119,7 @@
  "rot.fog": "Nebel",
  "rot.particles": "Partikel",
  "rot.effect_light": "Licht der Effekte",
+ "rot.depth_of_field": "Tiefenschärfe",
  "rot.ao_mode": "Umgebungsverdeckung",
  "rot.ao_quality": "Verdeckungsqualität",
  "rot.ao_intensity": "Verdeckungsstärke",

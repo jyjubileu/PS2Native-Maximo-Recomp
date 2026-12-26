@@ -119,6 +119,7 @@
  "rot.fog": "Fog",
  "rot.particles": "Particles",
  "rot.effect_light": "Effect lights",
+ "rot.depth_of_field": "Depth of field",
  "rot.ao_mode": "Ambient occlusion",
  "rot.ao_quality": "Occlusion quality",
  "rot.ao_intensity": "Occlusion intensity",

@@ -208,6 +208,14 @@
       "defaults": {"effect_light": "100"}
     },
     {
+      "id": "depth_of_field",
+      "label": "Depth of Field",
+      "group": "Lighting",
+      "when": {"dyn_light": "on"},
+      "slider": {"key": "depth_of_field", "min": 0, "max": 100, "step": 5, "format": "%.0f"},
+      "defaults": {"depth_of_field": "0"}
+    },
+    {
       "id": "ao_mode",
       "label": "Ambient Occlusion",
       "group": "Lighting",

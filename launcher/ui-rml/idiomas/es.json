@@ -119,6 +119,7 @@
  "rot.fog": "Niebla",
  "rot.particles": "Partículas",
  "rot.effect_light": "Luz de los efectos",
+ "rot.depth_of_field": "Profundidad de campo",
  "rot.ao_mode": "Oclusión ambiental",
  "rot.ao_quality": "Calidad de la oclusión",
  "rot.ao_intensity": "Intensidad de la oclusión",

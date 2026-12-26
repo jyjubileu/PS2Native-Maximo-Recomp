@@ -119,6 +119,7 @@
  "rot.fog": "Névoa",
  "rot.particles": "Partículas",
  "rot.effect_light": "Luz dos efeitos",
+ "rot.depth_of_field": "Profundidade de campo",
  "rot.ao_mode": "Oclusão ambiente",
  "rot.ao_quality": "Qualidade da oclusão",
  "rot.ao_intensity": "Intensidade da oclusão",

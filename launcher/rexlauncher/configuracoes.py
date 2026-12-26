@@ -35,6 +35,7 @@ ESQUEMA = {
     "fog":             ("opcao", [str(n) for n in range(0, 101, 5)], "50"),
     "particles":       ("opcao", [str(n) for n in range(0, 101, 5)], "50"),
     "effect_light":    ("opcao", [str(n) for n in range(0, 101, 5)], "100"),
+    "depth_of_field":  ("opcao", [str(n) for n in range(0, 101, 5)], "0"),
     "ao_mode":         ("opcao", ["off", "ssao", "gtao"], "off"),
     "ao_quality":      ("opcao", ["low", "medium", "high"], "medium"),
     "ao_intensity":    ("opcao", [str(n) for n in range(0, 101, 10)], "65"),
@@ -78,7 +79,7 @@ _MOMENTO = dict.fromkeys(TECLAS, _JOGANDO | _MENUS | _CENAS) | dict.fromkeys(_NO
     "cross": _JOGANDO, "circle": _JOGANDO, "square": _JOGANDO, "triangle": _JOGANDO, "start": _JOGANDO, "select": _JOGANDO | _MENUS,
     "confirm": _MENUS, "back": _MENUS, "skip": _CENAS}
 _RESERVADAS = {58, 62, 65, 66, 68}  # as teclas F que o jogo não aceita remapear (keymap.cpp, is_reserved())
-_ILUMINACAO = ("dyn_light", "bloom", "color_grade", "fog", "particles", "effect_light", "ao_")
+_ILUMINACAO = ("dyn_light", "bloom", "color_grade", "fog", "particles", "effect_light", "depth_of_field", "ao_")
 
 _TRAVA = threading.Lock()  # o IPC atende cada pedido numa thread: duas gravações nunca leem/escrevem ao mesmo tempo
 _LINHA = re.compile(r"^\s*([A-Za-z0-9_.]+)\s*=\s*(.*?)\s*$")

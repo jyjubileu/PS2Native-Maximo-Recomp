@@ -222,7 +222,7 @@ std::string rotulo_opcao(const std::string& chave, const std::string& valor) {  
         return std::to_string(640 * n) + " x " + std::to_string(448 * n);
     }
     if (chave == "anisotropic") return valor + "x";
-    for (const char* c : {"cas_strength", "bloom_strength", "color_grade_strength", "fog", "particles", "effect_light", "ao_intensity", "ao_radius", "mouse_sensitivity", "pad.deadzone", "pad.sensitivity"})
+    for (const char* c : {"cas_strength", "bloom_strength", "color_grade_strength", "fog", "particles", "effect_light", "depth_of_field", "ao_intensity", "ao_radius", "mouse_sensitivity", "pad.deadzone", "pad.sensitivity"})
         if (chave == c) return valor + "%";
     if (chave.rfind("pad.", 0) == 0)
         if (auto b = botoes.find(valor); b != botoes.end()) return b->second;
@@ -597,7 +597,7 @@ void pedir_fechar() {
 // Rótulos e opções vêm do catálogo: rot.<chave>, opt.<chave>.<valor> (ver rotulo_opcao), pad.<id> (direcionais e ajustes).
 const std::vector<const char*> GRAFICOS = {"aspect", "fmv_aspect", "menu_aspect", "scale", "fullscreen", "texture_pack", "sync", "renderer", "anisotropic",
     "anti_aliasing", "cas", "cas_strength", "fps"};
-const std::vector<const char*> ILUMINACAO = {"dyn_light", "effect_light", "bloom_strength", "color_grade_strength", "fog", "particles", "ao_mode", "ao_quality", "ao_intensity", "ao_radius", "ao_temporal", "ao_debug"};
+const std::vector<const char*> ILUMINACAO = {"dyn_light", "effect_light", "bloom_strength", "color_grade_strength", "fog", "particles", "depth_of_field", "ao_mode", "ao_quality", "ao_intensity", "ao_radius", "ao_temporal", "ao_debug"};
 const std::vector<const char*> CAMERA = {"camera_mode"};
 const std::vector<const char*> CONTROLE = {"pad.deadzone", "pad.sensitivity", "pad.weapon_switch", "pad.weapon_wheel", "pad.invert_lx", "pad.invert_ly",
     "pad.invert_rx", "pad.invert_ry", "pad.rumble", "pad.cross", "pad.circle", "pad.square", "pad.triangle", "pad.l1", "pad.r1", "pad.l2", "pad.r2",
