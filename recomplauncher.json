@@ -200,6 +200,14 @@
       "defaults": {"particles": "50"}
     },
     {
+      "id": "bounce_light",
+      "label": "Bounced Light",
+      "group": "Lighting",
+      "when": {"dyn_light": "on"},
+      "slider": {"key": "bounce_light", "min": 0, "max": 100, "step": 5, "format": "%.0f"},
+      "defaults": {"bounce_light": "50"}
+    },
+    {
       "id": "effect_light",
       "label": "Effect Lights",
       "group": "Lighting",

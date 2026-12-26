@@ -119,6 +119,7 @@
  "rot.fog": "Nebbia",
  "rot.particles": "Particelle",
  "rot.effect_light": "Luce degli effetti",
+ "rot.bounce_light": "Luce riflessa",
  "rot.depth_of_field": "Profondità di campo",
  "rot.ao_mode": "Occlusione ambientale",
  "rot.ao_quality": "Qualità dell'occlusione",
