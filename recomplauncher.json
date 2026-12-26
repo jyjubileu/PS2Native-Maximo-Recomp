@@ -200,6 +200,14 @@
       "defaults": {"particles": "50"}
     },
     {
+      "id": "water_reflection",
+      "label": "Water Reflections",
+      "group": "Lighting",
+      "when": {"dyn_light": "on"},
+      "slider": {"key": "water_reflection", "min": 0, "max": 100, "step": 5, "format": "%.0f"},
+      "defaults": {"water_reflection": "50"}
+    },
+    {
       "id": "bounce_light",
       "label": "Bounced Light",
       "group": "Lighting",

@@ -120,6 +120,7 @@
  "rot.particles": "Partikel",
  "rot.effect_light": "Licht der Effekte",
  "rot.bounce_light": "Indirektes Licht",
+ "rot.water_reflection": "Spiegelung im Wasser",
  "rot.depth_of_field": "Tiefenschärfe",
  "rot.ao_mode": "Umgebungsverdeckung",
  "rot.ao_quality": "Verdeckungsqualität",

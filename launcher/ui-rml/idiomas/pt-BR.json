@@ -120,6 +120,7 @@
  "rot.particles": "Partículas",
  "rot.effect_light": "Luz dos efeitos",
  "rot.bounce_light": "Luz rebatida",
+ "rot.water_reflection": "Reflexo na água",
  "rot.depth_of_field": "Profundidade de campo",
  "rot.ao_mode": "Oclusão ambiente",
  "rot.ao_quality": "Qualidade da oclusão",
