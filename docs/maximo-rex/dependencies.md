@@ -1,6 +1,8 @@
 # Dependencies and notices
 
-The imported PS2Native source carries the [MIT license](../../LICENSE) and attribution to Samir Nuri and exoteric33. The original [upstream revision and license](https://github.com/exoteric33/ps2-native-recomp/blob/a50471a823c64e0e2893329527820a7c4deed608/LICENSE) are pinned in the provenance record.
+> Since 0.9.0 the project is under [GPL-3.0-or-later](../../LICENSE), and [NOTICE.txt](../../NOTICE.txt) is the current list of notices. The text below describes the versions up to 0.8.5, which were under the [MIT license](../../LICENSE-MIT.txt).
+
+The imported PS2Native source carries the [MIT license](../../LICENSE-MIT.txt) and attribution to Samir Nuri and exoteric33. The original [upstream revision and license](https://github.com/exoteric33/ps2-native-recomp/blob/a50471a823c64e0e2893329527820a7c4deed608/LICENSE) are pinned in the provenance record.
 
 ## Notices retained in the source
 

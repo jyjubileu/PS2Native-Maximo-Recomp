@@ -7,7 +7,7 @@
 
 ![Status: Experimental](https://img.shields.io/badge/status-experimental-orange)
 ![Platform: Windows](https://img.shields.io/badge/platform-Windows-blue)
-![License: MIT](https://img.shields.io/badge/source%20license-MIT-green)
+![License: GPL-3.0-or-later](https://img.shields.io/badge/license-GPL--3.0--or--later-green)
 ![Gameplay: Early testing](https://img.shields.io/badge/gameplay-early%20testing-yellow)
 
 A source-only engineering project focused on PS2 execution accuracy, graphics correctness,
@@ -33,13 +33,13 @@ performance, reproducibility and widescreen gameplay.
 
 ## ⬇️ Download: ReX Native launcher
 
-**[MaximoRex 0.8.5 (experimental) — latest release](https://github.com/jyjubileu/PS2Native-Maximo-Recomp/releases/latest)**
+**[MaximoRex 0.9.0 (experimental) — latest release](https://github.com/jyjubileu/PS2Native-Maximo-Recomp/releases/latest)**
 
 <a href="https://recomplauncher.com/game/ps2native-maximo-recomp"><picture><source media="(prefers-color-scheme: dark)" srcset="https://recomplauncher.com/assets/press/launcher/badge-light.svg"><img alt="Get it on RecompLauncher" src="https://recomplauncher.com/assets/press/launcher/badge-dark.svg" height="48"></picture></a>
 
 Two ways to play, with the same game, saves and settings: our own launcher (below), or [RecompLauncher](https://recomplauncher.com/game/ps2native-maximo-recomp), which installs, sets up and starts the game for you.
 
-1. Download `MaximoRex-0.8.5-Windows-x64.zip` and extract it to a folder of your own. Updating from an older version? Copy the new files over the old folder and use **Repair** on the Play page: it rebuilds the game and keeps your saves.
+1. Download `MaximoRex-0.9.0-Windows-x64.zip` and extract it to a folder of your own. Updating from an older version? Copy the new files over the old folder and use **Repair** on the Play page: it rebuilds the game and keeps your saves.
 2. Run `MaximoReX-Native.exe`, point it to **your own PAL disc image** (`SLES_517.59`) and click **Install**.
 3. The installer downloads the build tools (llvm-mingw and CMake, ~234 MiB, SHA-256 checked, cancel and resume supported) and compiles the native game on your PC. Then press **Play**.
 
@@ -47,6 +47,7 @@ The launcher is a native window (SDL3 + RmlUi) in six languages (Portuguese, Eng
 
 ## ✨ Current highlights
 
+- **0.9.0:** a new renderer, from PCSX2. Optional dynamic lighting with lamp light, shadows, fog, particles, bounced light, water reflections and depth of field, one slider each (off by default). Save, load and exit in the pause menu, boss health bars in the middle of a 16:9 screen, HD texture packs in the F1 menu too, and 16:9 at twice the resolution from the first start.
 - **0.8.5:** the game's menus fill a 16:9 screen with their original art, Portuguese as a sixth game language (bring the fan translation's `.xdelta`; it is not included), save messages that talk about the PC, EXIT GAME in the main menu, and fixes for the modern camera, the transformation's lighting and the inventory cursor.
 - **0.8.1:** works with RecompLauncher (one-click setup from your ISO, settings on the game's page, saves backup), and the download is now a `.zip`.
 - **0.8.0:** keyboard and mouse like a PC game's, an F1 menu that looks and sounds like the game's OPTIONS, a modern camera that comes closer at walls, optional dynamic lighting with new shadows, a cleaner picture, and a launcher that plays your own music and lets you replace its art.
@@ -109,10 +110,10 @@ Generated game-specific material stays under ignored local directories. For deta
 | [3](docs/maximo-rex/stage-3-vif-vu-timing.md) | DMA1, VIF1 and VU1 timing | Identified VI branch-backup lifetime issue |
 | [4](docs/maximo-rex/stage-4-vi-branch-timing.md) | Correct VU1 timing | Fixed branch behavior and validated the terrain scene |
 
-Later stages (Base 3 and Base 4: aspect ratio, modern boot, anchored HUD, image clarity, SSAO, Fluidez; Evolution E1–E5f; the 0.7.0, 0.8.0 and 0.8.5 runtimes) are merged into `main`. The ReX Native launcher lives in [`launcher/`](launcher/LEIA-ME.md); each launcher version has a `launcher-*` tag.
+Later stages (Base 3 and Base 4: aspect ratio, modern boot, anchored HUD, image clarity, SSAO, Fluidez; Evolution E1–E5f; the 0.7.0, 0.8.0 and 0.8.5 runtimes) were merged into `main`. Since 0.9.0 the runtime is a newer ps2-native-recomp with the Maximo Rex changes on top; the earlier code stays in the history and the tags. The ReX Native launcher lives in [`launcher/`](launcher/LEIA-ME.md); each launcher version has a `launcher-*` tag.
 
 **Code provenance:** [upstream revision and project history](docs/maximo-rex/provenance.md).  
-**Current release:** [`launcher-native-v0.8.5`](https://github.com/jyjubileu/PS2Native-Maximo-Recomp/releases/tag/launcher-native-v0.8.5).
+**Current release:** [`launcher-native-v0.9.0`](https://github.com/jyjubileu/PS2Native-Maximo-Recomp/releases/tag/launcher-native-v0.9.0).
 
 ## ❤️ Support development
 
@@ -133,7 +134,7 @@ The same links are in the launcher's **Support** button.
 
 - **PS2Native:** [exoteric33](https://github.com/exoteric33/ps2-native-recomp) and contributors.
 - **ps2-web-recomp:** [Samir Nuri](https://github.com/snuri00/ps2-web-recomp).
-- **PCSX2:** used as an external technical reference for comparative testing; not included in this repository.
+- **PCSX2:** the renderer in [`pcsx2-gs`](pcsx2-gs) comes from [PCSX2](https://github.com/PCSX2/pcsx2) (GPL-3.0-or-later). PCSX2 is also the reference for comparative testing.
 - **Maximo vs. Army of Zin:** original game, graphics, audio, characters and trademarks belong to their respective rights holders.
 
-This repository contains source code and authored tests under the [MIT license](LICENSE), with [third-party notices](docs/maximo-rex/dependencies.md). It distributes **no ISO, BIOS, commercial executable, proprietary game assets, generated commercial code, memory card, save or built game runner**. The project is unaffiliated with and is not endorsed by the original game's publishers or developers.
+Since 0.9.0 this repository is under the [GNU General Public License, version 3 or later](LICENSE), because it contains part of PCSX2. See [NOTICE.txt](NOTICE.txt) for the parts by others and their licenses. Versions up to 0.8.5 were published under the MIT license, whose text is in [LICENSE-MIT.txt](LICENSE-MIT.txt). It distributes **no ISO, BIOS, commercial executable, proprietary game assets, generated commercial code, memory card, save or built game runner**. The project is unaffiliated with and is not endorsed by the original game's publishers or developers.
