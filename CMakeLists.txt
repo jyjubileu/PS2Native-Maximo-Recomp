@@ -16,38 +16,52 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(PS2_GENERATED "" CACHE PATH "Folder with the C++ generated for a game")
 set(PS2_RUNTIME_LIB "" CACHE FILEPATH "libps2runtime.a built earlier from this source tree (scripts/runtime.sh); a game links it instead of compiling the runtime again")
 
-option(PS2_MAXIMO_STYLE_SWITCH "Build the experimental SLES_517.59 PAL gameplay equipment bridge" OFF)
-if(PS2_MAXIMO_STYLE_SWITCH AND (NOT WIN32 OR NOT PS2_GENERATED))
-    message(FATAL_ERROR "The Style Switch needs a Windows build with generated Maximo PAL EE units")
-endif()
-
-# OFF for other games; scripts/build_maximo.py turns it on for every Maximo ReX build (docs/maximo-rex/boot-moderno.md).
-option(PS2_MAXIMO_MODERN_BOOT "Maximo ReX boot of SLES_517.59 PAL: no language or video mode screen, configured language, NTSC 60 Hz" OFF)
-if(PS2_MAXIMO_MODERN_BOOT AND NOT PS2_GENERATED)
-    message(FATAL_ERROR "The modern boot needs generated Maximo PAL EE units")
-endif()
-
-# OFF for other games; scripts/build_maximo.py turns it on for every Maximo ReX build (docs/maximo-rex/hud-ancorada.md).
-option(PS2_MAXIMO_HUD_ANCHOR "Maximo ReX HUD of SLES_517.59 PAL anchored to the real screen edges in 16:9" OFF)
-if(PS2_MAXIMO_HUD_ANCHOR AND NOT PS2_GENERATED)
-    message(FATAL_ERROR "The HUD anchor needs generated Maximo PAL EE units")
-endif()
-
-# OFF for other games; scripts/build_maximo.py turns it on for every Maximo ReX build (cmake/maximo-camera.cmake). Classic mode runs unchanged.
-option(PS2_MAXIMO_CAMERA "Maximo ReX modern camera of SLES_517.59 PAL (third person pitch), hooks in the generated camera code" OFF)
-if(PS2_MAXIMO_CAMERA AND NOT PS2_GENERATED)
-    message(FATAL_ERROR "The modern camera needs generated Maximo PAL EE units")
-endif()
-
-# OFF for other games; scripts/build_maximo.py turns it on for every Maximo ReX build (cmake/maximo-options.cmake).
-option(PS2_MAXIMO_OPTIONS "Maximo ReX: OPTIONS of SLES_517.59 PAL opens the F1 menu, which holds the game's own options" OFF)
-if(PS2_MAXIMO_OPTIONS AND NOT PS2_GENERATED)
-    message(FATAL_ERROR "The game's OPTIONS in F1 need generated Maximo PAL EE units")
-endif()
-
 # ps2run.exe with no DLL next to it (SDL2 and winpthread linked in): the single-file pack (scripts/extract_disc.py bundle). The normal Windows build
 # keeps SDL2.dll beside the program.
 option(PS2_WIN_STATIC "Link ps2run.exe fully static, for the single-file pack" OFF)
+option(PS2_REQUIRE_SDL2 "Require SDL2 for a playable native runner" OFF)
+option(PS2_GS_PCSX2 "Build PCSX2's graphics part (pcsx2-gs, GPL) and link it into ps2run; PS2_GS=pcsx2 draws with it" OFF)
+option(PS2_PRESENT_CAPTURE "Windows, tests: let ps2run save the pictures it presents (tests/present_capture.hpp)" OFF)
+
+if(PS2_REQUIRE_SDL2 AND NOT EMSCRIPTEN)
+    if(WIN32)
+        list(APPEND CMAKE_PREFIX_PATH "${CMAKE_SOURCE_DIR}/third_party/sdl2")
+        set(SDL2_NO_MWINDOWS ON)
+    endif()
+    find_package(SDL2 QUIET)
+    if(NOT TARGET SDL2::SDL2 AND UNIX AND NOT CMAKE_CROSSCOMPILING AND NOT CMAKE_DISABLE_FIND_PACKAGE_SDL2)
+        find_program(SDL2_CONFIG_EXECUTABLE NAMES sdl2-config)
+        if(SDL2_CONFIG_EXECUTABLE)
+            execute_process(COMMAND "${SDL2_CONFIG_EXECUTABLE}" --cflags
+                RESULT_VARIABLE SDL2_CFLAGS_STATUS OUTPUT_VARIABLE SDL2_CFLAGS OUTPUT_STRIP_TRAILING_WHITESPACE)
+            execute_process(COMMAND "${SDL2_CONFIG_EXECUTABLE}" --libs
+                RESULT_VARIABLE SDL2_LIBS_STATUS OUTPUT_VARIABLE SDL2_LIBS OUTPUT_STRIP_TRAILING_WHITESPACE)
+            if(SDL2_CFLAGS_STATUS STREQUAL "0" AND SDL2_LIBS_STATUS STREQUAL "0" AND SDL2_LIBS)
+                separate_arguments(SDL2_CFLAGS_LIST NATIVE_COMMAND "${SDL2_CFLAGS}")
+                separate_arguments(SDL2_LIBS_LIST NATIVE_COMMAND "${SDL2_LIBS}")
+                include(CheckCXXSourceCompiles)
+                set(PS2_SAVED_REQUIRED_FLAGS "${CMAKE_REQUIRED_FLAGS}")
+                set(PS2_SAVED_REQUIRED_LIBRARIES "${CMAKE_REQUIRED_LIBRARIES}")
+                set(CMAKE_REQUIRED_FLAGS "${CMAKE_REQUIRED_FLAGS} ${SDL2_CFLAGS}")
+                set(CMAKE_REQUIRED_LIBRARIES ${SDL2_LIBS_LIST})
+                unset(PS2_SDL2_CONFIG_WORKS CACHE)
+                check_cxx_source_compiles("#include <SDL.h>\nint main() { SDL_Init(0); SDL_Quit(); }" PS2_SDL2_CONFIG_WORKS)
+                set(CMAKE_REQUIRED_FLAGS "${PS2_SAVED_REQUIRED_FLAGS}")
+                set(CMAKE_REQUIRED_LIBRARIES "${PS2_SAVED_REQUIRED_LIBRARIES}")
+                if(PS2_SDL2_CONFIG_WORKS)
+                    add_library(SDL2::SDL2 INTERFACE IMPORTED)
+                    set_target_properties(SDL2::SDL2 PROPERTIES
+                        INTERFACE_COMPILE_OPTIONS "${SDL2_CFLAGS_LIST}"
+                        INTERFACE_LINK_LIBRARIES "${SDL2_LIBS_LIST}")
+                    set(SDL2_FOUND TRUE)
+                endif()
+            endif()
+        endif()
+    endif()
+    if(NOT SDL2_FOUND OR NOT TARGET SDL2::SDL2)
+        message(FATAL_ERROR "SDL2 development files were not found or are unusable. Install or repair the SDL2 development package and run scripts/setup.sh --native-only again. On SteamOS the package is sdl2; check that its headers and libraries are installed.")
+    endif()
+endif()
 
 if(WIN32)
     add_link_options(-static-libgcc -static-libstdc++)
@@ -59,6 +73,16 @@ endif()
 if(EMSCRIPTEN)
     add_compile_options(-msimd128 -mtail-call -fwasm-exceptions -sWASM_LEGACY_EXCEPTIONS=0 -pthread)
     add_link_options(-msimd128 -mtail-call -fwasm-exceptions -sWASM_LEGACY_EXCEPTIONS=0 -pthread)
+endif()
+
+if(PS2_GS_PCSX2 AND NOT EMSCRIPTEN)
+    include(cmake/pcsx2-gs.cmake)
+    # its failed checks when the graphics device is lost, no graphics card needed: ninja ps2pcsx2losslogtest
+    add_executable(ps2pcsx2losslogtest EXCLUDE_FROM_ALL tests/pcsx2_loss_log.cpp tests/pcsx2_alone.cpp)
+    target_include_directories(ps2pcsx2losslogtest PRIVATE runtime/src runtime/include)
+    target_link_libraries(ps2pcsx2losslogtest PRIVATE ps2pcsx2gs_flags)
+    ps2_link_pcsx2_gs(ps2pcsx2losslogtest)
+    target_compile_options(ps2pcsx2losslogtest PRIVATE ${GSP_TEST_FLAGS})
 endif()
 
 if(NOT EMSCRIPTEN)
@@ -78,6 +102,18 @@ if(NOT EMSCRIPTEN)
     add_executable(vurecomp recomp/vurecomp.cpp recomp/vurecomp_gen.cpp)
     target_include_directories(vurecomp PRIVATE runtime/include)
     target_compile_options(vurecomp PRIVATE -Wall -Wextra)
+
+    # chdunpack: unpacks a .chd disc image on all cores (recomp/chdunpack/). scripts/port.sh uses it when it is built and
+    # falls back to scripts/chd.py when it is not. Plain C++20, no libraries; on Windows linked static so it needs no DLL of the compiler.
+    find_package(Threads REQUIRED)
+    add_executable(chdunpack recomp/chdunpack/chdunpack.cpp recomp/chdunpack/codecs.cpp recomp/chdunpack/flac.cpp recomp/chdunpack/zstd.cpp
+        runtime/src/inflate.cpp)
+    target_include_directories(chdunpack PRIVATE runtime/include)  # ps2/inflate.hpp: the deflate decoder it shares with the runner
+    target_compile_options(chdunpack PRIVATE -Wall -Wextra)
+    target_link_libraries(chdunpack PRIVATE Threads::Threads)
+    if(WIN32)
+        target_link_options(chdunpack PRIVATE -static)
+    endif()
 endif()
 
 if(PS2_RUNTIME_LIB AND NOT EMSCRIPTEN)
@@ -93,16 +129,18 @@ else()
         runtime/src/os.cpp
         runtime/src/dispatch.cpp
         runtime/src/interp.cpp
+        runtime/src/ee_tier1.cpp
         recomp/r5900.cpp
         runtime/src/system.cpp
-        runtime/src/rexao_settings.cpp
-        runtime/src/luz_settings.cpp
+        runtime/src/snapshot_pages.cpp
+        runtime/src/snapshot.cpp
         runtime/src/kernel.cpp
         runtime/src/hw.cpp
         runtime/src/cop.cpp
         runtime/src/disc.cpp
         runtime/src/disc_folder.cpp
         runtime/src/disc_bundle.cpp
+        runtime/src/inflate.cpp
         runtime/src/dmac.cpp
         runtime/src/vif.cpp
         runtime/src/vu_micro.cpp
@@ -114,20 +152,27 @@ else()
         runtime/src/ipu/idct.cpp
         runtime/src/ipu/ipu.cpp
         runtime/src/gs/gs.cpp
+        runtime/src/luz_settings.cpp
+        runtime/src/rexao_settings.cpp
         runtime/src/gs/luz_map.cpp
         runtime/src/gs/gpu/luz.cpp
+        runtime/src/gs/pcsx2/light.cpp
         runtime/src/gs/gif.cpp
         runtime/src/gs/queue.cpp
         runtime/src/gs/raster.cpp
         runtime/src/iop/cpu.cpp
+        runtime/src/iop/iop_live.cpp
         runtime/src/iop/kernel.cpp
         runtime/src/iop/libs.cpp
         runtime/src/iop/hw.cpp
         runtime/src/iop/spu2.cpp
+        runtime/src/iop/usb.cpp
         runtime/src/iop/sio2.cpp
         runtime/src/iop/io.cpp
         runtime/src/iop/cdvd.cpp
         runtime/src/iop/sif.cpp
+        runtime/src/iop/romdir.cpp
+        runtime/src/iop/mcfs.cpp
         runtime/src/iop/cdvdfsv.cpp)
     target_compile_options(ps2runtime PRIVATE -Wall -Wextra)
     # the interpreter (runtime/src/interp.cpp) decodes with the recompiler's tables
@@ -147,16 +192,14 @@ else()
             set(live_hdr "${CMAKE_BINARY_DIR}/live_hdr_${hdr}.cpp")
             add_custom_command(OUTPUT "${live_hdr}"
                 COMMAND ${CMAKE_COMMAND} -DSRC=${CMAKE_SOURCE_DIR}/runtime/include/ps2/${hdr}.hpp -DOUT=${live_hdr} -DNAME=kLiveHdr${sym} -P ${CMAKE_SOURCE_DIR}/cmake/embed.cmake
-                DEPENDS runtime/include/ps2/${hdr}.hpp cmake/embed.cmake)
+                DEPENDS runtime/include/ps2/${hdr}.hpp cmake/embed.cmake VERBATIM)
             target_sources(ps2runtime PRIVATE "${live_hdr}")
         endforeach()
         # the compiler this runner was built with is the last place vu_live.cpp looks for one
         set_property(SOURCE runtime/src/live_build.cpp APPEND PROPERTY COMPILE_DEFINITIONS "PS2_LIVE_DEFAULT_CXX=\"${CMAKE_CXX_COMPILER}\"")
     endif()
 endif()
-if(WIN32)
-    target_link_libraries(ps2runtime ${PS2_API} synchronization)
-elseif(NOT EMSCRIPTEN)
+if(NOT WIN32 AND NOT EMSCRIPTEN)
     target_link_libraries(ps2runtime ${PS2_API} ${CMAKE_DL_LIBS})  # vu_live.cpp loads libraries with dlopen
 endif()
 target_include_directories(ps2runtime ${PS2_API} "${CMAKE_CURRENT_SOURCE_DIR}/runtime/include")
@@ -168,13 +211,48 @@ if(NOT EMSCRIPTEN)
     if(WIN32)
         target_link_libraries(ps2icachetest PRIVATE synchronization)
     endif()
+endif()
+if(NOT EMSCRIPTEN)
+    # Random EE blocks against the interpreter and Clang, and a cold miss with the compiler held back.
+    add_executable(ps2eetier1test EXCLUDE_FROM_ALL tests/ee_tier1.cpp host/crash.cpp)
+    add_executable(ps2eetier1livetest EXCLUDE_FROM_ALL tests/ee_tier1_live.cpp)
+    foreach(target ps2eetier1test ps2eetier1livetest)
+        target_include_directories(${target} PRIVATE runtime/src recomp)
+        target_link_libraries(${target} PRIVATE ps2runtime Threads::Threads)
+        if(WIN32)
+            target_link_libraries(${target} PRIVATE synchronization)
+        endif()
+    endforeach()
+    # the live translator's check of pointers into a loaded program: its verdicts, and that it is quick (no game needed): ninja ps2liveguesstest
+    add_executable(ps2liveguesstest EXCLUDE_FROM_ALL tests/live_guess.cpp)
+    target_include_directories(ps2liveguesstest PRIVATE ${CMAKE_SOURCE_DIR})
+    target_link_libraries(ps2liveguesstest PRIVATE ps2runtime)
+    if(WIN32)
+        target_link_libraries(ps2liveguesstest PRIVATE synchronization)
+    endif()
+    # a boot program that unpacks the game over itself: its own translated units stop serving those addresses (issue 127, no game needed): ninja ps2programunitstest
+    add_executable(ps2programunitstest EXCLUDE_FROM_ALL tests/program_units.cpp)
+    target_include_directories(ps2programunitstest PRIVATE runtime/src)
+    target_link_libraries(ps2programunitstest PRIVATE ps2runtime)
+    if(WIN32)
+        target_link_libraries(ps2programunitstest PRIVATE synchronization)
+    endif()
+    # A relocatable module's missing entry, cold and warm lookup, made-up SNR2 and xff2 images, no game needed: ninja ps2dispatchmoduletest
+    add_executable(ps2dispatchmoduletest EXCLUDE_FROM_ALL tests/dispatch_module_entry.cpp)
+    target_link_libraries(ps2dispatchmoduletest PRIVATE ps2runtime)
+    if(WIN32)
+        target_link_libraries(ps2dispatchmoduletest PRIVATE synchronization)
+    endif()
     # dispatch() into a code window keeps no stack per jump (issue #114): made-up window and program code jumping to each other a
     # million times on the emulation thread's 64 MB stack, no game needed: ninja ps2dispatchstacktest
-    # E5c: pthread as for ps2bigstacktest below (this CMakeLists has no find_package(Threads), the upstream's Threads::Threads)
     add_executable(ps2dispatchstacktest EXCLUDE_FROM_ALL tests/dispatch_stack.cpp)
-    target_link_libraries(ps2dispatchstacktest PRIVATE ps2runtime pthread)
+    target_link_libraries(ps2dispatchstacktest PRIVATE ps2runtime Threads::Threads)
+    add_executable(ps2snapshottest EXCLUDE_FROM_ALL tests/snapshot.cpp tests/snapshot_gs.cpp tests/snapshot_iop.cpp)
+    target_include_directories(ps2snapshottest PRIVATE runtime/src)
+    target_link_libraries(ps2snapshottest PRIVATE ps2runtime Threads::Threads)
     if(WIN32)
         target_link_libraries(ps2dispatchstacktest PRIVATE synchronization)
+        target_link_libraries(ps2snapshottest PRIVATE synchronization)
     endif()
     # The optimised library after a quick one serves what the quick one did, a made-up program and code image, needs a C++ compiler on
     # the PATH and takes a minute or two: ninja ps2eeliveupgradetest
@@ -182,27 +260,6 @@ if(NOT EMSCRIPTEN)
     target_link_libraries(ps2eeliveupgradetest PRIVATE ps2runtime)
     if(WIN32)
         target_link_libraries(ps2eeliveupgradetest PRIVATE synchronization)
-    endif()
-    # E5b-T: the upgrade paths ee_live_upgrade.cpp does not reach (background quick library, quick marker, a quick library of an earlier
-    # session), one phase per run, needs a C++ compiler on the PATH: ninja ps2eeliveupgradepathstest
-    add_executable(ps2eeliveupgradepathstest EXCLUDE_FROM_ALL tests/ee_live_upgrade_paths.cpp)
-    target_link_libraries(ps2eeliveupgradepathstest PRIVATE ps2runtime)
-    if(WIN32)
-        target_link_libraries(ps2eeliveupgradepathstest PRIVATE synchronization)
-    endif()
-    # E5e-I: a switch case that only the jr's table reaches (a soft group) runs its new code after it was rewritten, a made-up program,
-    # needs a C++ compiler on the PATH: ninja ps2eelivesoftjrtest
-    add_executable(ps2eelivesoftjrtest EXCLUDE_FROM_ALL tests/ee_live_soft_jr.cpp)
-    target_link_libraries(ps2eelivesoftjrtest PRIVATE ps2runtime)
-    if(WIN32)
-        target_link_libraries(ps2eelivesoftjrtest PRIVATE synchronization)
-    endif()
-    # E5f (F3): an entry the generator adds inside a soft body (unit boundary, target in another unit, a+8 across a boundary, resume of a
-    # complex slot) runs its new code after it was rewritten, a made-up program, needs a C++ compiler on the PATH: ninja ps2eelivesoftaddedtest
-    add_executable(ps2eelivesoftaddedtest EXCLUDE_FROM_ALL tests/ee_live_soft_added.cpp)
-    target_link_libraries(ps2eelivesoftaddedtest PRIVATE ps2runtime)
-    if(WIN32)
-        target_link_libraries(ps2eelivesoftaddedtest PRIVATE synchronization)
     endif()
     # A list of start-up routines outside what the build's analysis reached comes in with one stop of the live translator, a made-up
     # program, needs a C++ compiler on the PATH: ninja ps2eelivelisttest
@@ -225,6 +282,35 @@ if(NOT EMSCRIPTEN)
     if(WIN32)
         target_link_libraries(ps2eelivereuse2test PRIVATE synchronization)
     endif()
+    # A loaded image whose quick library a run left without its optimised one gets it on a later start, from its marker or (an older
+    # cache) from memory, a made-up program and loaded code, needs a C++ compiler: ninja ps2eeliveimagetest
+    add_executable(ps2eeliveimagetest EXCLUDE_FROM_ALL tests/ee_live_image.cpp)
+    target_link_libraries(ps2eeliveimagetest PRIVATE ps2runtime)
+    if(WIN32)
+        target_link_libraries(ps2eeliveimagetest PRIVATE synchronization)
+    endif()
+    # A newer link of the same overlay at the same address does not run the old one's library: ninja ps2eeliverelinktest
+    add_executable(ps2eeliverelinktest EXCLUDE_FROM_ALL tests/ee_live_relink.cpp)
+    target_include_directories(ps2eeliverelinktest PRIVATE runtime/src)
+    target_link_libraries(ps2eeliverelinktest PRIVATE ps2runtime)
+    if(WIN32)
+        target_link_libraries(ps2eeliverelinktest PRIVATE synchronization)
+    endif()
+    # Replacing a flat loaded-code overlay at the same base address translates the new overlay as a whole again once the old one
+    # is no longer in place, while misses in the same overlay stay focused: ninja ps2eeliveflattest
+    add_executable(ps2eeliveflattest EXCLUDE_FROM_ALL tests/ee_live_flat.cpp)
+    target_include_directories(ps2eeliveflattest PRIVATE runtime/src)
+    target_link_libraries(ps2eeliveflattest PRIVATE ps2runtime)
+    if(WIN32)
+        target_link_libraries(ps2eeliveflattest PRIVATE synchronization)
+    endif()
+    # Speculative discoveries stay in soft checks with local checks at function boundaries: ninja ps2eeliveweaktest
+    add_executable(ps2eeliveweaktest EXCLUDE_FROM_ALL tests/ee_live_weak.cpp)
+    target_include_directories(ps2eeliveweaktest PRIVATE runtime/src)
+    target_link_libraries(ps2eeliveweaktest PRIVATE ps2runtime)
+    if(WIN32)
+        target_link_libraries(ps2eeliveweaktest PRIVATE synchronization)
+    endif()
 endif()
 # the IOP thread manager tested through a synthetic module, no game needed: ninja ps2thbasetest
 if(NOT EMSCRIPTEN)
@@ -234,6 +320,41 @@ if(NOT EMSCRIPTEN)
     if(WIN32)
         target_link_libraries(ps2thbasetest PRIVATE synchronization)  # the GS queue's WaitOnAddress, which the wgpu line above adds only with wgpu
     endif()
+    # small certain faults of the IOP kernel (waiting lists, timers, alarms, DMA ends), no game needed: ninja ps2iopthreadstest
+    add_executable(ps2iopthreadstest EXCLUDE_FROM_ALL tests/iop_threads.cpp)
+    target_include_directories(ps2iopthreadstest PRIVATE runtime/src)
+    target_link_libraries(ps2iopthreadstest PRIVATE ps2runtime)
+    if(WIN32)
+        target_link_libraries(ps2iopthreadstest PRIVATE synchronization)
+    endif()
+    # the order of the IOP's threads: new priorities, rotation, interrupts, no game needed: ninja ps2ioprioritytest
+    add_executable(ps2ioprioritytest EXCLUDE_FROM_ALL tests/iop_priority.cpp)
+    target_include_directories(ps2ioprioritytest PRIVATE runtime/src)
+    target_link_libraries(ps2ioprioritytest PRIVATE ps2runtime)
+    if(WIN32)
+        target_link_libraries(ps2ioprioritytest PRIVATE synchronization)
+    endif()
+    # the IOP's clock as a driver reads it: it moves inside a slice and never goes back, no game needed: ninja ps2iopclocktest
+    add_executable(ps2iopclocktest EXCLUDE_FROM_ALL tests/iop_clock.cpp)
+    target_include_directories(ps2iopclocktest PRIVATE runtime/src)
+    target_link_libraries(ps2iopclocktest PRIVATE ps2runtime)
+    if(WIN32)
+        target_link_libraries(ps2iopclocktest PRIVATE synchronization)
+    endif()
+    # the IOP's current thread across switches, faults and save states, no game needed: ninja ps2iopcurrenttest
+    add_executable(ps2iopcurrenttest EXCLUDE_FROM_ALL tests/iop_current.cpp)
+    target_include_directories(ps2iopcurrenttest PRIVATE runtime/src)
+    target_link_libraries(ps2iopcurrenttest PRIVATE ps2runtime)
+    if(WIN32)
+        target_link_libraries(ps2iopcurrenttest PRIVATE synchronization)
+    endif()
+    # loadcore RegisterLibraryEntries duplicate-version refusal (KE_LIBRARY_FOUND), no game needed: ninja ps2ioploadcoretest
+    add_executable(ps2ioploadcoretest EXCLUDE_FROM_ALL tests/iop_loadcore.cpp)
+    target_include_directories(ps2ioploadcoretest PRIVATE runtime/src)
+    target_link_libraries(ps2ioploadcoretest PRIVATE ps2runtime)
+    if(WIN32)
+        target_link_libraries(ps2ioploadcoretest PRIVATE synchronization)
+    endif()
     # the emulation thread's big stack (host/big_stack_thread.hpp), no game and no runtime needed: ninja ps2bigstacktest
     add_executable(ps2bigstacktest EXCLUDE_FROM_ALL tests/big_stack.cpp)
     target_link_libraries(ps2bigstacktest PRIVATE pthread)
@@ -241,6 +362,10 @@ if(NOT EMSCRIPTEN)
     add_executable(ps2bigstacktest_small EXCLUDE_FROM_ALL tests/big_stack.cpp)
     target_compile_definitions(ps2bigstacktest_small PRIVATE PS2_SMALL_STACK)
     target_link_libraries(ps2bigstacktest_small PRIVATE pthread)
+    # a thread that still works in the background when the run ends, no game and no runtime needed: ninja ps2exitbackgroundtest
+    add_executable(ps2exitbackgroundtest EXCLUDE_FROM_ALL tests/exit_background.cpp)
+    target_include_directories(ps2exitbackgroundtest PRIVATE runtime/include)
+    target_link_libraries(ps2exitbackgroundtest PRIVATE pthread)
     # the memory card file and save state writes, no game needed: ninja ps2savetest
     add_executable(ps2savetest EXCLUDE_FROM_ALL tests/save_files.cpp)
     target_include_directories(ps2savetest PRIVATE runtime/src)
@@ -251,12 +376,28 @@ if(NOT EMSCRIPTEN)
     # which graphics chips get the draw program without wgpu's run-time checks by default (no game, no graphics): ninja ps2trustedtest
     add_executable(ps2trustedtest EXCLUDE_FROM_ALL tests/trusted_shader.cpp)
     target_include_directories(ps2trustedtest PRIVATE runtime/src)
+    # triangle texel read bounds (runtime/src/gs/gpu/texel_bounds.hpp) against random UV and STQ triangles sampled like gs.wgsl: ninja ps2triangletexeltest
+    add_executable(ps2triangletexeltest EXCLUDE_FROM_ALL tests/triangle_texel_bounds.cpp)
+    target_include_directories(ps2triangletexeltest PRIVATE runtime/src)
+    # PCSX2 texture pack naming, DDS/BC/PNG decoders, and bounds (runtime/src/gs/gpu/pcsx2tex.*): ninja ps2pcsx2textest
+    add_executable(ps2pcsx2textest EXCLUDE_FROM_ALL tests/pcsx2tex.cpp host/quickmenu.cpp)
+    target_include_directories(ps2pcsx2textest PRIVATE runtime/src runtime/include host)
+    target_link_libraries(ps2pcsx2textest PRIVATE ps2runtime)
+    # free-list override arena allocation, coalescing, and eviction (runtime/src/gs/gpu/override_arena.hpp): ninja ps2overridearenatest
+    add_executable(ps2overridearenatest EXCLUDE_FROM_ALL tests/override_arena.cpp)
+    target_include_directories(ps2overridearenatest PRIVATE runtime/src runtime/include)
+    # the mip levels a shape can read (runtime/src/gs/gpu/mip_span.hpp) against random and awkward shapes sampled like gs.wgsl: ninja ps2mipspantest
+    add_executable(ps2mipspantest EXCLUDE_FROM_ALL tests/mip_span.cpp)
+    target_include_directories(ps2mipspantest PRIVATE runtime/src runtime/include)
     # the home folder shown as ~ in logs and reports (runtime/include/ps2/hide_home.hpp), no game and no runtime: ninja ps2hidehometest
     add_executable(ps2hidehometest EXCLUDE_FROM_ALL tests/hide_home.cpp)
     target_include_directories(ps2hidehometest PRIVATE runtime/include)
     # the picture pace's hold (runtime/include/ps2/pace.hpp) with made-up games, no game and no runtime needed: ninja ps2pacetest
     add_executable(ps2pacetest EXCLUDE_FROM_ALL tests/pace.cpp)
     target_include_directories(ps2pacetest PRIVATE runtime/include)
+    # the pace's second sign of a new picture, for games that copy into one shown buffer (FRAME at the shown base): ninja ps2pacecopytest
+    add_executable(ps2pacecopytest EXCLUDE_FROM_ALL tests/pace_copy.cpp)
+    target_include_directories(ps2pacecopytest PRIVATE runtime/include)
     # the lines of the picture each video mode shows (480p must not be cut like a TV picture): ninja ps2displaylinestest
     add_executable(ps2displaylinestest EXCLUDE_FROM_ALL tests/display_lines.cpp)
     target_include_directories(ps2displaylinestest PRIVATE runtime/src)
@@ -271,21 +412,11 @@ if(EMSCRIPTEN OR EXISTS "${PS2_WGPU_DIR}/lib/libwgpu_native.a")
     set(PS2_GS_WGSL "${CMAKE_BINARY_DIR}/gs_wgsl.cpp")
     add_custom_command(OUTPUT "${PS2_GS_WGSL}"
         COMMAND ${CMAKE_COMMAND} -DSRC=${CMAKE_SOURCE_DIR}/runtime/src/gs/gpu/gs.wgsl -DOUT=${PS2_GS_WGSL} -DNAME=kGsShader -P ${CMAKE_SOURCE_DIR}/cmake/embed.cmake
-        DEPENDS runtime/src/gs/gpu/gs.wgsl cmake/embed.cmake)
+        DEPENDS runtime/src/gs/gpu/gs.wgsl cmake/embed.cmake VERBATIM)
     set(PS2_BLIT_WGSL "${CMAKE_BINARY_DIR}/blit_wgsl.cpp")
     add_custom_command(OUTPUT "${PS2_BLIT_WGSL}"
         COMMAND ${CMAKE_COMMAND} -DSRC=${CMAKE_SOURCE_DIR}/runtime/src/gs/gpu/blit.wgsl -DOUT=${PS2_BLIT_WGSL} -DNAME=kBlitShader -P ${CMAKE_SOURCE_DIR}/cmake/embed.cmake
-        DEPENDS runtime/src/gs/gpu/blit.wgsl cmake/embed.cmake)
-    # ReX Lighting (REX-LIGHTING-01): the ambient occlusion passes, appended to gs.wgsl at run time (rexao.cpp)
-    set(PS2_REXAO_WGSL "${CMAKE_BINARY_DIR}/rexao_wgsl.cpp")
-    add_custom_command(OUTPUT "${PS2_REXAO_WGSL}"
-        COMMAND ${CMAKE_COMMAND} -DSRC=${CMAKE_SOURCE_DIR}/runtime/src/gs/gpu/rexao.wgsl -DOUT=${PS2_REXAO_WGSL} -DNAME=kRexAoShader -P ${CMAKE_SOURCE_DIR}/cmake/embed.cmake
-        DEPENDS runtime/src/gs/gpu/rexao.wgsl cmake/embed.cmake)
-    # LUZ-01: the directional light's shadow map (luzmap.cpp, luz.wgsl; its own module)
-    set(PS2_LUZ_WGSL "${CMAKE_BINARY_DIR}/luz_wgsl.cpp")
-    add_custom_command(OUTPUT "${PS2_LUZ_WGSL}"
-        COMMAND ${CMAKE_COMMAND} -DSRC=${CMAKE_SOURCE_DIR}/runtime/src/gs/gpu/luz.wgsl -DOUT=${PS2_LUZ_WGSL} -DNAME=kLuzShader -P ${CMAKE_SOURCE_DIR}/cmake/embed.cmake
-        DEPENDS runtime/src/gs/gpu/luz.wgsl cmake/embed.cmake)
+        DEPENDS runtime/src/gs/gpu/blit.wgsl cmake/embed.cmake VERBATIM)
     # The experimental hardware drawing path (hwdraw*, hwcache*, hwstat*): off unless PS2_GPU_HW=1 is set. The browser build
     # compiles the three files as empty stubs and embeds none of its shaders.
     set(PS2_HW_SOURCES runtime/src/gs/gpu/hwdraw.cpp runtime/src/gs/gpu/hwstat.cpp runtime/src/gs/gpu/hwcache.cpp)
@@ -293,36 +424,19 @@ if(EMSCRIPTEN OR EXISTS "${PS2_WGPU_DIR}/lib/libwgpu_native.a")
         set(PS2_HW_WGSL "${CMAKE_BINARY_DIR}/hw_wgsl.cpp")
         add_custom_command(OUTPUT "${PS2_HW_WGSL}"
             COMMAND ${CMAKE_COMMAND} -DSRC=${CMAKE_SOURCE_DIR}/runtime/src/gs/gpu/hwdraw.wgsl -DOUT=${PS2_HW_WGSL} -DNAME=kHwShader -P ${CMAKE_SOURCE_DIR}/cmake/embed.cmake
-            DEPENDS runtime/src/gs/gpu/hwdraw.wgsl cmake/embed.cmake)
+            DEPENDS runtime/src/gs/gpu/hwdraw.wgsl cmake/embed.cmake VERBATIM)
         set(PS2_CACHE_WGSL "${CMAKE_BINARY_DIR}/cache_wgsl.cpp")
         add_custom_command(OUTPUT "${PS2_CACHE_WGSL}"
             COMMAND ${CMAKE_COMMAND} -DSRC=${CMAKE_SOURCE_DIR}/runtime/src/gs/gpu/hwcache.wgsl -DOUT=${PS2_CACHE_WGSL} -DNAME=kCacheShader -P ${CMAKE_SOURCE_DIR}/cmake/embed.cmake
-            DEPENDS runtime/src/gs/gpu/hwcache.wgsl cmake/embed.cmake)
+            DEPENDS runtime/src/gs/gpu/hwcache.wgsl cmake/embed.cmake VERBATIM)
         set(PS2_HW_SYNC_WGSL "${CMAKE_BINARY_DIR}/hw_sync_wgsl.cpp")
         add_custom_command(OUTPUT "${PS2_HW_SYNC_WGSL}"
             COMMAND ${CMAKE_COMMAND} -DSRC=${CMAKE_SOURCE_DIR}/runtime/src/gs/gpu/hwdraw_sync.wgsl -DOUT=${PS2_HW_SYNC_WGSL} -DNAME=kHwSyncShader -P ${CMAKE_SOURCE_DIR}/cmake/embed.cmake
-            DEPENDS runtime/src/gs/gpu/hwdraw_sync.wgsl cmake/embed.cmake)
+            DEPENDS runtime/src/gs/gpu/hwdraw_sync.wgsl cmake/embed.cmake VERBATIM)
         list(APPEND PS2_HW_SOURCES "${PS2_HW_WGSL}" "${PS2_HW_SYNC_WGSL}" "${PS2_CACHE_WGSL}")
     endif()
     if(NOT PS2_PREBUILT)
-        set(PS2_AA_WGSL "${CMAKE_BINARY_DIR}/postaa_wgsl.cpp")
-        add_custom_command(OUTPUT "${PS2_AA_WGSL}"
-            COMMAND ${CMAKE_COMMAND} -DSRC=${CMAKE_SOURCE_DIR}/runtime/src/gs/gpu/postaa.wgsl -DOUT=${PS2_AA_WGSL} -DNAME=kPostAAShader -P ${CMAKE_SOURCE_DIR}/cmake/embed.cmake
-            DEPENDS runtime/src/gs/gpu/postaa.wgsl cmake/embed.cmake)
-        set(PS2_SMAA_LUTS)
-        foreach(lut "area.rg8;kSmaaArea" "search.r8;kSmaaSearch")
-            list(GET lut 0 filename)
-            list(GET lut 1 symbol)
-            set(source "runtime/src/gs/gpu/smaa/${filename}")
-            set(output "${CMAKE_BINARY_DIR}/${symbol}.cpp")
-            add_custom_command(OUTPUT "${output}"
-                COMMAND ${CMAKE_COMMAND} -DSRC=${CMAKE_SOURCE_DIR}/${source} -DOUT=${output} -DNAME=${symbol} -DBINARY=ON -P ${CMAKE_SOURCE_DIR}/cmake/embed.cmake
-                DEPENDS "${source}" cmake/embed.cmake)
-            list(APPEND PS2_SMAA_LUTS "${output}")
-        endforeach()
-        target_sources(ps2runtime PRIVATE runtime/src/gs/gpu/gpu.cpp runtime/src/gs/gpu/texrep.cpp runtime/src/gs/gpu/tiles.cpp runtime/src/gs/gpu/postaa.cpp
-            runtime/src/gs/gpu/rexao.cpp "${PS2_REXAO_WGSL}" runtime/src/gs/gpu/luzmap.cpp "${PS2_LUZ_WGSL}"
-            "${PS2_GS_WGSL}" "${PS2_BLIT_WGSL}" "${PS2_AA_WGSL}" ${PS2_SMAA_LUTS} ${PS2_HW_SOURCES})
+        target_sources(ps2runtime PRIVATE runtime/src/gs/gpu/gpu.cpp runtime/src/gs/gpu/pcsx2tex.cpp runtime/src/gs/gpu/tiles.cpp runtime/src/gs/gpu/d3d11_probe.cpp "${PS2_GS_WGSL}" "${PS2_BLIT_WGSL}" ${PS2_HW_SOURCES})
     endif()
     target_compile_definitions(ps2runtime ${PS2_API} PS2_GPU)
     if(EMSCRIPTEN)
@@ -346,6 +460,14 @@ if(EMSCRIPTEN OR EXISTS "${PS2_WGPU_DIR}/lib/libwgpu_native.a")
         add_executable(ps2mipmaptest EXCLUDE_FROM_ALL tests/mipmap.cpp)
         target_include_directories(ps2mipmaptest PRIVATE runtime/src)
         target_link_libraries(ps2mipmaptest PRIVATE ps2runtime)
+        # the smooth texture filter's two cuts in the software reference (--chip: and the draw program), no game data: ninja ps2bilinearcuttest
+        add_executable(ps2bilinearcuttest EXCLUDE_FROM_ALL tests/bilinear_cut.cpp)
+        target_include_directories(ps2bilinearcuttest PRIVATE runtime/src)
+        target_link_libraries(ps2bilinearcuttest PRIVATE ps2runtime)
+        # the names of dumped and replaced textures (PS2_TEX_DUMP, PS2_TEX_OVERRIDES), no game data: ninja ps2texnamestest
+        add_executable(ps2texnamestest EXCLUDE_FROM_ALL tests/tex_names.cpp)
+        target_include_directories(ps2texnamestest PRIVATE runtime/src)
+        target_link_libraries(ps2texnamestest PRIVATE ps2runtime)
     endif()
 endif()
 
@@ -371,6 +493,17 @@ if(NOT EMSCRIPTEN AND EXISTS "${PS2_WGPU_DIR}/lib/libwgpu_native.a")
     if(APPLE)
         target_link_libraries(ps2hwprobe PRIVATE "-framework Metal" "-framework QuartzCore" "-framework Foundation" "-framework CoreFoundation" "-framework IOKit" "-framework IOSurface" objc)
     endif()
+    # the window's present pass (blit.wgsl) into a texture, every look and quick menu filter, also against another blit.wgsl: ninja ps2blitlookstest
+    add_executable(ps2blitlookstest EXCLUDE_FROM_ALL tests/blit_looks.cpp)
+    target_include_directories(ps2blitlookstest PRIVATE "${PS2_WGPU_DIR}/include")
+    if(WIN32)
+        target_link_libraries(ps2blitlookstest PRIVATE "${PS2_WGPU_DIR}/lib/libwgpu_native.a" ws2_32 userenv ntdll synchronization pthread m)
+    else()
+        target_link_libraries(ps2blitlookstest PRIVATE "${PS2_WGPU_DIR}/lib/libwgpu_native.a" dl pthread m)
+    endif()
+    if(APPLE)
+        target_link_libraries(ps2blitlookstest PRIVATE "-framework Metal" "-framework QuartzCore" "-framework Foundation" "-framework CoreFoundation" "-framework IOKit" "-framework IOSurface" objc)
+    endif()
 endif()
 
 if(NOT EMSCRIPTEN)
@@ -379,6 +512,21 @@ if(NOT EMSCRIPTEN)
     target_link_libraries(ps2sifcmdtest PRIVATE ps2runtime)
     if(WIN32)
         target_link_libraries(ps2sifcmdtest PRIVATE synchronization)  # the GS queue's WaitOnAddress, which the wgpu line above adds only with wgpu
+    endif()
+    add_executable(ps2gscopytest EXCLUDE_FROM_ALL tests/gs_local_copy.cpp)
+    target_include_directories(ps2gscopytest PRIVATE runtime/src)
+    target_link_libraries(ps2gscopytest PRIVATE ps2runtime)
+    if(WIN32)
+        target_link_libraries(ps2gscopytest PRIVATE synchronization)
+    endif()
+    # the CLUT decode under TEX0.CPSM=PSMCT24 (the Hitz 2002 gray-silhouette fix, port of e3a5acc): an indexed draw whose
+    # alpha test sees the palette's uploaded 0x7f alpha only when the decode keeps it, on the software renderer and on wgpu
+    # alike (ninja ps2clutcpsmtest && ./ps2clutcpsmtest; red before the fix, green after)
+    add_executable(ps2clutcpsmtest EXCLUDE_FROM_ALL tests/clut_cpsm.cpp)
+    target_include_directories(ps2clutcpsmtest PRIVATE runtime/src)
+    target_link_libraries(ps2clutcpsmtest PRIVATE ps2runtime)
+    if(WIN32)
+        target_link_libraries(ps2clutcpsmtest PRIVATE synchronization)
     endif()
     # the four-lane VU0 macro helpers the recompiler calls against the one-lane ones, and the flag liveness that goes with
     # them (headers and the decoder only, no game needed): ninja ps2vu0inlinetest && ./ps2vu0inlinetest [rounds]
@@ -405,22 +553,42 @@ if(NOT EMSCRIPTEN)
     if(CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64|amd64")
         target_compile_options(ps2vucleanuptest PRIVATE -msse4.1)
     endif()
+    # the vector CLIP of the compiled VU1 programs against the scalar reference, every bit pattern against six limits plus random
+    # cases (ps2/vu_ops.hpp), no game needed: ninja ps2vucliptest
+    add_executable(ps2vucliptest EXCLUDE_FROM_ALL tests/test_vu_clip.cpp)
+    target_include_directories(ps2vucliptest PRIVATE runtime/include)
+    if(CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64|amd64")
+        target_compile_options(ps2vucliptest PRIVATE -msse4.1)
+    endif()
+    # the VU float rounding (cut toward zero, issue #128): the compiled VU1 helpers inside VuDaz against the model fp::add/fp::mul
+    # and against the fast interpreter's add_cut/mul_cut (ps2/vu_cut.hpp), no game needed: ninja ps2vuroundtest
+    add_executable(ps2vuroundtest EXCLUDE_FROM_ALL tests/test_vu_round.cpp)
+    target_include_directories(ps2vuroundtest PRIVATE runtime/include)
+    if(CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64|amd64")
+        target_compile_options(ps2vuroundtest PRIVATE -msse4.1)
+    endif()
+    # the PS2's float arithmetic: a slow reference model against the recorded hardware results, and ps2/fpu.hpp against the model,
+    # no game needed: ninja ps2floatfuzz. tests/float_fuzz.py adds both interpreters and the generated code
+    add_executable(ps2floatfuzz EXCLUDE_FROM_ALL tests/float_fuzz.cpp)
+    target_include_directories(ps2floatfuzz PRIVATE runtime/include)
+    find_package(Threads REQUIRED)
+    target_link_libraries(ps2floatfuzz PRIVATE Threads::Threads)
+    add_executable(ps2vuefutest EXCLUDE_FROM_ALL tests/test_vu_efu.cpp)
+    target_include_directories(ps2vuefutest PRIVATE runtime/include)
     # the decode cache's blocks (runtime/src/gs/gpu/gpu.cpp, for_cells) against the drawing program's address tables, no game needed: ninja ps2decodecachetest
     add_executable(ps2decodecachetest EXCLUDE_FROM_ALL tests/decode_cache.cpp)
     target_link_libraries(ps2decodecachetest PRIVATE ps2runtime)
-    # a code window whose image the game replaces (runtime/src/dispatch.cpp), no game needed: ninja ps2codewindowtest
-    add_executable(ps2codewindowtest EXCLUDE_FROM_ALL tests/code_window.cpp)
-    target_link_libraries(ps2codewindowtest PRIVATE ps2runtime)
-    # the PCSX2-compatible texture identity (runtime/src/gs/gpu/texrep.cpp: names, XXH3 blocks, stale bits, resampling), no game needed: ninja ps2texreptest
-    add_executable(ps2texreptest EXCLUDE_FROM_ALL tests/texrep_test.cpp)
-    target_link_libraries(ps2texreptest PRIVATE ps2runtime)
-    # the stage light reader (runtime/src/gs/luz_map.cpp) against a synthetic RAM, no game needed: ninja ps2luztest
-    add_executable(ps2luztest EXCLUDE_FROM_ALL tests/luz_test.cpp)
-    target_link_libraries(ps2luztest PRIVATE ps2runtime)
     # the triangle set-up of the drawing thread (vectors, runtime/src/gs/gpu/setup.hpp) against the scalar arithmetic, bit for bit,
     # no game needed: ninja ps2drawsetuptest
     add_executable(ps2drawsetuptest EXCLUDE_FROM_ALL tests/draw_setup.cpp)
     target_include_directories(ps2drawsetuptest PRIVATE runtime/include runtime/src)
+    # triangle strips set up in one go (gpu::draw_strip) against one gpu::draw per triangle: records, batches, lists and GS state bit for
+    # bit; gpu.cpp is compiled into the test, so no graphics chip and no game needed: ninja ps2drawstriptest
+    if(EXISTS "${PS2_WGPU_DIR}/lib/libwgpu_native.a")
+        add_executable(ps2drawstriptest EXCLUDE_FROM_ALL tests/draw_strip.cpp)
+        target_include_directories(ps2drawstriptest PRIVATE runtime/include runtime/src "${PS2_WGPU_DIR}/include")
+        target_link_libraries(ps2drawstriptest PRIVATE ps2runtime)
+    endif()
     # the tile lists of a drawing batch (runtime/src/gs/gpu/tiles.cpp) against the way they were built before, word for word; also times
     # batches recorded from a game. No game needed: ninja ps2tilelisttest
     add_executable(ps2tilelisttest EXCLUDE_FROM_ALL tests/tile_lists.cpp)
@@ -429,9 +597,16 @@ if(NOT EMSCRIPTEN)
     if(WIN32)
         target_link_libraries(ps2tilelisttest PRIVATE synchronization)
     endif()
+    # the tile lists kept per strip of two rows (PS2_GPU_STRIPS) against the lists per tile, filtered by the shapes' boxes: ninja ps2striplisttest
+    add_executable(ps2striplisttest EXCLUDE_FROM_ALL tests/strip_lists.cpp)
+    target_include_directories(ps2striplisttest PRIVATE runtime/include runtime/src)
+    target_link_libraries(ps2striplisttest PRIVATE ps2runtime)
+    if(WIN32)
+        target_link_libraries(ps2striplisttest PRIVATE synchronization)
+    endif()
     # damaged disc images, IOP modules and boot ELFs refused cleanly, no game needed: ninja ps2discinputtest
     add_executable(ps2discinputtest EXCLUDE_FROM_ALL tests/disc_input.cpp)
-    target_include_directories(ps2discinputtest PRIVATE runtime/src)
+    target_include_directories(ps2discinputtest PRIVATE runtime/src recomp)
     target_link_libraries(ps2discinputtest PRIVATE ps2runtime)
     if(WIN32)
         target_link_libraries(ps2discinputtest PRIVATE synchronization)
@@ -457,6 +632,20 @@ if(NOT EMSCRIPTEN)
     if(WIN32)
         target_link_libraries(ps2talestest PRIVATE synchronization)
     endif()
+    # modload's load memory, LoadModuleWithOption, StopModule and UnloadModule (Dirge of Cerberus, no game needed): ninja ps2iopmodloadtest
+    add_executable(ps2iopmodloadtest EXCLUDE_FROM_ALL tests/iop_modload.cpp)
+    target_include_directories(ps2iopmodloadtest PRIVATE runtime/src)
+    target_link_libraries(ps2iopmodloadtest PRIVATE ps2runtime)
+    if(WIN32)
+        target_link_libraries(ps2iopmodloadtest PRIVATE synchronization)
+    endif()
+    # ADMA sound on core 0 and what a second sceSdInit does to it (issue 51, no game needed): ninja ps2spu2core0test
+    add_executable(ps2spu2core0test EXCLUDE_FROM_ALL tests/spu2_core0.cpp)
+    target_include_directories(ps2spu2core0test PRIVATE runtime/src)
+    target_link_libraries(ps2spu2core0test PRIVATE ps2runtime)
+    if(WIN32)
+        target_link_libraries(ps2spu2core0test PRIVATE synchronization)
+    endif()
     # the sound-chip mixer on 120 random set-ups, every output sample, envelope and the sound memory fingerprinted,
     # no game needed: ninja ps2spu2mixrandomtest
     add_executable(ps2spu2mixrandomtest EXCLUDE_FROM_ALL tests/spu2_mix_random.cpp)
@@ -479,6 +668,13 @@ if(NOT EMSCRIPTEN)
     if(WIN32)
         target_link_libraries(ps2spustoppedtest PRIVATE synchronization)
     endif()
+    # a running thread whose priority is set goes behind its equals (issue #320, Rule of Rose, no game needed): ninja ps2threadprioritytest
+    add_executable(ps2threadprioritytest EXCLUDE_FROM_ALL tests/thread_priority.cpp)
+    target_include_directories(ps2threadprioritytest PRIVATE runtime/src)
+    target_link_libraries(ps2threadprioritytest PRIVATE ps2runtime)
+    if(WIN32)
+        target_link_libraries(ps2threadprioritytest PRIVATE synchronization)
+    endif()
     # the thread lists of the F9 problem report, no game needed: ninja ps2threadreporttest
     add_executable(ps2threadreporttest EXCLUDE_FROM_ALL tests/thread_report.cpp)
     target_include_directories(ps2threadreporttest PRIVATE runtime/src)
@@ -500,6 +696,21 @@ if(NOT EMSCRIPTEN)
     if(WIN32)
         target_link_libraries(ps2iopresettest PRIVATE synchronization)
     endif()
+    # the log lines that list an IOP reboot image's modules and boot list, from crafted images (no game needed): ninja ps2romdirtest
+    add_executable(ps2romdirtest EXCLUDE_FROM_ALL tests/iop_romdir.cpp)
+    target_include_directories(ps2romdirtest PRIVATE runtime/src)
+    target_link_libraries(ps2romdirtest PRIVATE ps2runtime)
+    if(WIN32)
+        target_link_libraries(ps2romdirtest PRIVATE synchronization)
+    endif()
+    # files read from crafted memory card images by the runtime's card file system reader, and the damage it refuses (no game needed):
+    # ninja ps2cardfilestest
+    add_executable(ps2cardfilestest EXCLUDE_FROM_ALL tests/card_files.cpp)
+    target_include_directories(ps2cardfilestest PRIVATE runtime/src)
+    target_link_libraries(ps2cardfilestest PRIVATE ps2runtime)
+    if(WIN32)
+        target_link_libraries(ps2cardfilestest PRIVATE synchronization)
+    endif()
     # SMFLAG's SIFINIT, CMDINIT and BOOTEND while the IOP boots after a reset (public issue 61, no game needed): ninja ps2iopbootflagstest
     add_executable(ps2iopbootflagstest EXCLUDE_FROM_ALL tests/iop_boot_flags.cpp)
     target_include_directories(ps2iopbootflagstest PRIVATE runtime/src)
@@ -515,11 +726,85 @@ if(NOT EMSCRIPTEN)
         target_link_libraries(ps2sifunhandledtest PRIVATE synchronization)
     endif()
     # an interrupt pending at EI (or MTC0 Status, or a system call's return) is taken at once (issue 100, GTA Vice City, no game needed): ninja ps2eipendingtest
+    # the EE timers' gate, flag and ZRET rules (#141); no game needed: ninja ps2timergatetest && ./ps2timergatetest
+    add_executable(ps2timergatetest EXCLUDE_FROM_ALL tests/timer_gate.cpp)
+    target_include_directories(ps2timergatetest PRIVATE runtime/src)
+    target_link_libraries(ps2timergatetest PRIVATE ps2runtime)
+    if(WIN32)
+        target_link_libraries(ps2timergatetest PRIVATE synchronization)
+    endif()
+    # the runner gives translated code the console's rounding, in the program and in interrupt handlers, and takes it back for its own code (no game needed): ninja ps2guestfloatstest
+    add_executable(ps2guestfloatstest EXCLUDE_FROM_ALL tests/guest_floats.cpp)
+    target_link_libraries(ps2guestfloatstest PRIVATE ps2runtime Threads::Threads)
+    if(WIN32)
+        target_link_libraries(ps2guestfloatstest PRIVATE synchronization)
+    endif()
+    # threads that wait by yielding are skipped without a trace (issue 296, Atelier Iris' film player, no game needed): ninja ps2yieldskiptest
+    add_executable(ps2yieldskiptest EXCLUDE_FROM_ALL tests/yield_skip.cpp)
+    target_include_directories(ps2yieldskiptest PRIVATE runtime/src)
+    target_link_libraries(ps2yieldskiptest PRIVATE ps2runtime)
+    if(WIN32)
+        target_link_libraries(ps2yieldskiptest PRIVATE synchronization)
+    endif()
+    # the waiting-loop skip on a timer's count reads every count on its own turn (Digital Devil Saga's disc stream, no game needed):
+    # ninja ps2timerspintest && ./ps2timerspintest
+    add_executable(ps2timerspintest EXCLUDE_FROM_ALL tests/timer_spin.cpp)
+    target_include_directories(ps2timerspintest PRIVATE runtime/src)
+    target_link_libraries(ps2timerspintest PRIVATE ps2runtime)
+    if(WIN32)
+        target_link_libraries(ps2timerspintest PRIVATE synchronization)
+    endif()
+    add_executable(ps2vu0polltest EXCLUDE_FROM_ALL tests/vu0_poll.cpp)
+    target_include_directories(ps2vu0polltest PRIVATE runtime/src)
+    target_link_libraries(ps2vu0polltest PRIVATE ps2runtime)
+    if(WIN32)
+        target_link_libraries(ps2vu0polltest PRIVATE synchronization)
+    endif()
+    add_executable(ps2getcop0test EXCLUDE_FROM_ALL tests/getcop0.cpp)
+    target_link_libraries(ps2getcop0test PRIVATE ps2runtime)
+    if(WIN32)
+        target_link_libraries(ps2getcop0test PRIVATE synchronization)
+    endif()
     add_executable(ps2eipendingtest EXCLUDE_FROM_ALL tests/ei_pending.cpp)
     target_include_directories(ps2eipendingtest PRIVATE runtime/src)
     target_link_libraries(ps2eipendingtest PRIVATE ps2runtime)
     if(WIN32)
         target_link_libraries(ps2eipendingtest PRIVATE synchronization)
+    endif()
+    # the interrupt trace (PS2_TRACE_INTC): handler calls, a chain that stops, why a cause does not run, the report; no game needed: ninja ps2irqtracetest
+    add_executable(ps2irqtracetest EXCLUDE_FROM_ALL tests/irq_trace.cpp)
+    target_include_directories(ps2irqtracetest PRIVATE runtime/src)
+    target_link_libraries(ps2irqtracetest PRIVATE ps2runtime)
+    if(WIN32)
+        target_link_libraries(ps2irqtracetest PRIVATE synchronization)
+    endif()
+    # a game routine that never returns (handler, callback) is named at the end of the run and in the F9 report; no game needed: ninja ps2stuckroutinetest
+    add_executable(ps2stuckroutinetest EXCLUDE_FROM_ALL tests/stuck_routine.cpp)
+    target_include_directories(ps2stuckroutinetest PRIVATE runtime/src)
+    target_link_libraries(ps2stuckroutinetest PRIVATE ps2runtime)
+    if(WIN32)
+        target_link_libraries(ps2stuckroutinetest PRIVATE synchronization)
+    endif()
+    # a system call the game installs itself runs its handler from memory when the build has no translation of it; no game needed: ninja ps2ownsyscalltest
+    add_executable(ps2ownsyscalltest EXCLUDE_FROM_ALL tests/own_syscall.cpp)
+    target_include_directories(ps2ownsyscalltest PRIVATE runtime/src)
+    target_link_libraries(ps2ownsyscalltest PRIVATE ps2runtime)
+    if(WIN32)
+        target_link_libraries(ps2ownsyscalltest PRIVATE synchronization)
+    endif()
+    # PS2_WATCH_REGS=2 names what moves in each turn of a loop that keeps writing into the watched range; no game needed: ninja ps2watchlooptest
+    add_executable(ps2watchlooptest EXCLUDE_FROM_ALL tests/watch_loop.cpp)
+    target_include_directories(ps2watchlooptest PRIVATE runtime/src)
+    target_link_libraries(ps2watchlooptest PRIVATE ps2runtime)
+    if(WIN32)
+        target_link_libraries(ps2watchlooptest PRIVATE synchronization)
+    endif()
+    # PS2_WATCH_REGS=3 with PS2_INTERP_RANGE=all prints the branches, loads and hardware reads of two turns of a loop (switch read once per process, so its own program); no game needed: ninja ps2watchloop3test
+    add_executable(ps2watchloop3test EXCLUDE_FROM_ALL tests/watch_loop3.cpp)
+    target_include_directories(ps2watchloop3test PRIVATE runtime/src)
+    target_link_libraries(ps2watchloop3test PRIVATE ps2runtime)
+    if(WIN32)
+        target_link_libraries(ps2watchloop3test PRIVATE synchronization)
     endif()
     # the IPU's inverse transform (BDEC) gives the same pixels bit for bit as the one it replaced, on millions of random blocks (no game needed): ninja ps2idctexacttest
     add_executable(ps2idctexacttest EXCLUDE_FROM_ALL tests/idct_exact.cpp)
@@ -527,6 +812,47 @@ if(NOT EMSCRIPTEN)
     target_link_libraries(ps2idctexacttest PRIVATE ps2runtime)
     if(WIN32)
         target_link_libraries(ps2idctexacttest PRIVATE synchronization)
+    endif()
+    # a fromIPU transfer started behind the command ends after its bus time, not inside its start, so an interrupt the program enables right behind it is not lost, and a GIF chain under D_CTRL stall control waits at D_STADR for it (#146, Harry Potter and the Prisoner of Azkaban, no game needed): ninja ps2ipuoutendtest
+    add_executable(ps2ipuoutendtest EXCLUDE_FROM_ALL tests/ipu_out_end.cpp)
+    target_include_directories(ps2ipuoutendtest PRIVATE runtime/src)
+    target_link_libraries(ps2ipuoutendtest PRIVATE ps2runtime)
+    if(WIN32)
+        target_link_libraries(ps2ipuoutendtest PRIVATE synchronization)
+    endif()
+    # BDEC saturates an intra macroblock to 0..255 and leaves a non-intra one signed (no game needed): ninja ps2ipubdecintratest
+    add_executable(ps2ipubdecintratest EXCLUDE_FROM_ALL tests/ipu_bdec_intra.cpp)
+    target_include_directories(ps2ipubdecintratest PRIVATE runtime/src)
+    target_link_libraries(ps2ipubdecintratest PRIVATE ps2runtime)
+    if(WIN32)
+        target_link_libraries(ps2ipubdecintratest PRIVATE synchronization)
+    endif()
+    # a core's mix is saturated to 16 bits before its master volume (no game needed): ninja ps2spu2mixsaturatetest
+    add_executable(ps2spu2mixsaturatetest EXCLUDE_FROM_ALL tests/spu2_mix_saturate.cpp)
+    target_include_directories(ps2spu2mixsaturatetest PRIVATE runtime/src)
+    target_link_libraries(ps2spu2mixsaturatetest PRIVATE ps2runtime)
+    if(WIN32)
+        target_link_libraries(ps2spu2mixsaturatetest PRIVATE synchronization)
+    endif()
+    # the envelope of a voice just keyed on, as a sound driver reads it two samples later (issue #283, no game needed): ninja ps2spu2envxtest
+    add_executable(ps2spu2envxtest EXCLUDE_FROM_ALL tests/spu2_envx_key_on.cpp)
+    target_include_directories(ps2spu2envxtest PRIVATE runtime/src)
+    target_link_libraries(ps2spu2envxtest PRIVATE ps2runtime)
+    if(WIN32)
+        target_link_libraries(ps2spu2envxtest PRIVATE synchronization)
+    endif()
+    # a write that stops a running DMA channel clears only STR, so libmpeg's suspend and restart of a toIPU chain keeps it a chain (Baldur's Gate: Dark Alliance, Suikoden IV, no game needed): ninja ps2dmachcrstoptest
+    add_executable(ps2iosubwordw1ctest EXCLUDE_FROM_ALL tests/io_subword_w1c.cpp)
+    target_include_directories(ps2iosubwordw1ctest PRIVATE runtime/src)
+    target_link_libraries(ps2iosubwordw1ctest PRIVATE ps2runtime)
+    if(WIN32)
+        target_link_libraries(ps2iosubwordw1ctest PRIVATE synchronization)
+    endif()
+    add_executable(ps2dmachcrstoptest EXCLUDE_FROM_ALL tests/dma_chcr_stop.cpp)
+    target_include_directories(ps2dmachcrstoptest PRIVATE runtime/src)
+    target_link_libraries(ps2dmachcrstoptest PRIVATE ps2runtime)
+    if(WIN32)
+        target_link_libraries(ps2dmachcrstoptest PRIVATE synchronization)
     endif()
     # a sound stream sent by auto-DMA moves the IOP DMA channel's address on as the chip takes it in (issue 100, GTA Vice City, no game needed): ninja ps2admaprogresstest
     add_executable(ps2admaprogresstest EXCLUDE_FROM_ALL tests/adma_progress.cpp)
@@ -542,6 +868,14 @@ if(NOT EMSCRIPTEN)
     if(WIN32)
         target_link_libraries(ps2sifdmatest PRIVATE synchronization)
     endif()
+    # a read through an uncached mirror of main memory sees what the IOP wrote by then, two SIF transfers in their order (no game needed):
+    # ninja ps2uncachedreadtest
+    add_executable(ps2uncachedreadtest EXCLUDE_FROM_ALL tests/uncached_read_iop.cpp)
+    target_include_directories(ps2uncachedreadtest PRIVATE runtime/src)
+    target_link_libraries(ps2uncachedreadtest PRIVATE ps2runtime)
+    if(WIN32)
+        target_link_libraries(ps2uncachedreadtest PRIVATE synchronization)
+    endif()
     # the SIF log names the server of an EE call and the run's summary counts the calls per server (public report 71, no game needed): ninja ps2sifcalllogtest
     add_executable(ps2sifcalllogtest EXCLUDE_FROM_ALL tests/sif_call_log.cpp)
     target_include_directories(ps2sifcalllogtest PRIVATE runtime/src)
@@ -555,6 +889,34 @@ if(NOT EMSCRIPTEN)
     target_link_libraries(ps2cdvdsctest PRIVATE ps2runtime)
     if(WIN32)
         target_link_libraries(ps2cdvdsctest PRIVATE synchronization)
+    endif()
+    # PS2_CD_SEEK_MS makes an IOP module's disc read that starts somewhere else take longer (issue 258, no game needed): ninja ps2cdvdseektest
+    add_executable(ps2cdvdseektest EXCLUDE_FROM_ALL tests/cdvd_seek.cpp)
+    target_include_directories(ps2cdvdseektest PRIVATE runtime/src)
+    target_link_libraries(ps2cdvdseektest PRIVATE ps2runtime)
+    if(WIN32)
+        target_link_libraries(ps2cdvdseektest PRIVATE synchronization)
+    endif()
+    # cdvdman's sceCdSeek (#7) ends with sceCdCallback(4) and sceCdDiskReady (#13) says not ready while a command runs (issues 276 and 277, no game needed): ninja ps2cdvdreadytest
+    add_executable(ps2cdvdreadytest EXCLUDE_FROM_ALL tests/cdvd_ready.cpp)
+    target_include_directories(ps2cdvdreadytest PRIVATE runtime/src)
+    target_link_libraries(ps2cdvdreadytest PRIVATE ps2runtime)
+    if(WIN32)
+        target_link_libraries(ps2cdvdreadytest PRIVATE synchronization)
+    endif()
+    # cdvdman's sceCdStandby, sceCdStop, sceCdPause and sceCdBreak (#5, #15, #38, #39) end with their callback (no game needed): ninja ps2cdvdcommandstest
+    add_executable(ps2cdvdcommandstest EXCLUDE_FROM_ALL tests/cdvd_commands.cpp)
+    target_include_directories(ps2cdvdcommandstest PRIVATE runtime/src)
+    target_link_libraries(ps2cdvdcommandstest PRIVATE ps2runtime)
+    if(WIN32)
+        target_link_libraries(ps2cdvdcommandstest PRIVATE synchronization)
+    endif()
+    # the OHCI controller and the virtual SingStar USB converter, no game needed: ninja ps2usbsingstartest
+    add_executable(ps2usbsingstartest EXCLUDE_FROM_ALL tests/usb_singstar.cpp)
+    target_include_directories(ps2usbsingstartest PRIVATE runtime/src)
+    target_link_libraries(ps2usbsingstartest PRIVATE ps2runtime)
+    if(WIN32)
+        target_link_libraries(ps2usbsingstartest PRIVATE synchronization)
     endif()
     # a two-layer disc's plain search reads layer 0, cdvdman sceCdRM (#64), the i.LINK link chip with no cable (issues 57 and 91, no game needed): ninja ps2disclayerstest
     add_executable(ps2disclayerstest EXCLUDE_FROM_ALL tests/disc_layers_ilink.cpp)
@@ -591,6 +953,27 @@ if(NOT EMSCRIPTEN)
     if(WIN32)
         target_link_libraries(ps2sifcalloverlaptest PRIVATE synchronization)
     endif()
+    # calls to cdvdfsv's N server while a read is held wait their turn and all get their end, also over a saved state (issue #283, no game needed): ninja ps2sifheldtest
+    add_executable(ps2sifheldtest EXCLUDE_FROM_ALL tests/sif_held_calls.cpp)
+    target_include_directories(ps2sifheldtest PRIVATE runtime/src)
+    target_link_libraries(ps2sifheldtest PRIVATE ps2runtime)
+    if(WIN32)
+        target_link_libraries(ps2sifheldtest PRIVATE synchronization)
+    endif()
+    # a bind to an RPC server nobody registered waits once, later binds to it are answered within a frame (Mercenaries, no game needed): ninja ps2sifbindtest
+    add_executable(ps2sifbindtest EXCLUDE_FROM_ALL tests/sif_bind_wait.cpp)
+    target_include_directories(ps2sifbindtest PRIVATE runtime/src)
+    target_link_libraries(ps2sifbindtest PRIVATE ps2runtime)
+    if(WIN32)
+        target_link_libraries(ps2sifbindtest PRIVATE synchronization)
+    endif()
+    # an IOP call to an EE server registered without a receive buffer is delivered, its data at EE address 0 (issue 256, no game needed): ninja ps2sifcallnobuftest
+    add_executable(ps2sifcallnobuftest EXCLUDE_FROM_ALL tests/sif_call_nobuf.cpp)
+    target_include_directories(ps2sifcallnobuftest PRIVATE runtime/src)
+    target_link_libraries(ps2sifcallnobuftest PRIVATE ps2runtime)
+    if(WIN32)
+        target_link_libraries(ps2sifcallnobuftest PRIVATE synchronization)
+    endif()
     # ioman AddDrv and DelDrv call the driver's init and deinit and keep a table of its devices (no game needed): ninja ps2iomandrvtest
     add_executable(ps2iomandrvtest EXCLUDE_FROM_ALL tests/ioman_drivers.cpp)
     target_include_directories(ps2iomandrvtest PRIVATE runtime/src)
@@ -605,12 +988,119 @@ if(NOT EMSCRIPTEN)
     if(WIN32)
         target_link_libraries(ps2viftest PRIVATE synchronization)
     endif()
+    # the test switch PS2_CD_SEEK_MS also holds for the EE's disc reads (cdvdfsv, issue 283, no game needed): ninja ps2cdvdeeseektest, run it and `ps2cdvdeeseektest off`
+    add_executable(ps2cdvdeeseektest EXCLUDE_FROM_ALL tests/cdvd_ee_seek.cpp)
+    target_include_directories(ps2cdvdeeseektest PRIVATE runtime/src)
+    target_link_libraries(ps2cdvdeeseektest PRIVATE ps2runtime)
+    if(WIN32)
+        target_link_libraries(ps2cdvdeeseektest PRIVATE synchronization)
+    endif()
+    # PS2_EE_SPEED from 50: slices, clock and the one-cycle floor (issue 276, no game needed): ninja ps2eespeedtest, run it as `ps2eespeedtest 50` and with other values
+    add_executable(ps2eespeedtest EXCLUDE_FROM_ALL tests/ee_speed.cpp)
+    target_include_directories(ps2eespeedtest PRIVATE runtime/src)
+    target_link_libraries(ps2eespeedtest PRIVATE ps2runtime)
+    if(WIN32)
+        target_link_libraries(ps2eespeedtest PRIVATE synchronization)
+    endif()
+    # VIF1 reads other data as commands: programs that never end no longer stop the game for minutes (no game needed): ninja ps2viflosttest
+    add_executable(ps2viflosttest EXCLUDE_FROM_ALL tests/vif_lost.cpp)
+    target_include_directories(ps2viflosttest PRIVATE runtime/src)
+    target_link_libraries(ps2viflosttest PRIVATE ps2runtime)
+    if(WIN32)
+        target_link_libraries(ps2viflosttest PRIVATE synchronization)
+    endif()
+    # the same with compiled programs, and a chain of compiled programs that jump to each other ends (no game needed): ninja ps2viflostcompiledtest
+    add_executable(ps2viflostcompiledtest EXCLUDE_FROM_ALL tests/vif_lost_compiled.cpp)
+    target_include_directories(ps2viflostcompiledtest PRIVATE runtime/src)
+    target_link_libraries(ps2viflostcompiledtest PRIVATE ps2runtime)
+    if(WIN32)
+        target_link_libraries(ps2viflostcompiledtest PRIVATE synchronization)
+    endif()
+    # VIF1 GS-to-RAM DMA completes separately from a pending upload (TimeSplitters 2, no game needed): ninja ps2vifreadbacktest
+    add_executable(ps2vifreadbacktest EXCLUDE_FROM_ALL tests/vif_readback_dma.cpp)
+    target_include_directories(ps2vifreadbacktest PRIVATE runtime/src)
+    target_link_libraries(ps2vifreadbacktest PRIVATE ps2runtime)
+    if(WIN32)
+        target_link_libraries(ps2vifreadbacktest PRIVATE synchronization)
+    endif()
+    # SIGNAL, FINISH and LABEL in a VU1 XGKICK packet reach CSR and the EE at the same time with the vector thread on or off: ninja ps2path1signaltest
+    add_executable(ps2path1signaltest EXCLUDE_FROM_ALL tests/path1_signal.cpp)
+    target_include_directories(ps2path1signaltest PRIVATE runtime/src)
+    target_link_libraries(ps2path1signaltest PRIVATE ps2runtime)
+    if(WIN32)
+        target_link_libraries(ps2path1signaltest PRIVATE synchronization)
+    endif()
+    # PS2_TIME's wait for the drawing (gs::flush_and_wait) waits for the drawing thread instead of doing its work: ninja ps2timewaittest
+    add_executable(ps2timewaittest EXCLUDE_FROM_ALL tests/time_wait_drawing.cpp)
+    target_include_directories(ps2timewaittest PRIVATE runtime/src)
+    target_link_libraries(ps2timewaittest PRIVATE ps2runtime)
+    if(WIN32)
+        target_link_libraries(ps2timewaittest PRIVATE synchronization)
+    endif()
+    # the depth round trip (issue #122) sent back through VIF1 and GIF chains while VU1 kicks, in every thread mode:
+    # ninja ps2depthtriptest, then PS2_DEPTH_TRIP=1 ps2depthtriptest vif (without "vif" it prints the lines tests/depth_trip.py compares)
+    add_executable(ps2depthtriptest EXCLUDE_FROM_ALL tests/depth_trip.cpp)
+    target_include_directories(ps2depthtriptest PRIVATE runtime/src)
+    target_link_libraries(ps2depthtriptest PRIVATE ps2runtime)
+    if(PS2_GS_PCSX2)  # PS2_GS=pcsx2 runs it through PCSX2's renderer: python tests/depth_trip.py --exe <it> --gs d3d11
+        ps2_link_pcsx2_gs(ps2depthtriptest)
+        target_compile_definitions(ps2depthtriptest PRIVATE DEPTH_TRIP_PCSX2)
+    endif()
+    if(WIN32)
+        target_link_libraries(ps2depthtriptest PRIVATE synchronization)
+    endif()
+    # PCSX2's renderer behind our GIF and GS registers: ninja ps2pcsx2wiretest, then ps2pcsx2wiretest d3d11 [threads]
+    if(PS2_GS_PCSX2)
+        add_executable(ps2pcsx2wiretest EXCLUDE_FROM_ALL tests/pcsx2_wire.cpp)
+        target_link_libraries(ps2pcsx2wiretest PRIVATE ps2runtime)
+        ps2_link_pcsx2_gs(ps2pcsx2wiretest)
+        # it loses the graphics device, the classic renderer goes on: ninja ps2pcsx2losstest, then ps2pcsx2losstest list d3d12
+        add_executable(ps2pcsx2losstest EXCLUDE_FROM_ALL tests/pcsx2_loss.cpp)
+        target_link_libraries(ps2pcsx2losstest PRIVATE ps2runtime)
+        ps2_link_pcsx2_gs(ps2pcsx2losstest)
+        # packets that come in pieces: ninja ps2pcsx2cuttest, then ps2pcsx2cuttest [d3d11|d3d12|vulkan]
+        add_executable(ps2pcsx2cuttest EXCLUDE_FROM_ALL tests/pcsx2_cut.cpp)
+        target_link_libraries(ps2pcsx2cuttest PRIVATE ps2runtime)
+        ps2_link_pcsx2_gs(ps2pcsx2cuttest)
+        # the quick menu over its picture, the live resolution: ninja ps2pcsx2menutest, then ps2pcsx2menutest d3d11|d3d12|vulkan
+        # (Linux: vulkan only, with a hidden SDL window: SDL_VIDEODRIVER=x11 or wayland)
+        if(NOT WIN32 AND NOT APPLE)
+            find_package(SDL2 QUIET)
+        endif()
+        if(WIN32 OR (TARGET SDL2::SDL2 AND NOT APPLE))
+            add_executable(ps2pcsx2menutest EXCLUDE_FROM_ALL tests/pcsx2_menu.cpp tests/present_capture_vulkan.cpp)
+            if(WIN32)
+                target_sources(ps2pcsx2menutest PRIVATE tests/present_capture.cpp)
+            else()
+                target_link_libraries(ps2pcsx2menutest PRIVATE SDL2::SDL2)
+            endif()
+            target_include_directories(ps2pcsx2menutest PRIVATE runtime/src)
+            set_source_files_properties(tests/present_capture_vulkan.cpp PROPERTIES COMPILE_OPTIONS "$<TARGET_PROPERTY:ps2pcsx2gs_flags,INTERFACE_COMPILE_OPTIONS>;-msse4.1;-mfxsr"
+                INCLUDE_DIRECTORIES "$<TARGET_PROPERTY:ps2pcsx2gs_flags,INTERFACE_INCLUDE_DIRECTORIES>" COMPILE_DEFINITIONS "$<TARGET_PROPERTY:ps2pcsx2gs_flags,INTERFACE_COMPILE_DEFINITIONS>")
+            target_link_libraries(ps2pcsx2menutest PRIVATE ps2runtime)
+            ps2_link_pcsx2_gs(ps2pcsx2menutest)
+        endif()
+    endif()
+    # when the VIF1 and GIF channel ends come in Airblade's start-up sequence (issue #110), and a program acknowledge that eats a pending end: ninja ps2airbladedmatest
+    add_executable(ps2airbladedmatest EXCLUDE_FROM_ALL tests/airblade_dma_order.cpp)
+    target_include_directories(ps2airbladedmatest PRIVATE runtime/src)
+    target_link_libraries(ps2airbladedmatest PRIVATE ps2runtime)
+    if(WIN32)
+        target_link_libraries(ps2airbladedmatest PRIVATE synchronization)
+    endif()
     # every UNPACK form under every STMOD, mask and write cycle equals the lane-by-lane rules, no game needed: ninja ps2vifunpacktest
     add_executable(ps2vifunpacktest EXCLUDE_FROM_ALL tests/vif_unpack_modes.cpp)
     target_include_directories(ps2vifunpacktest PRIVATE runtime/src)
     target_link_libraries(ps2vifunpacktest PRIVATE ps2runtime)
     if(WIN32)
         target_link_libraries(ps2vifunpacktest PRIVATE synchronization)
+    endif()
+    # random VIF1 lists a word at a time, as DMA chains cut anywhere, and with the vector thread on do the same, no game needed: ninja ps2vifstreamtest
+    add_executable(ps2vifstreamtest EXCLUDE_FROM_ALL tests/vif_stream.cpp)
+    target_include_directories(ps2vifstreamtest PRIVATE runtime/src)
+    target_link_libraries(ps2vifstreamtest PRIVATE ps2runtime)
+    if(WIN32)
+        target_link_libraries(ps2vifstreamtest PRIVATE synchronization)
     endif()
     # an XGKICK packet without an end does not swallow the next kick's packet (public issue 69), no game needed: ninja ps2gifrunawaytest
     add_executable(ps2gifrunawaytest EXCLUDE_FROM_ALL tests/gif_runaway.cpp)
@@ -627,39 +1117,25 @@ if(NOT EMSCRIPTEN)
     if(WIN32)
         target_link_libraries(ps2vifdefertest PRIVATE synchronization)
     endif()
+    # QFSRV (mmi.hpp) equals the byte-buffer form it replaced for every shift amount, also written over its inputs, no game needed: ninja ps2mmitest
+    add_executable(ps2mmitest EXCLUDE_FROM_ALL tests/mmi_qfsrv.cpp)
+    target_link_libraries(ps2mmitest PRIVATE ps2runtime)
+    if(WIN32)
+        target_link_libraries(ps2mmitest PRIVATE synchronization)
+    endif()
 endif()
 
 if(PS2_GENERATED)
     file(GLOB PS2_UNITS CONFIGURE_DEPENDS "${PS2_GENERATED}/*.cpp")
-    if(PS2_MAXIMO_STYLE_SWITCH)
-        include(cmake/maximo-style-switch.cmake)
-    endif()
-    if(PS2_MAXIMO_MODERN_BOOT)
-        include(cmake/maximo-modern-boot.cmake)
-    endif()
-    if(PS2_MAXIMO_HUD_ANCHOR)
-        include(cmake/maximo-hud-anchor.cmake)
-    endif()
-    if(PS2_MAXIMO_CAMERA)
-        include(cmake/maximo-camera.cmake)
-    endif()
-    if(PS2_MAXIMO_OPTIONS)
-        include(cmake/maximo-options.cmake)
-    endif()
+    # Maximo ReX (SLES_517.59 PAL): calls of host/maximo_*.cpp in copies of the generated units
+    include(cmake/maximo-style-switch.cmake)
+    include(cmake/maximo-modern-boot.cmake)
+    include(cmake/maximo-hud-anchor.cmake)
+    include(cmake/maximo-camera.cmake)
+    include(cmake/maximo-options.cmake)
     add_library(ps2game STATIC ${PS2_UNITS})
-    target_sources(ps2game PRIVATE host/maximo_camera.cpp host/maximo_options.cpp host/maximo_actions.cpp)
+    target_sources(ps2game PRIVATE host/maximo_camera.cpp host/maximo_options.cpp host/maximo_actions.cpp host/maximo_boot.cpp host/maximo_hud.cpp)
     target_include_directories(ps2game PRIVATE host)
-    if(PS2_MAXIMO_MODERN_BOOT)
-        target_sources(ps2game PRIVATE host/maximo_boot.cpp)
-        target_include_directories(ps2game PRIVATE host)
-    endif()
-    if(PS2_MAXIMO_HUD_ANCHOR)
-        target_sources(ps2game PRIVATE host/maximo_hud.cpp)
-        target_include_directories(ps2game PRIVATE host)
-    endif()
-    if(PS2_MAXIMO_STYLE_SWITCH)
-        target_include_directories(ps2game PRIVATE host)
-    endif()
     # a unit that crashed the compiler is built with lower optimisation (scripts/build_units.sh); no list, no change
     include("${CMAKE_SOURCE_DIR}/cmake/lowopt.cmake")
     ps2_lowopt_apply(ps2game)
@@ -687,11 +1163,26 @@ if(PS2_GENERATED)
         return()
     endif()
 
-    add_executable(ps2run host/main.cpp host/crash.cpp)  # crash.cpp: the lines a crash writes to the log
+    add_executable(ps2run host/main.cpp host/crash.cpp host/switch_file.cpp)  # crash.cpp: the lines a crash writes to the log; switch_file.cpp: switches.txt
     target_link_libraries(ps2run PRIVATE ps2game ps2runtime)
+    if(PS2_GS_PCSX2)
+        ps2_link_pcsx2_gs(ps2run)
+        target_compile_definitions(ps2run PRIVATE PS2_GS_PCSX2)  # host/main.cpp offers it to the runtime; PS2_GS=pcsx2 takes it
+    endif()
+    if(WIN32 AND PS2_PRESENT_CAPTURE)
+        target_sources(ps2run PRIVATE tests/present_capture.cpp)  # for our own tests: PS2_CAPTURE_DIR=<folder> saves what the window is handed
+        target_compile_definitions(ps2run PRIVATE PS2_PRESENT_CAPTURE)
+    endif()
+    if(CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64" AND NOT CMAKE_OSX_ARCHITECTURES MATCHES "arm64")
+        # says it in one sentence when this PC lacks the AVX2 the rest was compiled for; itself compiled for any x86-64, whatever
+        # $CXXFLAGS and scripts/cxx.sh ask for (these options come behind CMAKE_CXX_FLAGS)
+        target_sources(ps2run PRIVATE host/cpu_check.cpp)
+        set_source_files_properties(host/cpu_check.cpp PROPERTIES COMPILE_OPTIONS "-march=x86-64;-mno-avx")
+    endif()
     if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64")
         target_sources(ps2run PRIVATE host/profile.cpp)
         target_compile_definitions(ps2run PRIVATE PS2_PROFILE)
+        target_link_libraries(ps2run PRIVATE rt)  # timer_create lives in librt before glibc 2.34 (#197)
     elseif(WIN32 AND CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64")
         target_sources(ps2run PRIVATE host/profile_win.cpp)
         target_compile_definitions(ps2run PRIVATE PS2_PROFILE)
@@ -709,25 +1200,30 @@ if(PS2_GENERATED)
         else()
             target_link_options(ps2run PRIVATE -Wl,--stack,16777216)
         endif()
+        # The program's icon (host/ps2run.rc: the crab of assets/icon.ico) for Explorer, shortcuts, the taskbar and the window.
+        # Only when a resource compiler is found (llvm-mingw has llvm-windres as windres) and the icon file is there, so a build
+        # without either still makes a working program, just without the icon.
+        include(CheckLanguage)
+        check_language(RC)
+        if(CMAKE_RC_COMPILER AND EXISTS "${CMAKE_SOURCE_DIR}/assets/icon.ico")
+            enable_language(RC)
+            target_sources(ps2run PRIVATE host/ps2run.rc)
+        endif()
         list(APPEND CMAKE_PREFIX_PATH "${CMAKE_SOURCE_DIR}/third_party/sdl2")
         set(SDL2_NO_MWINDOWS ON)
     endif()
-    find_package(SDL2 QUIET)
-    if(PS2_MAXIMO_STYLE_SWITCH)
-        if(NOT SDL2_FOUND)
-            message(FATAL_ERROR "The Style Switch needs the SDL2 runner")
-        endif()
-        target_compile_definitions(ps2run PRIVATE PS2_MAXIMO_STYLE_SWITCH)
+    if(NOT PS2_REQUIRE_SDL2)
+        find_package(SDL2 QUIET)
     endif()
     if(SDL2_FOUND AND NOT EMSCRIPTEN)
-        target_sources(ps2run PRIVATE host/window.cpp host/keymap.cpp host/quickmenu.cpp host/settings.cpp host/stretch.cpp host/maximo_weapons.cpp host/maximo_menu_mouse.cpp host/maximo_menu_aspect.cpp)
-        target_compile_definitions(ps2run PRIVATE PS2_WINDOW)
+        target_sources(ps2run PRIVATE host/window.cpp host/keymap.cpp host/quickmenu.cpp host/quickmenu_medieval.cpp host/quickmenu_game.cpp host/f1_game_art.cpp host/f1_sounds.cpp host/f1_text.cpp host/settings.cpp host/stretch.cpp host/maximo_weapons.cpp host/maximo_menu_mouse.cpp host/maximo_menu_aspect.cpp)
+        target_compile_definitions(ps2run PRIVATE PS2_WINDOW PS2_MAXIMO_STYLE_SWITCH)
         if(WIN32 AND PS2_WIN_STATIC AND TARGET SDL2::SDL2-static)
             target_link_libraries(ps2run PRIVATE SDL2::SDL2-static)
         else()
             target_link_libraries(ps2run PRIVATE SDL2::SDL2)
             if(WIN32)
-                add_custom_command(TARGET ps2run POST_BUILD COMMAND ${CMAKE_COMMAND} -E copy_if_different $<TARGET_FILE:SDL2::SDL2> $<TARGET_FILE_DIR:ps2run>)
+                list(APPEND PS2_DLL_COPIES COMMAND ${CMAKE_COMMAND} -E copy_if_different $<TARGET_FILE:SDL2::SDL2> $<TARGET_FILE_DIR:ps2run>)
             endif()
         endif()
         if(WIN32)
@@ -735,21 +1231,28 @@ if(PS2_GENERATED)
             # FXC otherwise. Not shipped with the source: each PC downloads it.
             foreach(dxc_dll dxcompiler.dll dxil.dll)
                 if(EXISTS "${CMAKE_SOURCE_DIR}/third_party/dxc/${dxc_dll}")
-                    add_custom_command(TARGET ps2run POST_BUILD COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_SOURCE_DIR}/third_party/dxc/${dxc_dll}" $<TARGET_FILE_DIR:ps2run>)
+                    list(APPEND PS2_DLL_COPIES COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_SOURCE_DIR}/third_party/dxc/${dxc_dll}" $<TARGET_FILE_DIR:ps2run>)
                 endif()
             endforeach()
+            if(PS2_GS_PCSX2 AND EXISTS "${CMAKE_SOURCE_DIR}/third_party/shaderc/shaderc_shared.dll")  # PCSX2's Vulkan needs it (cmake/pcsx2-gs.cmake)
+                list(APPEND PS2_DLL_COPIES COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_SOURCE_DIR}/third_party/shaderc/shaderc_shared.dll" $<TARGET_FILE_DIR:ps2run>)
+            endif()
+            # The DLLs go next to ps2run.exe from a target of their own, not from a POST_BUILD step of ps2run: CMake joins post-build
+            # commands into the link command as a nested cmd.exe /C "..." line, and a folder name with & ( or ) in it breaks that
+            # nesting (the unquoted part reaches cmd.exe). A target of its own is one plain command line.
+            if(PS2_DLL_COPIES)
+                add_custom_target(ps2run_dlls ALL ${PS2_DLL_COPIES} VERBATIM)
+                add_dependencies(ps2run ps2run_dlls)
+            endif()
             # A window (GUI) program, so a double-click or a shortcut opens no console window (-mwindows; SDL2_NO_MWINDOWS above
             # keeps SDL's own package from adding it). The entry point still reaches main() in host/main.cpp, which gives stdout
             # and stderr back: a pipe or file of the parent as it is, else the console of the parent, else NUL.
             set_target_properties(ps2run PROPERTIES WIN32_EXECUTABLE ON)
         endif()
         # the game controller path tested with SDL's virtual controllers, no game needed: ninja -C build/native-<game> ps2padtest
-        add_executable(ps2padtest EXCLUDE_FROM_ALL host/pad_test.cpp host/window.cpp host/keymap.cpp host/quickmenu.cpp host/settings.cpp host/stretch.cpp host/maximo_weapons.cpp host/maximo_menu_mouse.cpp host/maximo_menu_aspect.cpp host/maximo_camera.cpp host/maximo_options.cpp host/maximo_actions.cpp)
+        add_executable(ps2padtest EXCLUDE_FROM_ALL host/pad_test.cpp host/window.cpp host/keymap.cpp host/quickmenu.cpp host/quickmenu_medieval.cpp host/quickmenu_game.cpp host/f1_game_art.cpp host/f1_sounds.cpp host/f1_text.cpp host/settings.cpp host/stretch.cpp host/maximo_weapons.cpp host/maximo_menu_mouse.cpp host/maximo_menu_aspect.cpp host/maximo_camera.cpp host/maximo_options.cpp host/maximo_actions.cpp)
         target_include_directories(ps2padtest PRIVATE runtime/src)
         target_link_libraries(ps2padtest PRIVATE ps2runtime SDL2::SDL2)
-        foreach(f1_target ps2run ps2padtest)
-            target_sources(${f1_target} PRIVATE host/quickmenu_medieval.cpp host/quickmenu_game.cpp host/f1_game_art.cpp host/f1_sounds.cpp host/f1_text.cpp)
-        endforeach()
         if(WIN32)
             set(PS2_F1_ASSET_DIR "${CMAKE_SOURCE_DIR}/assets/ui/maximo_f1")
             file(GLOB PS2_F1_PNG CONFIGURE_DEPENDS "${PS2_F1_ASSET_DIR}/*.png")
@@ -763,13 +1266,16 @@ if(PS2_GENERATED)
                 target_link_libraries(${f1_target} PRIVATE gdi32 ole32 windowscodecs uuid)
             endforeach()
         endif()
+        # the folding of repeated log lines, no game and no window needed: ninja ps2logfoldtest
+        add_executable(ps2logfoldtest EXCLUDE_FROM_ALL tests/log_fold_test.cpp)
+        target_include_directories(ps2logfoldtest PRIVATE runtime/src)
     endif()
 endif()
 
-# Synthetic DMA/VIF/VU timing regression. The checker regenerates AOT test units
-# from the recorded synthetic fixtures before configuring the second build.
+# VI branch timing of VU1 (from Maximo ReX, stage 4): scripts/check_vi_branch.py records the made-up programs, generates their C++
+# and configures again with PS2_VI_TEST_GENERATED.
 if(NOT EMSCRIPTEN)
-    set(PS2_VI_TEST_GENERATED "" CACHE PATH "Generated C++ for the synthetic VI timing regression")
+    set(PS2_VI_TEST_GENERATED "" CACHE PATH "Generated C++ for the VI branch timing test")
     add_executable(ps2vibranchtest EXCLUDE_FROM_ALL tests/vi_branch_case.cpp)
     target_include_directories(ps2vibranchtest PRIVATE runtime/src)
     target_link_libraries(ps2vibranchtest PRIVATE ps2runtime)
@@ -781,4 +1287,10 @@ if(NOT EMSCRIPTEN)
     if(WIN32)
         target_link_libraries(ps2vibranchtest PRIVATE synchronization)
     endif()
+endif()
+
+# the ReX light's reading of the level and its triangles (runtime/src/gs/luz_map.cpp, gpu/luz.cpp), no game needed: ninja ps2luztest
+if(NOT EMSCRIPTEN)
+    add_executable(ps2luztest EXCLUDE_FROM_ALL tests/luz_test.cpp)
+    target_link_libraries(ps2luztest PRIVATE ps2runtime)
 endif()

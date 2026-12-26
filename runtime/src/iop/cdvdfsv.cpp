@@ -48,7 +48,10 @@ std::string ee_text(std::uint32_t a, std::size_t limit) {
 }
 
 std::uint32_t ee32(std::uint32_t a) { return load<std::uint32_t>(ps2::g_ram + (a & (ps2::kRamSize - 1))); }
-void set_ee32(std::uint32_t a, std::uint32_t v) { store<std::uint32_t>(ps2::g_ram + (a & (ps2::kRamSize - 1)), v); }
+void set_ee32(std::uint32_t a, std::uint32_t v) {
+    store<std::uint32_t>(ps2::g_ram + (a & (ps2::kRamSize - 1)), v);
+    ps2::watch_span(a, 4, "cdvd:result");
+}
 
 std::uint8_t bcd(int v) { return static_cast<std::uint8_t>(((v / 10) << 4) | (v % 10)); }
 
@@ -68,6 +71,9 @@ std::uint32_t stream_full() {
     return (g_stream_banks - 1) * (g_stream_buffer / g_stream_banks);
 }
 
+std::uint64_t g_fast_until = 0;  // ps2::disc::fast_reads; not in save states: it only times the reads of the next moments
+const std::uint64_t kFastFor = usec_to_cycles(100000);
+
 std::uint64_t delay(std::uint32_t sectors) { return usec_to_cycles(400) + static_cast<std::uint64_t>(sectors) * usec_to_cycles(200); }
 
 void read_to_ee(std::uint32_t sector, std::uint32_t count, std::uint32_t dst) {
@@ -79,6 +85,8 @@ void read_to_ee(std::uint32_t sector, std::uint32_t count, std::uint32_t dst) {
 }
 
 }
+
+void fast_reads() { g_fast_until = now() + kFastFor; }
 
 void install_cdvdfsv() {
     g_streaming = false;
@@ -105,10 +113,14 @@ void install_cdvdfsv() {
         for (std::size_t i = 0; i < data.size(); ++i) write8(j.c + static_cast<std::uint32_t>(i), data[i]);
         sif::complete_call(0x80000595u);
     });
+    // cdvdfsv's RPC threads (ps2sdk iop/cdvd/cdvdfsv cdvdfsv.c, AFL-2.0): one serves init (0x80000592), sceCdDiskReady (0x8000059A) and
+    // the S commands (0x80000593); one the file search (0x80000597) and the N commands (0x80000595), so a search or a poll that comes
+    // during a read waits until the read has ended; one 0x8000059C. Each thread takes one call after the other (sif.cpp, g_hle_waiting).
+    constexpr std::uint32_t kInitThread = 0x80000592u, kNcmdThread = 0x80000595u;
     sif::register_hle_server(0x80000592u, [](std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t ret, std::uint32_t ret_size) {
         if (ret_size >= 16) set_ee32(ret + 12, 0xFF);
         return true;
-    });
+    }, kInitThread);
     sif::register_hle_server(0x80000593u, [](std::uint32_t method, std::uint32_t args, std::uint32_t, std::uint32_t ret, std::uint32_t ret_size) {
         switch (method) {
         case 0x01: {
@@ -129,8 +141,15 @@ void install_cdvdfsv() {
         }
         case 0x03: set_ee32(ret, 0x14); break;
         case 0x04: set_ee32(ret, 0); break;
-        case 0x05: set_ee32(ret, 1); set_ee32(ret + 4, 0); break;
-        case 0x0C: set_ee32(ret, g_streaming ? 0x12u : 0x0Au); break;
+        // sceCdTrayReq(mode, &traychk): EE sends `mode` at args+0 (SCECdTrayCheck = 2) and receives {result, traychk}.
+        // Share cdvdman's tray_check flag so whichever side checks first after boot/reset observes 1 once, then 0.
+        case 0x05: {
+            const std::uint32_t traycnt = cd_tray_req(ee32(args));
+            set_ee32(ret, 1);
+            if (ret_size >= 8) set_ee32(ret + 4, traycnt);
+            break;
+        }
+        case 0x0C: set_ee32(ret, cd_status()); break;
         case 0x16: set_ee32(ret, 1); break;
         case 0x22: set_ee32(ret, 1); break;
         case 0x27:
@@ -143,9 +162,8 @@ void install_cdvdfsv() {
             set_ee32(ret, 1);
             break;
         }
-        (void)args;
         return true;
-    });
+    }, kInitThread);
     sif::register_hle_server(0x80000595u, [](std::uint32_t method, std::uint32_t args, std::uint32_t, std::uint32_t ret, std::uint32_t ret_size) {
         const std::uint32_t sector = ee32(args), dst = ee32(args + 8);
         std::uint32_t count = ee32(args + 4);
@@ -155,7 +173,8 @@ void install_cdvdfsv() {
             if (ret_size >= 4) set_ee32(ret, 0);
             count = ee_sectors(dst, count);
             disc::ready(sector, count);
-            schedule(now() + delay(count), Job{kJobFsvRead, sector, count, dst});
+            // (the second test: a time from before a save state was loaded says nothing)
+            schedule(now() + (now() < g_fast_until && g_fast_until - now() <= kFastFor ? usec_to_cycles(100) + count * usec_to_cycles(25) : delay(count) + cd_ee_seek_cycles(sector, count)), Job{kJobFsvRead, sector, count, dst});
             return false;
         case 0x04: set_ee32(ret, 1); return true;
         case 0x05: return true;
@@ -190,7 +209,7 @@ void install_cdvdfsv() {
             if (ret_size >= 4) set_ee32(ret, 0);
             count = iop_sectors(dst, count);
             disc::ready(sector, count);
-            schedule(now() + delay(count), Job{kJobFsvIopRead, sector, count, dst});
+            schedule(now() + delay(count) + cd_ee_seek_cycles(sector, count), Job{kJobFsvIopRead, sector, count, dst});
             return false;
         case 0x0E: set_ee32(ret, 2); return true;
         default:
@@ -198,10 +217,12 @@ void install_cdvdfsv() {
             set_ee32(ret, 1);
             return true;
         }
-    });
+    }, kNcmdThread);
+    // The old EE library's power-off server: its call 1 waits for the console to be switched off, which never happens here, so it is held
+    // for good and must not keep later calls waiting.
     sif::register_hle_server(0x80000596u, [](std::uint32_t method, std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t) {
         return method != 0x01;
-    });
+    }, sif::kHleNoQueue);
     sif::register_hle_server(0x80000597u, [](std::uint32_t, std::uint32_t args, std::uint32_t size, std::uint32_t ret, std::uint32_t) {
         const std::uint32_t offset = size == 0x124 ? 0x20u : 0x24u;
         const std::string path = ee_text((args & (ps2::kRamSize - 1)) + offset, 1024);
@@ -216,12 +237,12 @@ void install_cdvdfsv() {
         std::fprintf(stderr, "[cdvdfsv] search %s%s -> %s\n", path.c_str(), layer ? " (layer 1)" : "", entry ? "found" : "missing");
         set_ee32(ret, entry ? 1u : 0u);
         return true;
-    });
+    }, kNcmdThread);
     const auto ready = [](std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t ret, std::uint32_t) {
         set_ee32(ret, 2);
         return true;
     };
-    sif::register_hle_server(0x8000059Au, ready);
+    sif::register_hle_server(0x8000059Au, ready, kInitThread);
     sif::register_hle_server(0x8000059Cu, ready);
 }
 
@@ -233,6 +254,14 @@ void cdvdfsv_state(ps2::state::Stream &s) {
     s.tag("cdvdfsv");
     s.pod(g_streaming);
     s.pod(g_stream_pos);
+    if (s.transient()) {
+        s.pod(g_stream_buffer);
+        s.pod(g_stream_banks);
+    }
 }
 
+}
+
+namespace ps2::disc {
+void fast_reads() { ps2::iop::kernel::fast_reads(); }
 }

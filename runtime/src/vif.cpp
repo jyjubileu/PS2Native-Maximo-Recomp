@@ -2,11 +2,13 @@
 
 #include "dmac.hpp"
 #include "gs/gif.hpp"
+#include "gs/gs.hpp"
 #include "gs/queue.hpp"
 #include "hw.hpp"
 #include "vu_micro.hpp"
 
 #include "ps2/state.hpp"
+#include "ps2/system.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -67,6 +69,8 @@ struct History {
     Seen last[8];
     std::uint32_t head = 0;
     std::uint64_t received = 0, unknown = 0;
+    bool lost = false;  // an unknown command since the unit's last reset
+    std::uint64_t lost_at = 0;  // `received` at the last unknown command
 };
 History g_hist[3];
 constexpr const char *kLabel[3] = {"vif0", "vif1", "vif1/vu"};
@@ -107,6 +111,8 @@ void note_unknown(int unit, std::uint32_t cmd) {
     History &h = g_hist[idx];
     const char *who = kLabel[idx];
     const std::uint64_t n = ++h.unknown;
+    h.lost = true;
+    h.lost_at = h.received;
     const Seen &now = h.last[(h.head - 1) & 7u];
     if (n == 1) {
         float as_float;
@@ -170,12 +176,22 @@ std::uint32_t unpack_words(std::uint32_t cmd, const Unit &u, std::uint32_t num) 
     return (data * bits + 31) / 32;
 }
 
+bool g_batch = false;  // a Batch lives (vif.hpp); the emulation thread's
+
 // What run() works out once per call instead of once per command: which copy of the unit it is (the vector thread keeps its own,
 // g_vu_side) and whether it is the emulation thread only following VIF1 (shadow). Each of the two asks a function in another file.
 struct Ctx {
     Unit &u;
     bool vu_thread;
     bool dry;
+};
+
+// The last quadwords of a DIRECT's data when they are not in the word stream (transfer_trip): a depth download's bytes still in main
+// memory on the emulation thread, their ticket on the vector thread (gs.cpp).
+struct Tail {
+    const std::uint8_t *bytes = nullptr;
+    const gs::TripTicket *ticket = nullptr;
+    std::uint32_t qwc = 0;
 };
 
 void flush_vu(int unit) {
@@ -463,6 +479,9 @@ void unpack(int unit, std::uint32_t cmd, const std::uint32_t *data, const Ctx &c
     u.num = 0;
 }
 
+// An UNPACK behind a held MSCAL (run_vu) that does not start it: it skips quadwords and writes into the double buffer.
+bool unpack_beside(const Unit &u, std::uint32_t cmd) { return (u.cycle & 0xFFu) > write_length(u) && ((cmd >> 15) & 1u) && u.ofst != 0; }
+
 std::uint32_t data_words(std::uint32_t cmd, const Unit &u) {
     const std::uint32_t op = (cmd >> 24) & 0x7Fu;
     const std::uint32_t num = (cmd >> 16) & 0xFFu;
@@ -477,18 +496,34 @@ std::uint32_t data_words(std::uint32_t cmd, const Unit &u) {
     }
 }
 
-void execute(int unit, std::uint32_t cmd, const std::uint32_t *data, const Ctx &c) {
+void execute(int unit, std::uint32_t cmd, const std::uint32_t *data, const Ctx &c, const Tail *tail = nullptr) {
     Unit &u = c.u;
     const std::uint32_t op = (cmd >> 24) & 0x7Fu, imm = cmd & 0xFFFFu, num = (cmd >> 16) & 0xFFu;
     if (unit == 1 && u.vu_pending) {
         const bool skipping = (u.cycle & 0xFFu) > write_length(u);
         const bool keep = op == 0x00 || op == 0x01 ||
                           ((op == 0x05 || op == 0x20 || op == 0x30 || op == 0x31) && skipping) ||
-                          ((op & 0x60u) == 0x60u && skipping && ((cmd >> 15) & 1u) && u.ofst != 0);
+                          ((op & 0x60u) == 0x60u && unpack_beside(u, cmd));
         if (!keep) flush_vu(1);
     }
     u.code = cmd;
     if (!c.vu_thread) ++g_commands[unit][op];
+    // PS2_TRACE_VIF1=<frame>[,<count>]: every VIF1 command of <count> frames (default 1) from <frame> on, to stderr, with the unit's
+    // write cycle, add-row mode, mask and row as they stand before it, and the first data words of an UNPACK.
+    if (static const char *spec = std::getenv("PS2_TRACE_VIF1"); spec && unit == 1 && !c.dry) [[unlikely]] {
+        static const std::uint64_t from = std::strtoull(spec, nullptr, 10);
+        static const std::uint64_t count = std::strchr(spec, ',') ? std::strtoull(std::strchr(spec, ',') + 1, nullptr, 10) : 1;
+        if (const std::uint64_t f = frame_count(); f >= from && f < from + count) {
+            std::fprintf(stderr, "[vif1-cmd] f%llu %08X %s | CL %u WL %u mode %u mask %08X row %08X %08X %08X %08X tops %u", static_cast<unsigned long long>(f), cmd,
+                         command_name(cmd), u.cycle & 0xFFu, (u.cycle >> 8) & 0xFFu, u.mode, u.mask, u.row[0], u.row[1], u.row[2], u.row[3], u.tops);
+            if ((op & 0x60u) == 0x60u || op == 0x20 || op == 0x30 || op == 0x31) {
+                const std::uint32_t words = std::min<std::uint32_t>(data_words(cmd, u), 8u);
+                std::fprintf(stderr, " | data");
+                for (std::uint32_t i = 0; i < words; ++i) std::fprintf(stderr, " %08X", data[i]);
+            }
+            std::fprintf(stderr, "\n");
+        }
+    }
     switch (op) {
     case 0x00: break;
     case 0x01:
@@ -522,10 +557,19 @@ void execute(int unit, std::uint32_t cmd, const std::uint32_t *data, const Ctx &
         if (changed) vu::code_changed(unit);
         break;
     }
-    case 0x50: case 0x51:
-        if (c.dry) gif::scan_signals(2, reinterpret_cast<const std::uint8_t *>(data), imm ? imm : 0x10000u);
-        else gif::transfer(2, reinterpret_cast<const std::uint8_t *>(data), imm ? imm : 0x10000u);
+    case 0x50: case 0x51: {
+        const std::uint32_t head = (imm ? imm : 0x10000u) - (tail ? tail->qwc : 0u);
+        const std::uint8_t *bytes = reinterpret_cast<const std::uint8_t *>(data);
+        if (c.dry) {
+            gif::scan_signals(2, bytes, head);
+            if (tail) gif::scan_signals(2, tail->bytes, tail->qwc);  // image data: the scan does not read it
+        } else {
+            if (head) gif::transfer(2, bytes, head);
+            if (tail && tail->ticket) gif::transfer_ticket(2, *tail->ticket, tail->qwc);
+            else if (tail) gif::transfer(2, tail->bytes, tail->qwc);  // gif::out finds the trip's bytes and sends the ticket
+        }
         break;
+    }
     default:
         if ((op & 0x60u) == 0x60u) unpack(unit, cmd, data, c);
         else note_unknown(unit, cmd);
@@ -561,9 +605,45 @@ std::size_t run(int unit, const std::uint32_t *words, std::size_t count, std::ui
     Unit &u = c.u;
     History &h = g_hist[side ? 2 : unit];
     std::size_t pos = 0;
+    static const bool traced = std::getenv("PS2_TRACE_VIF1") != nullptr;
+    std::uint64_t *const counts = vu_thread ? nullptr : g_commands[unit];
     while (pos < count && !u.stalled) {
         const std::uint32_t cmd = words[pos];
         const std::size_t start = pos + 1;
+        // The three commands a list is made of (God of War II's hall: 28,000 of 32,500 a frame) without the interrupt bit, done here as
+        // execute() would do them. Everything else, and every command while a trace is on, takes the long way.
+        const std::uint32_t code = cmd >> 24;
+        if (code == 0 && !traced) {
+            h.last[h.head++ & 7u] = {cmd, 0, base + pos};
+            u.code = cmd;
+            if (counts) ++counts[0];
+            pos = start;
+            continue;
+        }
+        if (code == 1 && !traced) {
+            h.last[h.head++ & 7u] = {cmd, 0, base + pos};
+            u.code = cmd;
+            if (counts) ++counts[1];
+            u.cycle = cmd & 0xFFFFu;
+            if (unit == 1 && u.vu_pending && (u.cycle & 0xFFu) <= write_length(u)) flush_vu(1);
+            pos = start;
+            continue;
+        }
+        if ((code & 0xE0u) == 0x60u && !traced) {
+            const std::uint32_t num = (cmd >> 16) & 0xFFu, need = unpack_words(cmd, u, num ? num : 256u);
+            if (start + need > count) {
+                decode(unit, cmd);
+                break;
+            }
+            h.last[h.head++ & 7u] = {cmd, need, base + pos};
+            if (unit == 1 && u.vu_pending && !unpack_beside(u, cmd)) flush_vu(1);
+            u.code = cmd;
+            if (counts) ++counts[code];
+            if (c.dry && u.mode < 2) u.num = 0;
+            else unpack(unit, cmd, words + start, c);
+            pos = start + need;
+            continue;
+        }
         const std::uint32_t need = data_words(cmd, u);
         if (start + need > count) {
             decode(unit, cmd);
@@ -582,6 +662,54 @@ void process(int unit) {
     u.pending.erase(u.pending.begin(), u.pending.begin() + static_cast<std::ptrdiff_t>(pos));
 }
 
+// The depth round trip through VIF1 (transfer_trip): the unit waits in a DIRECT whose data has all come but exactly qwc quadwords
+// (whole quadwords of it before them).
+bool waits_for_direct(const Unit &u, std::uint32_t qwc) {
+    if (u.stalled || u.pending.empty()) return false;
+    const std::uint32_t cmd = u.pending[0], op = (cmd >> 24) & 0x7Fu;
+    const std::size_t before = u.pending.size() - 1;
+    return (op == 0x50 || op == 0x51) && before % 4 == 0 && data_words(cmd, u) == before + static_cast<std::size_t>(qwc) * 4;
+}
+
+// Runs that DIRECT with its last quadwords given apart, as run() would with all of them in the stream.
+void finish_direct(int unit, Unit &u, const Tail &tail, const Ctx &c) {
+    History &h = g_hist[hist_index(unit)];
+    const std::uint32_t cmd = u.pending[0];
+    h.received += static_cast<std::uint64_t>(tail.qwc) * 4;
+    h.last[h.head++ & 7u] = {cmd, data_words(cmd, u), h.received - u.pending.size() - static_cast<std::uint64_t>(tail.qwc) * 4};
+    execute(unit, cmd, u.pending.data() + 1, c, &tail);
+    u.pending.clear();
+}
+
+// transfer_trip's message to the vector thread: kVif1 with this bit in the word count, the ticket as its data.
+constexpr std::uint32_t kTicketWords = 0x80000000u;
+
+// The vector thread's side of transfer_trip.
+void take_ticket(const std::uint32_t *payload, std::uint32_t qwc) {
+    gs::TripTicket ticket;
+    std::memcpy(&ticket, payload, sizeof ticket);
+    Unit &u = state(1);
+    if (!waits_for_direct(u, qwc)) {  // never expected (both sides read the same stream): the bytes, as a copy would have brought them
+        std::vector<std::uint8_t> bytes = gs::trip_fetch(ticket);
+        bytes.resize(static_cast<std::size_t>(qwc) * 16);
+        transfer_words(1, reinterpret_cast<const std::uint32_t *>(bytes.data()), qwc * 4);
+        return;
+    }
+    const Tail tail{nullptr, &ticket, qwc};
+    finish_direct(1, u, tail, Ctx{u, true, false});
+}
+
+}
+
+Batch::Batch(int unit) : on(unit == 1 && !g_batch && shadow(1)) {
+    if (!on) return;
+    g_batch = true;
+    gs::queue::vu().hold();
+}
+void Batch::end() {
+    if (!on) return;
+    on = g_batch = false;
+    gs::queue::vu().flush();
 }
 
 void reset() {
@@ -595,6 +723,13 @@ void reset_vu_side() {
 }
 
 std::uint32_t itop(int unit) { return g_units[unit].itop; }
+
+// A game that never resets the unit goes on with its next list, which is in step again: after 4 MB without another unknown command it counts so.
+bool lost_stream(int unit) {
+    History &h = g_hist[hist_index(unit)];
+    if (h.lost && h.received - h.lost_at > (1u << 20)) h.lost = false;
+    return h.lost;
+}
 
 void stats() {
     for (int u = 0; u < 2; ++u) {
@@ -630,6 +765,10 @@ void describe_vu1() {
 // `count` words, not quadwords: the 64 bits of a DMA tag that a chain with the tag transfer enabled sends ahead of its data are two
 // words, and a command waiting for data (an UNPACK that spans several tags) takes exactly those two.
 void transfer_words(int unit, const std::uint32_t *words, std::uint32_t count) {
+    if (count & kTicketWords) [[unlikely]] {  // the vector thread: a depth trip's ticket from transfer_trip
+        take_ticket(words, count & ~kTicketWords);
+        return;
+    }
     if (shadow(unit)) gs::queue::vu().post(gs::queue::kVif1, count, 0, words, count * 4);
     Unit &u = state(unit);
     g_hist[hist_index(unit)].received += count;
@@ -637,6 +776,23 @@ void transfer_words(int unit, const std::uint32_t *words, std::uint32_t count) {
         const std::size_t pos = run(unit, words, count, g_hist[hist_index(unit)].received - count);
         if (pos < count) u.pending.assign(words + pos, words + count);
         return;
+    }
+    // A command at the end of a DMA tag with its data behind the tag, the usual shape of a list: the data is used where it lies instead of
+    // being gathered behind the command first. `words` stays as it is until this returns (main memory while the emulation thread is here,
+    // dmac.cpp's copy, or the vector thread's message), and the words left over are copied before that.
+    if (u.pending.size() == 1 && !u.stalled) {
+        const std::uint32_t cmd = u.pending[0], need = data_words(cmd, u);
+        if (need && need <= count) {
+            History &h = g_hist[hist_index(unit)];
+            const std::uint64_t base = h.received - count;
+            h.last[h.head++ & 7u] = {cmd, need, base - 1};
+            u.pending.clear();
+            const bool vu_thread = on_vu_thread();
+            execute(unit, cmd, words, Ctx{u, vu_thread, shadow(unit)});
+            const std::size_t pos = need + run(unit, words + need, count - need, base + need);
+            if (pos < count) u.pending.assign(words + pos, words + count);
+            return;
+        }
     }
     const std::size_t old = u.pending.size();
     u.pending.resize(old + static_cast<std::size_t>(count));
@@ -648,13 +804,21 @@ void transfer(int unit, const std::uint8_t *data, std::uint32_t qwc) {
     transfer_words(unit, reinterpret_cast<const std::uint32_t *>(data), qwc * 4);
 }
 
+bool transfer_trip(int unit, const std::uint8_t *data, std::uint32_t qwc, const gs::TripTicket &ticket) {
+    if (unit != 1 || on_vu_thread() || !waits_for_direct(g_units[1], qwc)) return false;
+    if (shadow(1)) gs::queue::vu().post(gs::queue::kVif1, kTicketWords | qwc, 0, &ticket, sizeof ticket);
+    const Tail tail{data, nullptr, qwc};
+    finish_direct(1, g_units[1], tail, Ctx{g_units[1], false, shadow(1)});
+    return true;
+}
+
 // The DMA keeps sending into a stalled unit until the unit's FIFO is full.
+bool between_commands(int unit) { return state(unit).pending.empty() && !state(unit).stalled; }
+
 bool stalled(int unit) {
     const Unit &u = state(unit);
     return u.stalled && u.pending.size() > kFifoWords[unit];
 }
-
-bool between_commands(int unit) { return state(unit).pending.empty() && !state(unit).stalled; }
 
 std::uint32_t read(int unit, std::uint32_t reg) {
     const Unit &u = state(unit);
@@ -664,8 +828,15 @@ std::uint32_t read(int unit, std::uint32_t reg) {
         const std::uint32_t vps = u.pending.empty() ? 0u : u.stalled ? 2u : 1u;
         std::uint32_t stat = u.stat | vps | (u.dbf ? 0x80u : 0u);
         // With FDR set the FIFO runs from the GS, and a download keeps it as full as the
-        // game drains it: sceGsExecStoreImage polls FQC before each qword it reads.
-        if (unit == 1 && (u.stat & 0x800000u)) stat |= 16u << 24;
+        // game drains it: sceGsExecStoreImage polls FQC before each qword it reads. Once the
+        // game has read the whole rectangle the FIFO is empty: ATV Offroad Fury 3's map loader
+        // reads it by DMA and then waits for FQC and VPS to be 0 before it clears FDR (a FIFO
+        // that stayed full hung it on the loading screen). With no rectangle known (-1) it
+        // reads as full, as before.
+        if (unit == 1 && (u.stat & 0x800000u)) {
+            const int left = gs::download_left();
+            stat |= static_cast<std::uint32_t>(left < 0 ? 16 : std::min(left, 16)) << 24;
+        }
         return stat;
     }
     case 0x20: return u.err;
@@ -714,6 +885,7 @@ void write(int unit, std::uint32_t reg, std::uint32_t value) {
             fresh.ofst = u.ofst;
             fresh.tops = u.base;  // the double-buffer flag is clear again, so the next buffer is at BASE
             u = fresh;
+            g_hist[hist_index(unit)].lost = false;
         }
         if (value & 8u) {
             u.stat &= ~0x3F00u;
@@ -768,7 +940,8 @@ void state(ps2::state::Stream &s) {
     // loaded into a run with the thread, VIF1 would restart with cycle, mask, base and offset at zero, UNPACK would write
     // nonsense into the vector unit's memory, and the program would loop on it forever (Robotech: Battlecry, issue #10). Both
     // copies describe the same unit, so the one that is always right (g_units[1]) is also the vector thread's start.
-    if (s.loading()) g_vu_side = g_units[1];
+    if (s.transient()) s.pod(g_hist);
+    else if (s.loading()) g_vu_side = g_units[1];
 }
 
 }

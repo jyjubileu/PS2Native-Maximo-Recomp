@@ -9,6 +9,7 @@
 #define SDL_MAIN_HANDLED
 #include "iop/sio2.hpp"
 #include "ps2/system.hpp"
+#include "../runtime/src/gs/gpu/pcsx2tex.hpp"
 #include "f1_game_art.hpp"
 #include "f1_sounds.hpp"
 #include "f1_text.hpp"
@@ -285,6 +286,24 @@ int settings_test(const std::string &path) {
         f1art::Art art;
         check(f1art::load(art, disc) && art.gears.w == 128 && art.frame.w == 256 && art.font.h == 256, "the F1 pictures load from known files");
         check(art.font.rgba[0] == 0xFF3264C8u && art.font.rgba[1] == 0, "a pixel of the F1 letters takes its color from the palette");
+        {
+            namespace tex = ps2::gs::gpu::pcsx2tex;
+            const auto folder = std::filesystem::temp_directory_path() / ("ps2padtest-pack-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+            std::filesystem::create_directories(folder);
+            check(f1art::load_pack(art, ps2::os::utf8(folder)) == 0 && art.font.hd.empty(), "an empty texture pack leaves the F1 pictures");
+            // twice the size, red, opaque in the GS's units
+            std::vector<std::uint32_t> dds(32 + 1024 * 512, 0x800000FFu);
+            std::fill_n(dds.begin(), 32, 0u);
+            dds[0] = 0x20534444, dds[1] = 124, dds[2] = 0x100F, dds[3] = 512, dds[4] = 1024, dds[5] = 4096;
+            dds[19] = 32, dds[20] = 0x41, dds[22] = 32, dds[23] = 0xFF, dds[24] = 0xFF00, dds[25] = 0xFF0000, dds[26] = 0xFF000000, dds[27] = 0x1000;
+            const auto file = folder / (tex::filename({art.font.pixels_hash, art.font.colors_hash, art.font.bits}, true) + ".dds");
+            std::ofstream(file, std::ios::binary).write(reinterpret_cast<const char *>(dds.data()), std::streamsize(dds.size() * 4));
+            check(f1art::load_pack(art, ps2::os::utf8(folder)) == 1 && art.gears.hd.empty() && art.font.hd.size() == 2, "the F1 letters come from the texture pack");
+            check(art.font.hd.size() == 2 && art.font.hd[1].size() == 1024 * 512 && art.font.hd[1][0] == 0xFF0000FFu, "at its size and colors");
+            check(art.font.rgba[0] == 0xFF3264C8u, "and the game's own letters stay for when the pack is off");
+            std::error_code error;
+            std::filesystem::remove(file, error), std::filesystem::remove(folder, error);
+        }
         letters.pop_back();
         check(!f1art::load(art, disc), "a cut font file is refused");
         letters.push_back(0), screen[8586] = 0;
@@ -404,11 +423,12 @@ int settings_test(const std::string &path) {
         check(!none.dyn_light, "a profile without a choice leaves the dynamic light off");
         ao.dyn_light = true;
         check(rexsettings::save(ao_path, ao, why) && rexsettings::load(ao_path).dyn_light, "dyn_light = on survives saving and loading");
-        check(!none.dyn_light && none.bloom && none.color_grade, "a profile without a choice leaves the light off, its bloom and colour grading ready");
-        ao.bloom = false;
-        check(rexsettings::save(ao_path, ao, why) && !rexsettings::load(ao_path).bloom && rexsettings::load(ao_path).color_grade, "bloom = off survives saving and loading, alone");
-        ao.color_grade = false;
-        check(rexsettings::save(ao_path, ao, why) && !rexsettings::load(ao_path).color_grade, "color_grade = off survives saving and loading");
+        check(!none.dyn_light && none.effect_light == 100, "a profile without a choice leaves the light off, its effects at full");
+        check(none.bloom_strength == 60 && none.color_grade_strength == 60, "a profile without the strengths keeps the picture it had (60%)");
+        ao.bloom_strength = 35, ao.color_grade_strength = 100, ao.fog = 45, ao.particles = 70, ao.effect_light = 30, ao.depth_of_field = 25, ao.bounce_light = 35, ao.water_reflection = 45;
+        check(rexsettings::save(ao_path, ao, why) && rexsettings::load(ao_path).bloom_strength == 35 && rexsettings::load(ao_path).color_grade_strength == 100 && none.fog == 50 && rexsettings::load(ao_path).fog == 45 && none.particles == 50 && rexsettings::load(ao_path).particles == 70 && rexsettings::load(ao_path).effect_light == 30 && none.depth_of_field == 0 && rexsettings::load(ao_path).depth_of_field == 25 && none.bounce_light == 50 && rexsettings::load(ao_path).bounce_light == 35 && none.water_reflection == 50 && rexsettings::load(ao_path).water_reflection == 45, "the bloom, colour, fog and particle strengths survive saving and loading");
+        ao.bloom_strength = 0;
+        check(rexsettings::save(ao_path, ao, why) && rexsettings::load(ao_path).bloom_strength == 0 && rexsettings::load(ao_path).color_grade_strength == 100, "bloom at 0% (off) survives saving and loading, alone");
         ao.ao_temporal = false;
         check(rexsettings::save(ao_path, ao, why) && !rexsettings::load(ao_path).ao_temporal, "ao_temporal = off survives saving and loading");
         std::ofstream(ps2::os::path(ao_path)) << "ao_mode = hbao\nao_intensity = 900\n";
@@ -584,7 +604,7 @@ int settings_test(const std::string &path) {
     send_key(SDL_SCANCODE_RETURN, KMOD_CTRL);
     const auto restored = rexsettings::load(ini);
     check(restored.default_keys && !restored.keys[keymap::DpadUp] && restored.pad.buttons[14] == SDL_CONTROLLER_BUTTON_A &&
-          restored.pad.deadzone == 0 && restored.pad.rumble && restored.scale == 1, "Defaults and Apply restore both control layouts and video");
+          restored.pad.deadzone == 0 && restored.pad.rumble && restored.scale == 2, "Defaults and Apply restore both control layouts and video");
     struct Direction { int x, y, lx, ly; };
     for (const auto c : {Direction{0, -32768, 128, 0}, Direction{23170, -23170, 255, 0},
                          Direction{32767, 0, 255, 128}, Direction{23170, 23170, 255, 255},

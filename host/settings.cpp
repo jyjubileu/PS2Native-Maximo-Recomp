@@ -148,10 +148,10 @@ bool read_option(Preferences &p, std::string_view key, std::string_view value) {
     if (key == "mouse_sensitivity") return number(value, 20, 300, p.mouse_sensitivity);
     if (key == "texture_pack") return flag(value, p.texture_pack);
     if (key == "cas") return flag(value, p.cas);
-    if (key == "cas_strength") {
+    if (key == "cas_strength" || key == "bloom_strength" || key == "color_grade_strength" || key == "fog" || key == "particles" || key == "effect_light" || key == "depth_of_field" || key == "bounce_light" || key == "water_reflection") {
         int percent = 0;
         if (!number(value, 0, 100, percent)) return false;
-        p.cas_strength = (percent + 2) / 5 * 5;
+        (key == "cas_strength" ? p.cas_strength : key == "bloom_strength" ? p.bloom_strength : key == "fog" ? p.fog : key == "particles" ? p.particles : key == "effect_light" ? p.effect_light : key == "depth_of_field" ? p.depth_of_field : key == "bounce_light" ? p.bounce_light : key == "water_reflection" ? p.water_reflection : p.color_grade_strength) = (percent + 2) / 5 * 5;
         return true;
     }
     if (key == "ao_mode") return option(value, kAoModes, p.ao_mode);
@@ -161,8 +161,7 @@ bool read_option(Preferences &p, std::string_view key, std::string_view value) {
     if (key == "ao_debug") return option(value, kAoDebugs, p.ao_debug);
     if (key == "ao_temporal") return flag(value, p.ao_temporal);
     if (key == "dyn_light") return flag(value, p.dyn_light);
-    if (key == "bloom") return flag(value, p.bloom);
-    if (key == "color_grade") return flag(value, p.color_grade);
+    if (key == "bloom" || key == "color_grade") return true;  // switches of the test versions, never released: the strengths alone, 0 = off
     if (key == "language") {
         static constexpr const char *kLanguages[] = {"english", "french", "spanish", "german", "italian", "portuguese"};
         if (std::find(std::begin(kLanguages), std::end(kLanguages), value) == std::end(kLanguages)) return false;
@@ -276,8 +275,14 @@ bool save(const std::string &path, const Preferences &p, std::string &why) {
         << "ao_debug = " << kAoDebugs[static_cast<int>(p.ao_debug)] << '\n'
         << "ao_temporal = " << (p.ao_temporal ? "on" : "off") << '\n'
         << "dyn_light = " << (p.dyn_light ? "on" : "off") << '\n'
-        << "bloom = " << (p.bloom ? "on" : "off") << '\n'
-        << "color_grade = " << (p.color_grade ? "on" : "off") << '\n'
+        << "bloom_strength = " << p.bloom_strength << '\n'
+        << "color_grade_strength = " << p.color_grade_strength << '\n'
+        << "fog = " << p.fog << '\n'
+        << "particles = " << p.particles << '\n'
+        << "effect_light = " << p.effect_light << '\n'
+        << "depth_of_field = " << p.depth_of_field << '\n'
+        << "bounce_light = " << p.bounce_light << '\n'
+        << "water_reflection = " << p.water_reflection << '\n'
         << "default_keys = " << (p.default_keys ? "on" : "off") << '\n';
     if (p.aspect >= 0) out << "aspect = " << (p.aspect ? "16:9" : "4:3") << '\n';
     out << "ui_language = " << p.ui_language << '\n';

@@ -8,7 +8,8 @@
 
 namespace ps2::luz {
 namespace {
-std::atomic<bool> g_on{false}, g_bloom{false}, g_grade{false}, g_ready{false};
+std::atomic<bool> g_on{false}, g_ready{false};
+std::atomic<int> g_bloom{0}, g_grade{0}, g_fog{0}, g_particles{0}, g_effects{100}, g_dof{0}, g_bounce{50}, g_water{50};
 
 int forced() {  // REX_LUZ: 0, 1, or -1 (not set to either)
     static const int v = [] {
@@ -22,9 +23,9 @@ int forced() {  // REX_LUZ: 0, 1, or -1 (not set to either)
 
 void set(const Settings &s) {
     g_on.store(s.on, std::memory_order_relaxed);
-    g_bloom.store(s.bloom, std::memory_order_relaxed), g_grade.store(s.grade, std::memory_order_relaxed);
+    g_bloom.store(s.bloom, std::memory_order_relaxed), g_grade.store(s.grade, std::memory_order_relaxed), g_fog.store(s.fog, std::memory_order_relaxed), g_particles.store(s.particles, std::memory_order_relaxed), g_effects.store(s.effects, std::memory_order_relaxed), g_dof.store(s.dof, std::memory_order_relaxed), g_bounce.store(s.bounce, std::memory_order_relaxed), g_water.store(s.water, std::memory_order_relaxed);
 }
-Settings get() { return {g_on.load(std::memory_order_relaxed), g_bloom.load(std::memory_order_relaxed), g_grade.load(std::memory_order_relaxed)}; }
+Settings get() { return {g_on.load(std::memory_order_relaxed), g_bloom.load(std::memory_order_relaxed), g_grade.load(std::memory_order_relaxed), g_fog.load(std::memory_order_relaxed), g_particles.load(std::memory_order_relaxed), g_effects.load(std::memory_order_relaxed), g_dof.load(std::memory_order_relaxed), g_bounce.load(std::memory_order_relaxed), g_water.load(std::memory_order_relaxed)}; }
 bool env_locked() { return forced() >= 0; }
 
 bool enabled() {

@@ -76,12 +76,19 @@ void raise_interrupt(unsigned line);
 void vblank(bool start);
 bool idle();
 void dump();
+// The F9 report's thread list, the same words as the end-of-run list. Only on the emulation thread.
+std::string thread_summary();  // one plain line
+std::string thread_report();   // one line per started thread
 
 std::int32_t load_module(const std::string &path, const std::string &args, std::function<void(int, int)> done = {});
 std::int32_t load_module_buffer(const std::vector<std::uint8_t> &data, const std::string &path, const std::string &args,
                                 std::function<void(int, int)> done = {});
 // modload's LoadModuleBuffer and StartModule: link a module without running it, then run its start routine later
-std::int32_t link_module(const std::vector<std::uint8_t> &data, const std::string &path);
+// Where modload is asked to put a module: position 0 the lowest free place, 1 the highest, 2 at `addr`. With position 2 and an offset, `addr` is
+// a block of AllocLoadMemory and the module goes `offset` bytes into it (1: behind the block's last module).
+struct Placement { std::uint32_t position = 0, addr = 0, offset = 0; };
+// Without a placement: the lowest free place, and -1 for any refusal. With one a refusal gives modload's error code.
+std::int32_t link_module(const std::vector<std::uint8_t> &data, const std::string &path, const Placement *place = nullptr);
 bool start_module(int id, const std::string &args, std::function<void(int, int)> done);
 void set_trace(bool modules, bool hle);
 

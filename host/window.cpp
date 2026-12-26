@@ -65,6 +65,7 @@
 #include "ps2/rexao.hpp"
 #include "ps2/video.hpp"
 #include "stretch.hpp"
+#include "../runtime/src/gs/backend.hpp"  // PCSX2's renderer
 #ifdef PS2_GPU
 #include "../runtime/src/gs/gpu/overlay.hpp"  // the quick menu's panel in the WebGPU present pass
 #endif
@@ -149,7 +150,7 @@ void apply_video_options() {
 // menu-arte.png in the folder of rex-settings.ini: the picture behind the 4:3 menus (menu_aspect = art).
 void load_menu_art() {
     if (g_gpu_present && maximo::menu_aspect_is_art())
-        ps2::gs::gpu::set_menu_art(ps2::os::utf8(ps2::os::path(g_settings_path).parent_path() / "menu-arte.png"));
+        ps2::g_menu_art_path = ps2::os::utf8(ps2::os::path(g_settings_path).parent_path() / "menu-arte.png");
 }
 
 // ReX Lighting (experimental SSAO). REX_AO=0|1|gtao and REX_AO_DEBUG=0|depth|ao win over ao_mode / ao_debug in rex-settings.ini
@@ -187,7 +188,7 @@ void apply_lighting() {
     s.debug = ao_debug_now(g_settings);
     s.temporal = ao_temporal_now(g_settings);
     ps2::rexao::set(ps2::rexao::clamp(s));
-    ps2::luz::set({g_settings.dyn_light, g_settings.bloom, g_settings.color_grade});
+    ps2::luz::set({g_settings.dyn_light, g_settings.bloom_strength, g_settings.color_grade_strength, g_settings.fog, g_settings.particles, g_settings.effect_light, g_settings.depth_of_field, g_settings.bounce_light, g_settings.water_reflection});
 }
 
 // The title shows the speed; for a few seconds after F5, F8 or F9 a message is put in front of it.
@@ -1130,16 +1131,15 @@ void poll_port(int port) {
     ps2::set_pad_axis(3, ly, port);
 }
 
+constexpr int kFactoryScale = 2;  // and 16:9: what a player who chose nothing gets (the launcher's configuracoes.py says the same)
+
 int internal_scale(const rexsettings::Preferences &p) {
-    return p.scale ? p.scale : std::max(1, g_keys.scale);
+    return p.scale ? p.scale : g_keys.scale ? g_keys.scale : kFactoryScale;
 }
 
 const char *renderer_name() {
-#ifdef PS2_GPU
-    return ps2::gs::gpu::active_renderer();
-#else
-    return "CPU";
-#endif
+    if (ps2::gs::backend_on()) return "PCSX2";
+    return g_gpu_present && ps2::os::env("PS2_GS") != "cpu" ? "WebGPU" : "CPU";
 }
 
 bool gpu_choices() {
@@ -1152,26 +1152,19 @@ bool gpu_choices() {
 
 // the internal resolution can change without closing the game
 bool scale_live() {  // the internal resolution and the anisotropic filtering change without a restart
-#ifdef PS2_GPU
-    return g_gpu_present && ps2::gs::gpu::can_set_scale();
-#else
-    return false;
-#endif
+    return g_gpu_present && ps2::gs::backend_on();
 }
 
 bool immediate_present_available() {
-#ifdef PS2_GPU
-    return ps2::gs::gpu::supports_immediate_present();
-#else
-    return false;
-#endif
+    return ps2::gs::backend_on();
 }
 
 const char *current_sync_name() {
-#ifdef PS2_GPU
-    if (const auto *name = ps2::gs::gpu::active_present_mode()) return name;
-#endif
-    return "SDL";
+    if (ps2::gs::backend_on()) {
+        const std::string mode = ps2::os::env("PS2_PRESENT_MODE");
+        return mode == "fifo" ? "FIFO" : mode == "immediate" ? "Immediate" : "Mailbox";
+    }
+    return g_gpu_present ? "WebGPU" : "SDL";
 }
 
 // PS2_UI_LANGUAGE (tests) wins over rex-settings.ini.
@@ -1233,7 +1226,7 @@ void cycle_renderer(int step) {
 // The shape of the picture changes at the next frame boundary; a window that is not full screen follows it (height kept).
 void apply_aspect() {
     if (!ps2::aspect_switchable() || ps2::g_options.aspect_forced) return;
-    const bool wide = g_settings.aspect == 1;
+    const bool wide = g_settings.aspect != 0;
     if (wide == ps2::widescreen() && ps2::aspect_requested() < 0) return;
     ps2::request_widescreen(wide);
     if (fullscreen() || (SDL_GetWindowFlags(g_window) & (SDL_WINDOW_MAXIMIZED | SDL_WINDOW_MINIMIZED))) return;
@@ -1250,22 +1243,23 @@ void menu_show_again();
 
 // Changes the internal resolution of the running game, on the window thread between two pictures. False: the card had no room and it stays as it was.
 bool change_scale(int scale, int aniso) {
-#ifdef PS2_GPU
-    if (scale == g_scale_now && aniso == g_aniso_now) return true;
-    g_key_note = tr("Aplicando as opções de imagem...");
-    if (g_menu.is_open()) {
-        menu_paint();
-        menu_show_again();
+    ps2::set_video_scale(static_cast<std::uint32_t>(scale));  // from the next picture of the game on (gs.cpp, backend_vsync)
+    ps2::g_video_aniso = static_cast<std::uint32_t>(aniso);
+    g_scale_now = scale, g_aniso_now = aniso;
+    return true;
+}
+
+// The panel to the one who draws the window, null: none.
+void show_panel(const quickmenu::Picture *p) {
+    const std::uint32_t *rgba = p ? p->rgba.data() : nullptr;
+    const std::uint32_t w = p ? static_cast<std::uint32_t>(p->width) : 0, h = p ? static_cast<std::uint32_t>(p->height) : 0;
+    const std::uint32_t x = p ? static_cast<std::uint32_t>(p->x) : 0, y = p ? static_cast<std::uint32_t>(p->y) : 0;
+    if (const ps2::gs::Backend *b = ps2::gs::backend()) {
+        b->overlay(rgba, w, h, x, y);
+        return;
     }
-    bool done = false;
-    while_window_answers([&] { done = ps2::gs::gpu::set_scale(static_cast<std::uint32_t>(scale), static_cast<std::uint32_t>(aniso)); });
-    ps2::gs::gpu::show_last();
-    if (done) g_scale_now = scale, g_aniso_now = aniso;
-    g_key_note.clear();
-    return done;
-#else
-    (void)scale, (void)aniso;
-    return false;
+#ifdef PS2_GPU
+    ps2::gs::gpu::set_overlay(rgba, w, h, x, y);
 #endif
 }
 
@@ -1423,10 +1417,22 @@ quickmenu::View menu_view(int w, int h) {
                               true, g_gpu_present && !ps2::luz::env_locked()});
             if (ps2::luz::rt2_env()) {  // the finish is drawn with the rays' light
                 const bool light_on = g_gpu_present && dyn_light_now(g_draft);
-                v.rows.push_back({Command::bloom, tr("Brilho suave"), g_draft.bloom ? tr("Ligada") : tr("Desligada"),
-                                  tr("Experimental. As partes mais claras da cena brilham de leve. Requer a iluminação dinâmica."), true, light_on});
-                v.rows.push_back({Command::color_grade, tr("Correção de cor"), g_draft.color_grade ? tr("Ligada") : tr("Desligada"),
-                                  tr("Experimental. Mais contraste e profundidade, sombras frias e luzes quentes. Requer a iluminação dinâmica."), true, light_on});
+                v.rows.push_back({Command::bounce_light, tr("Luz rebatida"), g_draft.bounce_light ? std::to_string(g_draft.bounce_light) + "%" : std::string(tr("Desligada")),
+                                  tr("A luz que bate no chão e nas paredes e volta, com a cor deles. 0% desliga. Requer a iluminação dinâmica."), true, light_on});
+                v.rows.push_back({Command::effect_light, tr("Luz dos efeitos"), g_draft.effect_light ? std::to_string(g_draft.effect_light) + "%" : std::string(tr("Desligada")),
+                                  tr("Luz e sombra que vêm dos checkpoints, inimigos, almas e explosões. 0% desliga. Requer a iluminação dinâmica."), true, light_on});
+                v.rows.push_back({Command::bloom_strength, tr("Brilho suave"), g_draft.bloom_strength ? std::to_string(g_draft.bloom_strength) + "%" : std::string(tr("Desligado")),
+                                  tr("Experimental. As partes mais claras da cena brilham de leve. 0% desliga. Requer a iluminação dinâmica."), true, light_on});
+                v.rows.push_back({Command::color_grade_strength, tr("Correção de cor"), g_draft.color_grade_strength ? std::to_string(g_draft.color_grade_strength) + "%" : std::string(tr("Desligada")),
+                                  tr("Experimental. Mais contraste e profundidade, sombras frias e luzes quentes. 0% desliga. Requer a iluminação dinâmica."), true, light_on});
+                v.rows.push_back({Command::fog, tr("Névoa"), g_draft.fog ? std::to_string(g_draft.fog) + "%" : std::string(tr("Desligada")),
+                                  tr("Experimental. Névoa ao longe e junto ao chão, iluminada pelas tochas. 0% desliga. Requer a iluminação dinâmica."), true, light_on});
+                v.rows.push_back({Command::particles, tr("Partículas"), g_draft.particles ? std::to_string(g_draft.particles) + "%" : std::string(tr("Desligadas")),
+                                  tr("Experimental. Brasas que sobem do fogo e poeira no ar, vista perto das luzes. 0% desliga. Requer a iluminação dinâmica."), true, light_on});
+                v.rows.push_back({Command::water_reflection, tr("Reflexo na água"), g_draft.water_reflection ? std::to_string(g_draft.water_reflection) + "%" : std::string(tr("Desligado")),
+                                  tr("Experimental. Rios, lagos e poças refletem o que aparece na tela. 0% desliga. Requer a iluminação dinâmica."), true, light_on});
+                v.rows.push_back({Command::depth_of_field, tr("Profundidade de campo"), g_draft.depth_of_field ? std::to_string(g_draft.depth_of_field) + "%" : std::string(tr("Desligada")),
+                                  tr("O que está longe fica desfocado, com o foco no Maximo. 0% desliga. Requer a iluminação dinâmica."), true, light_on});
             }
             v.rows.push_back({Command::reset_lighting, tr("Restaurar padrões da iluminação"), "",
                               tr("Volta as opções de iluminação aos padrões. Use Aplicar para salvar."), false, true});
@@ -1502,7 +1508,7 @@ quickmenu::View menu_view(int w, int h) {
     case Tab::game: {
         const bool here = maximo::options::from_game();
         const char *elsewhere = tr("Escolha OPTIONS no menu do jogo para usar esta tela.");
-        const char *at_once = tr("Vale ao fechar o menu, sem Aplicar. O jogo grava no cartão de memória ao salvar.");
+        const char *at_once = tr("Vale ao fechar o menu, sem Aplicar. Fica guardado quando você salva o jogo.");
         const auto &s = g_game_settings;
         v.rows = {
             {Command::game_sound, tr("Som"), s.mono ? tr("Mono") : tr("Estéreo"), at_once, true, g_game_ready},
@@ -1526,7 +1532,7 @@ quickmenu::View menu_view(int w, int h) {
             {Command::keys, tr("Atalhos e teclas"), tr("Ver"), tr("Mostra o mapa de teclas ativo.")},
             {Command::ui_language, tr("Idioma do menu"), f1text::kLanguageNames[ui_language_index(g_draft.ui_language)],
              tr("Idioma dos menus do ReX. Valem depois de Aplicar."), true},
-            {Command::quit, tr("Sair do jogo"), g_quit_armed ? tr("Confirme") : "", tr("Grava o cartão de memória antes de fechar.")},
+            {Command::quit, tr("Sair do jogo"), g_quit_armed ? tr("Confirme") : "", tr("Grava os seus saves antes de fechar.")},
         };
         if (!keymap::test_keys()) std::erase_if(v.rows, [](const auto &row) { return row.command == Command::save || row.command == Command::load; });
         break;
@@ -1540,9 +1546,7 @@ void menu_paint(bool show_again) {
     g_painted_wheel = g_weapon_wheel.view();
     g_overlay_on = g_menu.is_open() || g_painted_wheel.open || !g_note_text.empty() || (g_settings.fps && !g_fps_text.empty());
     if (!g_overlay_on) {
-#ifdef PS2_GPU
-        if (g_gpu_present) ps2::gs::gpu::set_overlay(nullptr, 0, 0, 0, 0);
-#endif
+        if (g_gpu_present) show_panel(nullptr);
         return;
     }
     int w = 0, h = 0;
@@ -1557,13 +1561,10 @@ void menu_paint(bool show_again) {
         quickmenu::Menu::draw_note(w, h, notice ? g_note_text : g_fps_text, g_menu_picture, notice);
     }
     const quickmenu::Picture &p = g_menu_picture;
-#ifdef PS2_GPU
     if (g_gpu_present) {
-        ps2::gs::gpu::set_overlay(p.rgba.data(), static_cast<std::uint32_t>(p.width), static_cast<std::uint32_t>(p.height), static_cast<std::uint32_t>(p.x),
-                                  static_cast<std::uint32_t>(p.y));
+        show_panel(&p);
         return;
     }
-#endif
     if (!g_renderer || p.rgba.empty()) return;
     if (!g_menu_texture || g_menu_texture_w != p.width || g_menu_texture_h != p.height) {
         if (g_menu_texture) SDL_DestroyTexture(g_menu_texture);
@@ -1590,12 +1591,16 @@ void draw_menu_sdl() {
 // the last picture once more, with the panel as it is now: the game sends no new ones while it waits
 void menu_show_again() {
     g_menu_redraw = false;
-#ifdef PS2_GPU
     if (g_gpu_present) {
+        if (const ps2::gs::Backend *b = ps2::gs::backend()) {
+            b->present_again();
+            return;
+        }
+#ifdef PS2_GPU
         ps2::gs::gpu::present_again();
+#endif
         return;
     }
-#endif
     if (!g_renderer || !g_texture) return;
     SDL_RenderClear(g_renderer);
     SDL_RenderCopy(g_renderer, g_texture, nullptr, nullptr);
@@ -1823,8 +1828,14 @@ void menu_command(quickmenu::Selection choice) {
         break;
     case Command::ao_temporal: g_draft.ao_temporal = !g_draft.ao_temporal; break;
     case Command::dyn_light: g_draft.dyn_light = !g_draft.dyn_light; break;
-    case Command::bloom: g_draft.bloom = !g_draft.bloom; break;
-    case Command::color_grade: g_draft.color_grade = !g_draft.color_grade; break;
+    case Command::effect_light: g_draft.effect_light = std::clamp(g_draft.effect_light + 5 * step, 0, 100); break;
+    case Command::bloom_strength: g_draft.bloom_strength = std::clamp(g_draft.bloom_strength + 5 * step, 0, 100); break;
+    case Command::color_grade_strength: g_draft.color_grade_strength = std::clamp(g_draft.color_grade_strength + 5 * step, 0, 100); break;
+    case Command::fog: g_draft.fog = std::clamp(g_draft.fog + 5 * step, 0, 100); break;
+    case Command::particles: g_draft.particles = std::clamp(g_draft.particles + 5 * step, 0, 100); break;
+    case Command::water_reflection: g_draft.water_reflection = std::clamp(g_draft.water_reflection + 5 * step, 0, 100); break;
+    case Command::bounce_light: g_draft.bounce_light = std::clamp(g_draft.bounce_light + 5 * step, 0, 100); break;
+    case Command::depth_of_field: g_draft.depth_of_field = std::clamp(g_draft.depth_of_field + 5 * step, 0, 100); break;
     case Command::reset_lighting: {
         const ps2::rexao::Settings d;
         g_draft.ao_mode = d.mode;
@@ -1833,7 +1844,8 @@ void menu_command(quickmenu::Selection choice) {
         g_draft.ao_radius = d.radius;
         g_draft.ao_debug = d.debug;
         g_draft.ao_temporal = d.temporal;
-        g_draft.dyn_light = false, g_draft.bloom = g_draft.color_grade = true;
+        g_draft.dyn_light = false, g_draft.effect_light = 100, g_draft.depth_of_field = 0, g_draft.bounce_light = 50, g_draft.water_reflection = 50;
+        g_draft.bloom_strength = g_draft.color_grade_strength = 60, g_draft.fog = g_draft.particles = 50;
         g_key_note = tr("Padrões da iluminação selecionados. Use Aplicar para salvar.");
         break;
     }
@@ -1887,7 +1899,8 @@ void menu_command(quickmenu::Selection choice) {
         g_draft = {};
         g_draft.ui_language = language;
         g_draft.default_keys = true;
-        g_draft.scale = 1;
+        g_draft.scale = kFactoryScale;
+        if (ps2::aspect_switchable() && !ps2::g_options.aspect_forced) g_draft.aspect = 1;
         g_key_note = tr("Padrões selecionados. Use Aplicar para salvar.");
         break;
     }
@@ -2520,7 +2533,7 @@ void pace() {
         const double started = audio_seconds();
         const double frequency = static_cast<double>(SDL_GetPerformanceFrequency());
         const double steer = std::clamp((g_pipe->queued_ms() - kSteerMs) / kSteerMs * 0.02, -0.01, 0.01);
-        const auto period = static_cast<std::uint64_t>(frequency / (ps2::g_options.pal ? 50.0 : 60.0) * (1.0 + steer));
+        const auto period = static_cast<std::uint64_t>(frequency / (ps2::g_options.pal ? 50.0 : 60000.0 / 1001.0) * (1.0 + steer));
         const std::uint64_t now = SDL_GetPerformanceCounter();
         // more than two frames behind (a load, a hold): start counting again from now rather than rushing to catch up
         if (g_last && now < g_last + 2 * period) {
@@ -2555,7 +2568,7 @@ void pace() {
         return;
     }
     const std::uint64_t frequency = SDL_GetPerformanceFrequency();
-    const std::uint64_t period = frequency / (ps2::g_options.pal ? 50 : 60);
+    const std::uint64_t period = ps2::g_options.pal ? frequency / 50 : frequency * 1001 / 60000;  // NTSC fields are 59.94 a second (system.cpp, frame_cycles)
     const std::uint64_t now = SDL_GetPerformanceCounter();
     if (g_last && now - g_last < period) {
         SDL_Delay(static_cast<Uint32>((period - (now - g_last)) * 1000 / frequency));
@@ -2969,11 +2982,11 @@ bool open_window(bool fullscreen) {
     g_settings = rexsettings::load(g_settings_path);
     apply_ui_language();
     maximo::menu_aspect_set(g_settings.menu_aspect);
-    if (g_settings.texture_pack && ps2::os::env("PS2_TEX_OVERRIDES").empty() && ps2::os::env("PS2_TEX_OVERRIDE_DIR").empty()) {
+    if (g_settings.texture_pack && ps2::os::env("PS2_TEX_PACK").empty()) {
         const std::string pack = ps2::os::utf8(ps2::os::path(g_settings_path).parent_path().parent_path() / "texturas");  // the ini is in <install>\saves
         std::error_code error;
         if (std::filesystem::is_directory(ps2::os::path(pack), error)) {
-            ps2::os::set_env("PS2_TEX_OVERRIDES", pack);
+            ps2::os::set_env("PS2_TEX_PACK", pack);
             std::fprintf(stderr, "[texrep] texture_pack = on: %s\n", pack.c_str());
         } else {
             std::fprintf(stderr, "[texrep] texture_pack = on, but %s does not exist\n", pack.c_str());
@@ -2987,40 +3000,49 @@ bool open_window(bool fullscreen) {
     g_aniso_locked = !ps2::os::env("PS2_ANISO").empty();
     g_sync_locked = !ps2::os::env("PS2_PRESENT_MODE").empty();
     if (!g_renderer_locked) {
-        if (g_settings.renderer == Renderer::cpu) ps2::os::set_env("PS2_GS", "cpu");
-#ifdef PS2_GPU
-        else if (g_settings.renderer != Renderer::automatic) ps2::os::set_env("PS2_GPU_BACKEND", rexsettings::renderer_word(g_settings.renderer));
-#endif
+        if (g_settings.renderer == Renderer::cpu) {
+            ps2::os::set_env("PS2_GS", "cpu");
+        } else if (const char *name = ps2::gs::offered_backend()) {
+            ps2::os::set_env("PS2_GS", name);
+            if (g_settings.renderer != Renderer::automatic) ps2::os::set_env("PS2_GS_API", g_settings.renderer == Renderer::vulkan ? "vulkan" : "d3d12");
+        }
     }
-    if (!g_scale_locked && (g_settings.scale || g_keys.scale)) ps2::os::set_env("PS2_SCALE", std::to_string(internal_scale(g_settings)));
+    if (!g_scale_locked) ps2::os::set_env("PS2_SCALE", std::to_string(internal_scale(g_settings)));
     if (!g_sync_locked && g_settings.sync != Sync::automatic) ps2::os::set_env("PS2_PRESENT_MODE", rexsettings::sync_word(g_settings.sync));
     if (!g_aniso_locked) ps2::os::set_env("PS2_ANISO", std::to_string(g_settings.anisotropic));
     g_aniso_now = static_cast<int>(std::bit_floor(static_cast<unsigned>(std::clamp(std::atoi(ps2::os::env("PS2_ANISO").c_str()), 1, 16))));
     g_scale_now = std::clamp(std::atoi(ps2::os::env("PS2_SCALE").c_str()), 1, 4);
+    ps2::set_video_scale(static_cast<std::uint32_t>(g_scale_now));
+    ps2::g_video_aniso = static_cast<std::uint32_t>(g_aniso_now);
     // The 'pace' line of keys.ini is read by the existing runtime pacing.
     if (!g_keys.pace.empty() && ps2::os::env("PS2_PACE").empty()) {
         ps2::os::set_env("PS2_PACE", g_keys.pace);
         ps2::os::set_env("PS2_PACE_FROM", g_keys_path);
     }
-    if (ps2::aspect_switchable() && !ps2::g_options.aspect_forced && g_settings.aspect >= 0) ps2::g_options.widescreen = g_settings.aspect == 1;
+    if (ps2::aspect_switchable() && !ps2::g_options.aspect_forced) ps2::g_options.widescreen = g_settings.aspect != 0;
     fullscreen = fullscreen || g_settings.fullscreen;
     Uint32 flags = SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI | (fullscreen ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0u);
 #ifdef __APPLE__
     if (!std::getenv("PS2_SDL_RENDERER")) flags |= SDL_WINDOW_METAL;
 #endif
+    const bool hidden = ps2::os::env("PS2_WINDOW_HIDDEN") == "1";  // for tests while somebody works on the PC: the window is never shown
+    if (hidden) flags |= SDL_WINDOW_HIDDEN;
     g_game_title = ps2::os::env("PS2_WINDOW_TITLE");
     const std::string initial_title = g_game_title.empty() ? g_speed_title : g_game_title + "   |   " + g_speed_title;
-    g_window = SDL_CreateWindow(initial_title.c_str(), SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, ps2::widescreen() ? 1280 : 960, 720, flags);
+    const int tall = hidden && ps2::os::env("PS2_WINDOW_TALL") == "1080" ? 1080 : 720;  // for tests: what a full screen shows
+    g_window = SDL_CreateWindow(initial_title.c_str(), SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, tall * (ps2::widescreen() ? 16 : 12) / 9, tall, flags);
     if (!g_window) {
         std::fprintf(stderr, "SDL: %s\n", SDL_GetError());
         return false;
     }
-    SDL_ShowWindow(g_window);
-    SDL_RaiseWindow(g_window);
+    if (!hidden) {
+        SDL_ShowWindow(g_window);
+        SDL_RaiseWindow(g_window);
+    }
 #ifdef _WIN32
     SDL_SysWMinfo wm_info;
     SDL_VERSION(&wm_info.version);
-    if (SDL_GetWindowWMInfo(g_window, &wm_info) && wm_info.subsystem == SDL_SYSWM_WINDOWS) {
+    if (!hidden && SDL_GetWindowWMInfo(g_window, &wm_info) && wm_info.subsystem == SDL_SYSWM_WINDOWS) {
         ShowWindow(static_cast<HWND>(wm_info.info.win.window), SW_SHOWNORMAL);
         SetForegroundWindow(static_cast<HWND>(wm_info.info.win.window));
     }
@@ -3189,12 +3211,13 @@ int run_window(const std::function<int()> &emulate) {
     // upstream 3f20af6: the shader compile at the graphics start (37 s with FXC on a weak PC) must not stop the window answering.
     // wgpu's device, queue and pipelines may be made on any thread; the surface is still made below (attach_gpu), on this thread.
     while_window_answers([] { ps2::init_graphics(); });
+    ps2::g_options.while_busy = while_window_answers;
 #else
     ps2::init_graphics();
 #endif
     g_gpu_present = attach_gpu();
     load_menu_art();
-    std::fprintf(stderr, "[window] %s, GS %s %dx\n", g_gpu_present ? "presenting through WebGPU" : "presenting through SDL",
+    std::fprintf(stderr, "[window] %s, GS %s %dx\n", !g_gpu_present ? "presenting through SDL" : ps2::gs::backend_on() ? "presented by PCSX2's renderer" : "presenting through WebGPU",
                  renderer_name(), std::string_view(renderer_name()) == "CPU" ? 1 : g_scale_now);
     if (!g_gpu_present && !create_renderer()) return 1;
     g_menu_mouse_enabled = maximo::MenuMouse::install();
@@ -3206,6 +3229,7 @@ int run_window(const std::function<int()> &emulate) {
         // Windows marks the window "not responding" and ends the program when it is clicked (ee_live.cpp, while_pumping).
         ps2::g_options.keep_alive = [] { poll(); };
         const int result = emulate();
+        ps2::gs::close_backend();  // before its window and the libraries under it go
         finish_audio();
 #ifdef __APPLE__
         destroy_metal_view();
@@ -3297,6 +3321,7 @@ int run_window(const std::function<int()> &emulate) {
         if (idle) g_waits.idle.store(g_waits.idle.load() + WaitLog::ms(t1));
     }
     emulation.join();
+    ps2::gs::close_backend();
     ps2::flush_memory_card();
     finish_audio();
 #ifdef __APPLE__

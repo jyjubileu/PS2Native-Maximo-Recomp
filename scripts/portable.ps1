@@ -10,7 +10,8 @@
 # -Dir        where to put it (default: <repo>\tools\portable, which git ignores)
 # -Force      download and unpack everything again
 # -KeepArchives  keep the downloaded zips in <Dir>\downloads (default: delete each after unpacking)
-# -NoTar      unpack with .NET instead of tar.exe (slower; for a Windows 10 that has no tar.exe)
+# -NoTar      unpack with .NET instead of tar.exe (slower; for a Windows 10 that has no tar.exe). The script also falls back to .NET
+#             by itself when tar.exe leaves a zip half unpacked
 # -ForApp     also print "@app download <bytes done> <bytes total>" about twice a second while a file downloads, which
 #             the Windows app (app\app.ps1) reads for its progress bar. Without it the output is unchanged.
 #
@@ -61,13 +62,41 @@ $tools = @(
     # One exe, not a zip. MinGit lacks a few small commands the scripts use (sleep, tee, cksum, stat, ln, realpath,
     # sha256sum, ...); BusyBox has them all. Each name in Applets becomes a copy of busybox.exe (it works out what to do
     # from its own file name). The folder comes after MinGit on the PATH, so MinGit's GNU tools win where both exist.
+    # File, Url, Sha256 and Size are filled in below: the Unicode build, or the plain one on a Windows older than 1903.
     @{ Name = 'busybox'; Title = 'BusyBox for Windows FRP-6075 (64-bit): the small Unix commands MinGit lacks'
-       File = 'busybox-w64u-FRP-6075-g169694ebd.exe'
-       Url  = 'https://frippery.org/files/busybox/busybox-w64u-FRP-6075-g169694ebd.exe'
-       Sha256 = '6e263d154d8548d1eb936f65d1d8312c80df31c45974e48d6335e4dcc0f4f34c'; Size = 675840
        Single = 'busybox.exe'; Top = ''; Probe = 'busybox.exe'
        Applets = @('ln', 'realpath', 'sha256sum', 'sha1sum', 'md5sum', 'cksum', 'sleep', 'tee', 'stat', 'seq', 'nproc') }
 )
+
+# The Windows build number (10.0.<build>), from the registry because .NET may report an older version to some hosts.
+# PS2_PORTABLE_WINBUILD fakes it, for tests only (tests\portable_busybox.ps1).
+function Get-WindowsBuild {
+    if ($env:PS2_PORTABLE_WINBUILD) { return [int]$env:PS2_PORTABLE_WINBUILD }
+    try {
+        $value = (Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion' -Name CurrentBuildNumber).CurrentBuildNumber
+        return [int]$value
+    }
+    catch { return [Environment]::OSVersion.Version.Build }
+}
+
+# BusyBox's Unicode build (w64u) carries a manifest that switches the program to the UTF-8 code page, so its commands
+# take any file name (Chinese letters in a folder name on a Western Windows). Windows before 10 version 1903 (build
+# 18362) does not know that manifest entry and BusyBox then refuses to start ("UTF8 manifest not supported"), which
+# stopped every build for a player on Windows 10 LTSC 1809 (build 17763). There the plain build (w64) of the same version
+# is used. What it loses: its commands (ln, sha256sum, stat, tee, ...) see file names in the ANSI code page, so the app's
+# folder must not hold letters outside it (Chinese letters on a Western Windows); accented letters such as German or
+# French ones still work. The Unicode build cannot run there at all, so the plain one only adds. A Windows that is
+# updated to 1903 or later gets the Unicode build (0.7 MB) at the next start, because the marker names the hash.
+$busybox = $tools | Where-Object { $_.Name -eq 'busybox' } | Select-Object -First 1
+if ((Get-WindowsBuild) -ge 18362) {
+    $busybox.File = 'busybox-w64u-FRP-6075-g169694ebd.exe'
+    $busybox.Sha256 = '6e263d154d8548d1eb936f65d1d8312c80df31c45974e48d6335e4dcc0f4f34c'; $busybox.Size = 675840
+}
+else {
+    $busybox.File = 'busybox-w64-FRP-6075-g169694ebd.exe'
+    $busybox.Sha256 = '07bb1e5b095b00d68a695481f9240879f33c5724b40aa2308f999d54ed78f075'; $busybox.Size = 719360
+}
+$busybox.Url = "https://frippery.org/files/busybox/$($busybox.File)"
 # Space to have free on the drive: the zips plus the unpacked tools (measured 1.25 GB) plus room for wgpu and SDL2.
 $neededBytes = 2GB
 
@@ -220,22 +249,82 @@ function Test-AnsiSafe([string]$text) {
     $ansi.GetString($ansi.GetBytes($text)) -ceq $text
 }
 
+# Test hook: PS2_PORTABLE_TAR names another program for tar.exe (tests\portable_unpack.ps1 uses stand-ins that fail the way a drive does).
+function Get-TarExe {
+    if ($env:PS2_PORTABLE_TAR) { return $env:PS2_PORTABLE_TAR }
+    Join-Path $env:SystemRoot 'System32\tar.exe'
+}
+
+# Unpacks with .NET, copying the bytes of every file by hand. ZipFile.ExtractToDirectory also sets each file's time, and a drive
+# that refuses that (an SD card or exFAT volume in a handheld, a player's report) stops it as it stopped tar.exe. The times of
+# a toolchain's files do not matter, so none are set.
+function Unpack-ZipNet([string]$zip, [string]$into) {
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $root = [IO.Path]::GetFullPath($into).TrimEnd('\') + '\'
+    $archive = [IO.Compression.ZipFile]::OpenRead($zip)
+    try {
+        foreach ($entry in $archive.Entries) {
+            $path = [IO.Path]::GetFullPath((Join-Path $root ($entry.FullName -replace '/', '\')))
+            if (-not $path.StartsWith($root, [StringComparison]::OrdinalIgnoreCase)) { Fail "$zip holds a file outside its folder ($($entry.FullName)); not unpacked." }
+            if ($entry.FullName.EndsWith('/') -or $entry.FullName.EndsWith('\')) {
+                New-Item -ItemType Directory -Force -Path $path | Out-Null
+                continue
+            }
+            New-Item -ItemType Directory -Force -Path (Split-Path -Parent $path) | Out-Null
+            $in = $entry.Open()
+            try {
+                $out = [IO.File]::Create($path)
+                try { $in.CopyTo($out) } finally { $out.Dispose() }
+            }
+            finally { $in.Dispose() }
+        }
+    }
+    finally { $archive.Dispose() }
+}
+
+# True when every file of the zip is in the folder with the size the zip gives it.
+function Test-Unpacked([string]$zip, [string]$into) {
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $archive = [IO.Compression.ZipFile]::OpenRead($zip)
+    try {
+        foreach ($entry in $archive.Entries) {
+            if ($entry.FullName.EndsWith('/') -or $entry.FullName.EndsWith('\')) { continue }
+            $item = Get-Item -LiteralPath (Join-Path $into ($entry.FullName -replace '/', '\')) -Force -ErrorAction SilentlyContinue
+            if (-not $item -or $item.PSIsContainer -or $item.Length -ne $entry.Length) { return $false }
+        }
+    }
+    finally { $archive.Dispose() }
+    return $true
+}
+
 function Unpack-Zip([string]$zip, [string]$into) {
-    $tar = Join-Path $env:SystemRoot 'System32\tar.exe'
+    $tar = Get-TarExe
     $dir = Split-Path -Parent $zip
     $name = Split-Path -Leaf $zip
     $relative = Get-RelativePath $dir $into
     if ((Test-Path -LiteralPath $tar) -and -not $NoTar -and $relative -and (Test-AnsiSafe $name) -and (Test-AnsiSafe $relative)) {
+        # -m: do not set the files' times. A drive that cannot take a time (a player's report: "ninja.exe: Can't restore
+        # time: Invalid argument" on an SD card) makes tar.exe end with exit code 1 after it has written every file.
         Push-Location -LiteralPath $dir
         try {
-            & $tar -xf $name -C $relative
-            if ($LASTEXITCODE -ne 0) { Fail "tar.exe could not unpack $zip (exit code $LASTEXITCODE)." }
+            & $tar -xmf $name -C $relative
+            $code = $LASTEXITCODE
         }
         finally { Pop-Location }
+        if ($code -ne 0) {
+            # The zip's checksum was checked before. If all its files are here, the exit code was about something small.
+            if (Test-Unpacked $zip $into) {
+                Say "  tar.exe ended with exit code $code, but every file of the archive is there: going on"
+            }
+            else {
+                Say "  tar.exe could not unpack it (exit code $code): trying again with .NET"
+                Get-ChildItem -LiteralPath $into -Force | Remove-Item -Recurse -Force
+                Unpack-ZipNet $zip $into
+            }
+        }
     }
     else {
-        Add-Type -AssemblyName System.IO.Compression.FileSystem
-        [IO.Compression.ZipFile]::ExtractToDirectory($zip, $into)
+        Unpack-ZipNet $zip $into
     }
 }
 
@@ -304,6 +393,7 @@ if (-not $Quiet) {
 @echo off
 rem Generated by scripts\portable.ps1. Opens a window in which only the portable tools and Windows itself are on the PATH.
 if exist "$repo\scripts\port.sh" ( set "start=$repo" ) else ( set "start=%~dp0" )
+set "start=%start:'=''%"
 powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -NoExit -Command "Set-Location -LiteralPath '%start%'; . '%~dp0env.ps1'"
 "@
     Set-Content -LiteralPath (Join-Path $Dir 'shell.cmd') -Value $shellCmd -Encoding ASCII

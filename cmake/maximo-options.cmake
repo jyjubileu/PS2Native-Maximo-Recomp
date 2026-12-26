@@ -3,7 +3,13 @@
 # the generated units (or of the copy another of these scripts already made). And EXIT GAME, the fourth line of the title's menu
 # (0x00139270): after its lines are made (0x001393D0, and 0x00139784 coming back from the difficulty), where up or down moves the
 # choice (0x001395AC, going on at 0x001395CC) and where the title leaves with that line chosen (0x00138E50).
-foreach(entry IN ITEMS "00137350:options_screen" "00132B70:frame_start" "001393D0:title_lines" "00139784:title_lines" "001395AC:title_step" "00138E50:title_exit")
+# The pause menu's five lines: PauseDisplay (0x0013FF10) and, in PauseCheck, where the state is read (0x0014025C), up or down
+# (0x00140788), "quit game?" (0x001404C0) and its answer (0x00140568), the card's screen (0x00153A30, 0x001537D0) and its end
+# (0x00140718), and the main loop after the level (0x001399B0).
+# And Interface::LoadingDisplay (0x00146510), so that a load does not wait for a new frame at every 32 KB.
+foreach(entry IN ITEMS "00137350:options_screen" "00132B70:frame_start" "001393D0:title_lines" "00139784:title_lines" "001395AC:title_step" "00138E50:title_exit" "00146510:loading_display"
+        "0013FF10:pause_lines" "0014025C:pause_choice" "00140788:pause_step" "001404C0:pause_quit" "00140568:pause_answer"
+        "00153A30:card_open" "001537D0:card_run" "00140718:card_done" "001399B0:loaded_game")
     string(REPLACE ":" ";" parts "${entry}")
     list(GET parts 0 site)
     list(GET parts 1 hook)
@@ -16,6 +22,16 @@ foreach(entry IN ITEMS "00137350:options_screen" "00132B70:frame_start" "001393D
     elseif(hook STREQUAL "title_exit")
         set(line "maximo::options::title_exit();")
         set(entered FALSE)
+    elseif(hook STREQUAL "pause_choice")
+        set(line "switch (maximo::options::pause_choice(c)) { case maximo::options::Pause::move: goto L_00140748; case maximo::options::Pause::resume: goto L_0014015C; default: break; }")
+        set(entered FALSE)
+    elseif(hook STREQUAL "pause_step")
+        set(line "if (maximo::options::pause_step(c)) goto L_001407D8;")
+        set(entered FALSE)
+    elseif(hook STREQUAL "pause_answer")
+        set(line "{ bool stay; if (maximo::options::pause_answer(c, depth, stay)) return; if (stay) goto L_00140638; }")
+    elseif(hook STREQUAL "loaded_game")
+        set(line "maximo::options::loaded_game(c);")
     else()
         set(line "if (maximo::options::${hook}(c, depth)) return;")
     endif()

@@ -30,6 +30,8 @@ extern std::uint32_t g_watch_base, g_watch_end;
 void watch_hit(std::uint32_t a, std::uint32_t v, const char *via);
 void watch_span(std::uint32_t a, std::uint32_t n, const char *via);
 void init_watch();
+// The end-of-run line: how many accesses went to an address that is not memory (each one prints only up to a limit, memory.cpp).
+void unmapped_report();
 
 template <typename T>
 inline bool watched(std::uint32_t a, std::uint32_t v) {
@@ -90,6 +92,9 @@ inline void ld128(std::uint32_t a, Reg128 &out) {
     slow_ld128(a, out);
 }
 
+#ifdef PS2_LIVE_EE
+extern const std::uint64_t *g_live_soft_epoch;
+// A library of code compiled while the game runs keeps the plain store path: its watch switch is a copy (ee_live_abi.hpp).
 inline void st8(std::uint32_t a, std::uint8_t v) {
     watched<std::uint8_t>(a, v);
     if (auto *p = fast<std::uint8_t>(a)) { *p = v; return; }
@@ -119,6 +124,79 @@ inline void st128(std::uint32_t a, const Reg128 &v) {
     if (auto *p = fast<std::uint8_t>(a)) { std::memcpy(p, &v, 16); return; }
     slow_st128(a, v);
 }
+
+// Live-window store helpers: keep the RAM/scratchpad fast path identical (returning compile-time false),
+// and report true only when a slow MMIO write (such as D_STAT triggering take_pending) advanced the soft epoch.
+inline bool st8_epoch(std::uint32_t a, std::uint8_t v) {
+    watched<std::uint8_t>(a, v);
+    if (auto *p = fast<std::uint8_t>(a)) [[likely]] { *p = v; return false; }
+    const std::uint64_t e = *g_live_soft_epoch;
+    slow_st8(a, v);
+    return *g_live_soft_epoch != e;
+}
+
+inline bool st16_epoch(std::uint32_t a, std::uint16_t v) {
+    watched<std::uint16_t>(a, v);
+    if (auto *p = fast<std::uint8_t>(a)) [[likely]] { store(p, v); return false; }
+    const std::uint64_t e = *g_live_soft_epoch;
+    slow_st16(a, v);
+    return *g_live_soft_epoch != e;
+}
+
+inline bool st32_epoch(std::uint32_t a, std::uint32_t v) {
+    watched<std::uint32_t>(a, v);
+    if (auto *p = fast<std::uint8_t>(a)) [[likely]] { store(p, v); return false; }
+    const std::uint64_t e = *g_live_soft_epoch;
+    slow_st32(a, v);
+    return *g_live_soft_epoch != e;
+}
+
+inline bool st64_epoch(std::uint32_t a, std::uint64_t v) {
+    watched<std::uint32_t>(a, static_cast<std::uint32_t>(v));
+    if (auto *p = fast<std::uint8_t>(a)) [[likely]] { store(p, v); return false; }
+    const std::uint64_t e = *g_live_soft_epoch;
+    slow_st64(a, v);
+    return *g_live_soft_epoch != e;
+}
+#else
+// A guest store is one compare and one write when it goes to main memory: g_store_ram_end is the end of main memory, or 0
+// while the write watch (PS2_WATCH) is on. Every other store (scratchpad, registers, mirrors, and every store while the
+// watch is on) takes st*_other in memory.cpp, which is the old path: the watch check, then scratchpad or main memory, then
+// slow_st*. The order of what happens is the same as before; only the test for the common case is shorter. It is an inline
+// variable so the generated code reaches it directly (an extern variable costs a load of its address on mingw).
+inline std::uint32_t g_store_ram_end = kRamSize;
+
+void st8_other(std::uint32_t a, std::uint8_t v);
+void st16_other(std::uint32_t a, std::uint16_t v);
+void st32_other(std::uint32_t a, std::uint32_t v);
+void st64_other(std::uint32_t a, std::uint64_t v);
+void st128_other(std::uint32_t a, const Reg128 &v);
+
+inline void st8(std::uint32_t a, std::uint8_t v) {
+    if (a < g_store_ram_end) [[likely]] { PS2_RAM[a] = v; return; }
+    st8_other(a, v);
+}
+
+inline void st16(std::uint32_t a, std::uint16_t v) {
+    if (a < g_store_ram_end) [[likely]] { store(PS2_RAM + a, v); return; }
+    st16_other(a, v);
+}
+
+inline void st32(std::uint32_t a, std::uint32_t v) {
+    if (a < g_store_ram_end) [[likely]] { store(PS2_RAM + a, v); return; }
+    st32_other(a, v);
+}
+
+inline void st64(std::uint32_t a, std::uint64_t v) {
+    if (a < g_store_ram_end) [[likely]] { store(PS2_RAM + a, v); return; }
+    st64_other(a, v);
+}
+
+inline void st128(std::uint32_t a, const Reg128 &v) {
+    if (a < g_store_ram_end) [[likely]] { std::memcpy(PS2_RAM + a, &v, 16); return; }
+    st128_other(a, v);
+}
+#endif
 
 inline std::uint64_t mask_below(std::uint32_t bits) { return bits >= 64 ? ~0ull : (1ull << bits) - 1; }
 
@@ -172,5 +250,31 @@ inline void sdr(const Reg128 &rt, std::uint32_t a) {
     const std::uint64_t mem = ld64(a & ~7u);
     st64(a & ~7u, (rt.d[0] << shift) | (mem & mask_below(shift)));
 }
+
+#ifdef PS2_LIVE_EE
+inline bool swl_epoch(const Reg128 &rt, std::uint32_t a) {
+    const std::uint32_t shift = (3u - (a & 3u)) * 8u;
+    const std::uint32_t mem = ld32(a & ~3u);
+    return st32_epoch(a & ~3u, (rt.w[0] >> shift) | (mem & ~static_cast<std::uint32_t>(mask_below(32 - shift))));
+}
+
+inline bool swr_epoch(const Reg128 &rt, std::uint32_t a) {
+    const std::uint32_t shift = (a & 3u) * 8u;
+    const std::uint32_t mem = ld32(a & ~3u);
+    return st32_epoch(a & ~3u, (rt.w[0] << shift) | (mem & static_cast<std::uint32_t>(mask_below(shift))));
+}
+
+inline bool sdl_epoch(const Reg128 &rt, std::uint32_t a) {
+    const std::uint32_t shift = (7u - (a & 7u)) * 8u;
+    const std::uint64_t mem = ld64(a & ~7u);
+    return st64_epoch(a & ~7u, (rt.d[0] >> shift) | (mem & ~mask_below(64 - shift)));
+}
+
+inline bool sdr_epoch(const Reg128 &rt, std::uint32_t a) {
+    const std::uint32_t shift = (a & 7u) * 8u;
+    const std::uint64_t mem = ld64(a & ~7u);
+    return st64_epoch(a & ~7u, (rt.d[0] << shift) | (mem & mask_below(shift)));
+}
+#endif
 
 }

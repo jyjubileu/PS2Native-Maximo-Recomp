@@ -53,8 +53,8 @@ constexpr std::array<Widget, 11> kWidgets{{
     {0x20c, Anchor::right, false},   // counter (lives)
     {0x21c, Anchor::right, false},   // counter (key)
     {0x22c, Anchor::left, true},     // HudFx: portrait / emblem
-    {0x250, Anchor::right, false},   // lower right element
-    {0x270, Anchor::left, false},    // lower left element
+    {0x250, Anchor::center, false},  // HudBossMeter: the boss's health, across the middle of the screen
+    {0x270, Anchor::center, false},  // HudBossMeter: Tinker's health, in the same place
     {0x290, Anchor::center, false},  // two-digit counter
     {0x2e8, Anchor::center, false},  // cursor
 }};

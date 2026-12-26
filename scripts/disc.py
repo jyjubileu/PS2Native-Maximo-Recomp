@@ -188,6 +188,61 @@ RAW_SECTOR = 2352  # a CD dumped as BIN: sync (12 bytes), header (4), [subheader
 SYNC = b'\x00' + b'\xff' * 10 + b'\x00'
 
 
+OVERLAY_HEADER = 0x40
+WINDOW = 0x4000  # the runtime's windows of rewritten code are steps of this size (recomp::kWindowUnit)
+
+
+def overlay_seed(data):
+    """The window image and the entry points of a Metrowerks overlay file ("MWo3": its address, the sizes of text, data and bss, the
+    end), or None. The image stops where the text ends: data changes while the game runs, and a changed word would refuse the code."""
+    if len(data) < OVERLAY_HEADER or data[:4] != b'MWo3':
+        return None
+    load, text, size, _, end = struct.unpack_from('<5I', data, 8)
+    total = OVERLAY_HEADER + text + size
+    if not text or (load | text | size) & 3 or load + total != end or total > len(data):
+        return None
+    base = load & ~(WINDOW - 1)
+    begin, stop = load + OVERLAY_HEADER, load + OVERLAY_HEADER + text
+    words = struct.unpack_from('<%dI' % ((text + size) // 4), data, OVERLAY_HEADER)
+    code = words[:text // 4]
+    entries = {word for word in words[text // 4:] if begin <= word < stop and not word & 3}  # tables of functions
+    starts = [0] + [at + 2 for at, word in enumerate(code) if word == 0x03E00008 or word >> 26 == 2]
+    for at in starts:  # a function follows a `jr ra` or a tail jump, its delay slot and zeros up to the next 16 bytes
+        returned = at and code[at - 2] == 0x03E00008
+        while at < len(code) and not code[at]:
+            at += 1
+        if at < len(code) and (returned or not (begin + 4 * at) & 15):
+            entries.add(begin + 4 * at)
+    return base, bytes(load - base) + data[:OVERLAY_HEADER + text], sorted(entry - base for entry in entries)
+
+
+def overlays(image, destination):
+    """Writes the code overlays of the disc as a seeds folder: overlays/<base>_<name>.bin and entries.txt."""
+    folder = os.path.join(destination, 'overlays')
+    os.makedirs(folder, exist_ok=True)
+    lines = []
+    for path, _, sector, size in image.files():
+        if size > 1 << 24 or read_at(image, sector, 0, 4) != b'MWo3':
+            continue
+        seed = overlay_seed(read_at(image, sector, 0, size))
+        if not seed:
+            warn('%s: not an overlay this knows (left out)' % path)
+            continue
+        base, code, entries = seed
+        name = '%08X_%s' % (base, ''.join(c if c.isalnum() else '_' for c in os.path.splitext(os.path.basename(path))[0]))
+        with open(os.path.join(folder, name + '.bin'), 'wb') as out:
+            out.write(code)
+        lines.append(''.join('%s:%x\n' % (name, entry) for entry in entries))
+        print('%s: %d KiB of code, %d entry points' % (name, len(code) >> 10, len(entries)))
+    with open(os.path.join(destination, 'entries.txt'), 'w', newline='\n') as out:
+        out.writelines(lines)
+    print('%d code overlays extracted to %s' % (len(lines), destination))
+
+
+RAW_SECTOR = 2352  # a CD dumped as BIN: sync (12 bytes), header (4), [subheader (8) in mode 2], 2048 bytes of data, error codes
+SYNC = b'\x00' + b'\xff' * 10 + b'\x00'
+
+
 def open_source(source):
     """The stream of the image that `source` stands for: an .iso/.bin/.img as it is, a .cue (the file its FILE line names), or the
     biggest .iso (else .bin, else .img) inside a .zip."""
@@ -244,7 +299,7 @@ def to_iso(source, target):
 def main():
     sys.stdout.reconfigure(newline='\n')
     parser = argparse.ArgumentParser(description='Read files from PS2 CD and DVD images, including both layers of a DVD9.')
-    parser.add_argument('command', choices=['info', 'list', 'extract', 'modules', 'iso'])
+    parser.add_argument('command', choices=['info', 'list', 'extract', 'modules', 'overlays', 'iso'])
     parser.add_argument('image')
     parser.add_argument('destination', nargs='?')
     parser.add_argument('patterns', nargs='*', help='paths or globs to extract, everything below --limit if omitted')
@@ -265,6 +320,10 @@ def main():
         if not args.destination:
             parser.error('modules needs a destination folder')
         modules(image, args.destination)
+    elif args.command == 'overlays':
+        if not args.destination:
+            parser.error('overlays needs a destination folder')
+        overlays(image, args.destination)
     else:
         if not args.destination:
             parser.error('extract needs a destination folder')
