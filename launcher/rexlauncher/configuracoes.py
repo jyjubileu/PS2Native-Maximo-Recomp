@@ -13,7 +13,7 @@ from . import execucao, idioma, preferencias
 _LIGA = ["on", "off"]
 # chave: (tipo, valores aceitos pelo runtime, padrão do runtime quando a linha falta)
 ESQUEMA = {
-    "aspect":          ("opcao", ["16:9", "4:3"], "4:3"),
+    "aspect":          ("opcao", ["16:9", "4:3"], "16:9"),
     "fmv_aspect":      ("opcao", ["stretch", "pillarbox", "zoom"], "pillarbox"),
     "ui_language":     ("opcao", ["pt-BR", "en", "es", "fr", "de", "it"], "pt-BR"),  # idioma do menu do jogo = o do launcher (F1IDIOMA-01)
     "menu_aspect":     ("opcao", ["stretch", "pillarbox", "art"], "stretch"),
@@ -23,7 +23,7 @@ ESQUEMA = {
     "sync":            ("opcao", ["auto", "fifo", "immediate"], "auto"),
     "language":        ("opcao", ["english", "french", "spanish", "german", "italian", "portuguese"], "english"),
     "renderer":        ("opcao", ["auto", "dx12", "vulkan", "cpu"], "auto"),
-    "scale":           ("opcao", ["1", "2", "3", "4"], "1"),
+    "scale":           ("opcao", ["1", "2", "3", "4"], "2"),
     "anisotropic":     ("opcao", ["1", "2", "4", "8", "16"], "1"),
     "anti_aliasing":   ("opcao", ["off", "fxaa", "smaa"], "off"),
     "cas":             ("flag", _LIGA, "off"),

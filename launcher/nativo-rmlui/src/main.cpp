@@ -409,7 +409,7 @@ void confirmar(const std::string& chave, bool perigo, std::function<void(bool)> 
 }
 void modal(const std::string& titulo, const std::string& corpo_rml) {
     texto("modal-titulo", titulo);
-    if (auto* c = el("modal-corpo")) c->SetInnerRML(corpo_rml);
+    if (auto* c = el("modal-corpo")) c->SetInnerRML(corpo_rml), c->SetScrollTop(0);
     classe("modal", "visivel", true);
     if (auto* f = el("modal-fechar")) f->Focus();
 }
@@ -921,6 +921,8 @@ void mover(int dir) {
         if (auto* o = g_lista.sel->GetOption(g_lista.realce)) o->ScrollIntoView(false);
         return;
     }
+    if (auto* t = el("modal-corpo"); t && dir < 2 && !g_dlg.aberto && modal_aberto() && t->GetScrollHeight() > t->GetClientHeight() + 1)
+        return t->SetScrollTop(t->GetScrollTop() + (dir == 0 ? -60.f : 60.f) * g.escala);  // setas e controle rolam o texto
     Rml::ElementList c;
     candidatos(c);
     Rml::Element* f = foco_atual();

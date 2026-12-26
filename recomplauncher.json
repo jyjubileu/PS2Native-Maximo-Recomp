@@ -38,7 +38,7 @@
       "label": "Aspect Ratio",
       "group": "Display",
       "choices": [{"label": "4:3 (original)", "set": {"aspect": "4:3"}}, {"label": "16:9 (widescreen)", "set": {"aspect": "16:9"}}],
-      "defaults": {"aspect": "4:3"}
+      "defaults": {"aspect": "16:9"}
     },
     {
       "id": "fmv_aspect",
@@ -75,7 +75,7 @@
         {"label": "3x", "set": {"scale": "3"}},
         {"label": "4x", "set": {"scale": "4"}}
       ],
-      "defaults": {"scale": "1"}
+      "defaults": {"scale": "2"}
     },
     {
       "id": "fullscreen",

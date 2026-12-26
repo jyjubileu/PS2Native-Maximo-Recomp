@@ -45,6 +45,13 @@ MaximoReX-Native.exe --prepare --game="<ISO>"     instala ou atualiza, com linha
 MaximoReX-Native.exe --play --game="<ISO>"        abre o jogo instalado e espera ele fechar
 ```
 
+## Gráficos novos: como ligar
+
+O jogo abre em 16:9 e com o dobro da resolução. A **Iluminação dinâmica** vem desligada, porque pesa mais na placa de vídeo.
+Ligue em **Gráficos**, no launcher, ou com **F1** durante o jogo. Ela traz a luz das lâmpadas, as sombras, a névoa, as partículas,
+a luz rebatida, o reflexo na água e a profundidade de campo. Cada um tem a sua barra, e 0% desliga. Se o jogo ficar lento,
+diminua primeiro a resolução interna.
+
 ## Tradução do jogo (opcional)
 
 O português é o sexto idioma do jogo e vem da tradução feita por fãs, no formato `.xdelta`. O launcher a instala. Ele não vem com nenhuma e não baixa nenhuma: pegue o arquivo no
