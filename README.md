@@ -2,7 +2,7 @@
 
 Maximo Rex is a source-only PS2Native project for auditing and rebuilding the PAL release of *Maximo vs. Army of Zin* (`SLES_517.59`, CRC `86E533E0`). It includes the Stage 4 fix for VU1 integer-register timing. The fix is shared by the VU1 interpreters and generators and applies independently of the game.
 
-Thanks to **exoteric33** and the contributors to [ps2-native-recomp](https://github.com/exoteric33/ps2-native-recomp), and to **Samir Nuri** for [ps2-web-recomp](https://github.com/snuri00/ps2-web-recomp). The source is distributed under the [MIT license](LICENSE), with [third-party notices](docs/maximo-rex/dependencies.md) retained.
+Thanks to **exoteric33** and the contributors to [ps2-native-recomp](https://github.com/exoteric33/ps2-native-recomp), and to **Samir Nuri** for [ps2-web-recomp](https://github.com/snuri00/ps2-web-recomp). The source is distributed under the [GNU GPL, version 3 or later](LICENSE), because the renderer comes from [PCSX2](https://github.com/PCSX2/pcsx2); versions up to 0.8.5 stay under the [MIT license](LICENSE-MIT.txt). See also the [third-party notices](docs/maximo-rex/dependencies.md).
 
 ## Compatibility
 

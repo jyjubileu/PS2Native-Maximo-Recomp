@@ -1,6 +1,6 @@
 # Dependencies and notices
 
-The imported PS2Native source carries the [MIT license](../../LICENSE) and attribution to Samir Nuri and exoteric33. The original [upstream revision and license](https://github.com/exoteric33/ps2-native-recomp/blob/a50471a823c64e0e2893329527820a7c4deed608/LICENSE) are pinned in the provenance record.
+The project is under the [GNU GPL, version 3 or later](../../LICENSE) since 0.9.0, because its renderer comes from PCSX2. The imported PS2Native source carried the [MIT license](../../LICENSE-MIT.txt) and attribution to Samir Nuri and exoteric33. The original [upstream revision and license](https://github.com/exoteric33/ps2-native-recomp/blob/a50471a823c64e0e2893329527820a7c4deed608/LICENSE) are pinned in the provenance record.
 
 ## Notices retained in the source
 
@@ -21,7 +21,7 @@ These are the versions used in the Windows audit or pinned by the original downl
 | Python | 3.12.10 in the audit. Python 3.11+ for the checks. | The portable installer pins 3.13.16. [Python terms](https://docs.python.org/3.12/license.html) |
 | SDL2 | 2.32.10, MinGW x86-64 on Windows | Optional for the windowed runner. [zlib license](https://github.com/libsdl-org/SDL/blob/release-2.32.10/LICENSE.txt) |
 | wgpu-native | v29.0.1.1, Windows x86-64 GNU package | Optional for headless CPU checks, needed for GPU and 4× tests. Inspect the [release terms](https://github.com/gfx-rs/wgpu-native/tree/v29.0.1.1), including Apache-2.0 and MIT. |
-| DirectX Shader Compiler | Package v1.9.2609. Local DLL reported 1.9.2609.5. | Optional Windows package. The release supplies Microsoft binary terms and LLVM notices. [Release](https://github.com/microsoft/DirectXShaderCompiler/releases/tag/v1.9.2609) |
+| DirectX Shader Compiler | Package v1.9.2609. Local DLL reported 1.9.2609.5. | Optional Windows package, not in the releases since 0.9.0. The release supplies Microsoft binary terms and LLVM notices. [Release](https://github.com/microsoft/DirectXShaderCompiler/releases/tag/v1.9.2609) |
 | Node.js | 24.22.3 in the audit | Required for the optional Wasm test execution. [Node distribution notices](https://github.com/nodejs/node/blob/v24.22.3/LICENSE) |
 | Git and shell tools | Git for Windows 2.56.1.windows.1 in the audit. Bash 4+ for the upstream shell build path. | The optional portable setup pins MinGit 2.56.0.2 and BusyBox FRP-6075. Their binaries and notices are distributed by their own projects. [Portable installer pins](../../scripts/portable.ps1) |
 

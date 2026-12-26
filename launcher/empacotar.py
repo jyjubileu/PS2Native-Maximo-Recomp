@@ -103,8 +103,9 @@ def main() -> int:
         log("fonte: git archive da tag")
         with zipfile.ZipFile(io.BytesIO(git(bancada, "archive", "--format=zip", a.tag, binario=True))) as z:
             z.extractall(fonte)
-    log("third_party (wgpu-native, SDL2, DXC)")
-    shutil.copytree((a.fonte or bancada / "repo") / "third_party", fonte / "third_party", dirs_exist_ok=True)
+    log("third_party (wgpu-native, SDL2, shaderc)")
+    # O DXC fica de fora: os termos da Microsoft não combinam com a GPL. Só o renderizador antigo o usava; sem ele, vale o FXC do Windows
+    shutil.copytree((a.fonte or bancada / "repo") / "third_party", fonte / "third_party", dirs_exist_ok=True, ignore=shutil.ignore_patterns("dxc"))
 
     log("gravações: só entries.txt (endereços); overlays/vu0/vu1 ficam de fora")
     for perfil in ("4x3", "16x9"):
@@ -185,7 +186,15 @@ def host_nativo(bancada: Path, saida: Path) -> None:
     shutil.copy2(deps / "rmlui-src/RmlUi-6.3/LICENSE.txt", lic / "RmlUi-LICENSE.txt")
     shutil.copy2(deps / "freetype-src/freetype-2.15.0/LICENSE.TXT", lic / "FreeType-LICENSE.txt")
     shutil.copy2(deps / "freetype-src/freetype-2.15.0/docs/FTL.TXT", lic / "FreeType-FTL.txt")
+    for nome in ("LICENSE", "LICENSE-MIT.txt", "NOTICE.txt"):
+        shutil.copy2(AQUI.parent / nome, lic / f"MaximoRex-{nome}")
+    shutil.copy2(saida / "runtime/fonte/pcsx2-gs/shaderc/LICENSE", lic / "Apache-2.0.txt")
     (lic / "LEIA-ME.txt").write_text(
+        "MaximoRex: GPL-3.0-or-later (MaximoRex-LICENSE e MaximoRex-NOTICE.txt). O código do jogo está em runtime\\fonte; o do launcher, em "
+        "https://github.com/jyjubileu/PS2Native-Maximo-Recomp.\n"
+        "O jogo é da Capcom e não acompanha o programa: vem do disco do próprio jogador.\n"
+        "wgpu-native (MIT ou Apache-2.0), shaderc e Ninja (Apache-2.0): Apache-2.0.txt. SDL2: zlib, o mesmo texto de SDL3-LICENSE.txt.\n"
+        "Python, CMake e llvm-mingw levam as suas licenças na própria pasta, em ferramentas.\n"
         "O MaximoReX-Native.exe usa SDL3 3.4.20 (zlib), RmlUi 6.3 (MIT) e FreeType 2.15.0 (FreeType License, FTL).\n"
         "Portions of this software are copyright (c) 2026 The FreeType Project (www.freetype.org). All rights reserved.\n"
         "As fontes Segoe UI e Georgia são lidas da pasta de fontes do Windows e não acompanham o launcher.\n", encoding="utf-8")

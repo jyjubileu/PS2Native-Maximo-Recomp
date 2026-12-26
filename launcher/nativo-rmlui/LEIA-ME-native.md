@@ -123,7 +123,7 @@ MaximoRex Plus\           distribuição (gerada por launcher\empacotar.py --hos
   SDL3.dll                 SDL 3.4 (licenças em licencas\)
   recomplauncher.json      como o RecompLauncher instala, configura e abre o jogo
   imagens\                 artes da tela inicial, que você pode trocar
-  licencas\                SDL3, RmlUi e FreeType
+  licencas\                MaximoRex (GPL-3.0-or-later), SDL3, RmlUi, FreeType e as demais
   ferramentas\             python, llvm-mingw (clang), cmake, ninja
   runtime\                 fonte da MaximoRex Plus (GPL-3.0-or-later, LICENSE e NOTICE.txt em runtime\fonte) + third_party, PNACH 16:9, entries.txt, manifesto.json
   launcher\
