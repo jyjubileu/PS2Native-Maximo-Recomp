@@ -1,4 +1,4 @@
-# Maximo ReX Launcher: ReX Native (v0.9.0-plus-teste, experimental)
+# Maximo ReX Launcher: ReX Native (v0.9.0, experimental)
 
 Launcher do Maximo ReX com o visual aprovado (kit V1 da Duda). Instala o jogo a partir da **sua** ISO PAL
 (SLES_517.59): a fonte da MaximoRex Plus (base nova do PS2Native com o renderizador do PCSX2) é compilada nesta máquina. A distribuição não contém a ISO, arquivos extraídos do disco
