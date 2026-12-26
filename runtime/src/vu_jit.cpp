@@ -11,7 +11,7 @@
 namespace ps2::vu::jit {
 
 const char *const kImportNames[kImports] = {
-    "mac", "status", "clip", "force_mac", "efu", "kick", "top", "itop", "interpret",
+    "mac", "status", "clip", "force_mac", "efu", "kick", "store", "finish", "top", "itop", "interpret",
 };
 
 namespace {
@@ -25,11 +25,12 @@ struct ImportType {
 };
 
 constexpr ImportType kImportTypes[kImports] = {
-    {1, true}, {1, true}, {1, true}, {2, false}, {4, false}, {1, false}, {0, true}, {0, true}, {2, false},
+    {1, true}, {1, true}, {1, true}, {2, false}, {4, false}, {2, false}, {2, false}, {0, false}, {0, true}, {0, true}, {2, false},
 };
 
 enum Local : std::uint32_t {
-    kR, kMem, kPend, kPendj, kEnding, kJpc, kPcw, kExit, kUclip, kTmp, kTmp2, kMacv, kStat, kSlot, kT, kSign, kExp, kBi, kBk, kBkTime, kVi0, kI32Locals = kVi0 + 16,
+    kR, kMem, kPend, kPendj, kEnding, kJpc, kPrevPend, kPrevPendj, kPrevEnding, kPrevJpc,
+    kPcw, kExit, kUclip, kTmp, kTmp2, kMacv, kStat, kSlot, kT, kSign, kExp, kBi, kBk, kBkNext, kVi0, kI32Locals = kVi0 + 16,
     kBits = kI32Locals, kUv, kV0, kV1, kV2, kV3, kV4, kV5, kShadow0
 };
 constexpr std::uint32_t kI32Count = kI32Locals - 2;
@@ -45,7 +46,7 @@ constexpr std::uint32_t kOffMac = offsetof(Vu0Regs, mac);
 constexpr std::uint32_t kOffMh = offsetof(vuops::FlagPipe, mh), kOffCh = offsetof(vuops::FlagPipe, ch), kOffMacTs = offsetof(vuops::FlagPipe, mac_ts),
                         kOffMacV = offsetof(vuops::FlagPipe, mac_v), kOffStatusV = offsetof(vuops::FlagPipe, status_v), kOffClipTs = offsetof(vuops::FlagPipe, clip_ts),
                         kOffClipV = offsetof(vuops::FlagPipe, clip_v), kOffT = offsetof(vuops::FlagPipe, t), kOffQPending = offsetof(vuops::FlagPipe, q_pending),
-                        kOffQValue = offsetof(vuops::FlagPipe, q_value), kOffQReady = offsetof(vuops::FlagPipe, q_ready);
+                        kOffQValue = offsetof(vuops::FlagPipe, q_value), kOffQReady = offsetof(vuops::FlagPipe, q_ready), kOffPReady = offsetof(vuops::FlagPipe, p_ready);
 constexpr std::uint32_t kOffStatus = offsetof(Vu0Regs, status), kOffClip = offsetof(Vu0Regs, clip), kOffTpc = offsetof(Vu0Regs, tpc);
 
 bool lane(unsigned dest, int i) { return dest & (8u >> i); }
@@ -191,7 +192,7 @@ struct Code : Out {
 };
 
 enum : std::uint8_t {
-    kOpDrop = 0x1A, kOpSelect = 0x1B, kOpEq = 0x46, kOpNe = 0x47, kOpLtS = 0x48, kOpLtU = 0x49, kOpGtS = 0x4A, kOpLeS = 0x4C, kOpGeS = 0x4E, kOpGeU = 0x4F,
+    kOpDrop = 0x1A, kOpSelect = 0x1B, kOpEq = 0x46, kOpNe = 0x47, kOpLtS = 0x48, kOpGtS = 0x4A, kOpGtU = 0x4B, kOpLeS = 0x4C, kOpGeS = 0x4E, kOpGeU = 0x4F,
     kOpAdd = 0x6A, kOpSub = 0x6B, kOpMul = 0x6C, kOpAnd = 0x71, kOpOr = 0x72, kOpXor = 0x73, kOpShl = 0x74, kOpShrU = 0x76, kOpExt16 = 0xC1, kOpBr = 0x0C,
     kOpI64Add = 0x7C, kOpI64Or = 0x84, kOpI64Shl = 0x86, kOpI64ShrU = 0x88, kOpF64Sqrt = 0x9F, kOpF64Div = 0xA3, kOpWrap = 0xA7, kOpExtendU = 0xAD,
     kOpI64FromF64 = 0xBD, kOpF64FromI64 = 0xBF,
@@ -199,7 +200,7 @@ enum : std::uint8_t {
 
 enum : std::uint32_t {
     kVSplat = 0x11, kVExtract = 0x1B, kI32x4Eq = 0x37, kI32x4LtS = 0x39, kI32x4GtS = 0x3B, kI32x4LeS = 0x3D, kI32x4GeS = 0x3F, kF32x4Lt = 0x43,
-    kF32x4Ge = 0x46, kVAnd = 0x4E, kVAndnot = 0x4F, kVOr = 0x50, kVBitselect = 0x52, kI32x4Neg = 0xA1, kI32x4Add = 0xAE, kI32x4MinS = 0xB6,
+    kF32x4Ge = 0x46, kVNot = 0x4D, kVAnd = 0x4E, kVAndnot = 0x4F, kVOr = 0x50, kVBitselect = 0x52, kI32x4Neg = 0xA1, kI32x4Add = 0xAE, kI32x4MinS = 0xB6,
     kF32x4Add = 0xE4, kF32x4Sub = 0xE5, kF32x4Mul = 0xE6, kI32x4TruncF32x4S = 0xF8, kF32x4ConvertI32x4S = 0xFA,
 };
 
@@ -378,6 +379,7 @@ private:
     Code c_;
     std::vector<std::uint32_t> pcs_;
     std::set<std::uint32_t> in_;
+    std::set<std::uint32_t> e_handoff_;
     std::map<std::uint32_t, LowerInfo> lowers_;
     std::map<std::uint32_t, bool> live_in_;
     std::map<int, std::uint32_t> shadow_;
@@ -385,8 +387,13 @@ private:
     std::map<std::uint32_t, std::uint32_t> case_of_;
     std::uint32_t cases_ = 0, case_index_ = 0;
     std::uint32_t vi_used_ = 0, vi_written_ = 0;
-    unsigned backup_regs_ = 0;
+    std::map<std::uint32_t, unsigned> vi_def_;
+    std::map<std::uint32_t, int> delay_;
     StallPlan plan_;
+    std::map<std::uint32_t, unsigned> keep_bk_;
+    std::set<std::uint32_t> set_bi_;
+    int delay_mode_ = 0;
+    unsigned delay_reg_ = 0;
     bool any_status_ = false, any_flags_ = false;
 
     std::uint32_t word(std::uint32_t at) const {
@@ -395,7 +402,12 @@ private:
         return v;
     }
 
+    bool hops_interp(std::uint32_t pc) const {
+        return e_handoff_.count(pc) != 0;
+    }
+
     std::vector<std::int64_t> successors(std::uint32_t pc) {
+        if (hops_interp(pc)) return {-1};
         std::vector<std::int64_t> s{static_cast<std::int64_t>((pc + 8u) & kMask)};
         const std::uint32_t prev = (pc - 8u) & kMask;
         if (in_.count(prev)) {
@@ -413,6 +425,7 @@ private:
     }
 
     std::vector<std::uint32_t> flow(std::uint32_t pc) {
+        if (hops_interp(pc)) return {};
         std::vector<std::uint32_t> s;
         const std::uint32_t next = (pc + 8u) & kMask;
         if (in_.count(next)) s.push_back(next);
@@ -422,6 +435,38 @@ private:
             if (pl.branch && in_.count(pl.target)) s.push_back(pl.target);
         }
         return s;
+    }
+
+    unsigned vi_def(std::uint32_t pc) {
+        const std::uint32_t w = word(pc);
+        if ((word(pc + 4) & 0x80000000u) || !lowers_[pc].supported || branch_delay_exempt(w)) return 0;
+        const unsigned dest = (w >> 21) & 15u, it = (w >> 16) & 15u, is = (w >> 11) & 15u, id = (w >> 6) & 15u;
+        if ((w >> 25) == 0x40u) {
+            const unsigned funct = w & 63u;
+            if (funct < 0x3C) return funct == 0x32 ? it : (funct == 0x30 || funct == 0x31 || funct == 0x34 || funct == 0x35) ? id : 0;
+            switch (((w >> 6) & 31u) * 4u + (funct & 3u)) {
+            case 0x34: case 0x36: return is;
+            case 0x35: case 0x37: case 0x3C: case 0x68: case 0x69: return it;
+            case 0x3E: return dest ? it : 0;
+            default: return 0;
+            }
+        }
+        switch (w >> 25) {
+        case 0x04: return dest ? it : 0;
+        case 0x08: case 0x09: return it;
+        default: return 0;
+        }
+    }
+
+    std::uint32_t branch_reads(std::uint32_t pc) {
+        if (!lowers_[pc].branch) return 0;
+        const std::uint32_t w = word(pc);
+        const unsigned it = (w >> 16) & 15u, is = (w >> 11) & 15u;
+        switch (w >> 25) {
+        case 0x2C: case 0x2D: case 0x2E: case 0x2F: return (1u << is) & ~1u;
+        case 0x28: case 0x29: return ((1u << is) | (1u << it)) & ~1u;
+        default: return 0;
+        }
     }
 
     int lower_write(std::uint32_t pc) {
@@ -504,14 +549,15 @@ private:
         c_.simd(kVBitselect);
     }
 
-    // The order key of MAX and MINI (the same as `vkey` in vu_ops.hpp): sign and magnitude, -0 equal to +0, denormals NOT flushed
-    // (Tekken 5 builds its GIF tags with `MAXi vf1, vf00, I` after a LOI of a small integer, which has to come out unchanged).
+    // The order key of MAX and MINI (the order of fp::max and of `vmax` in vu_ops.hpp): sign and magnitude, a negative number as ~magnitude, so
+    // -0 is below +0; denormals NOT flushed (Tekken 5 builds its GIF tags with `MAXi vf1, vf00, I` after a LOI of a small integer, which has
+    // to come out unchanged).
     void vorder_of(std::uint32_t local) {
         c_.get(local);
         c_.vsplatc(0x7FFFFFFFu);
         c_.simd(kVAnd);
         c_.tee(kV5);
-        c_.simd(kI32x4Neg);
+        c_.simd(kVNot);
         c_.get(kV5);
         c_.get(local);
         c_.vsplatc(0);
@@ -559,39 +605,18 @@ private:
         c_.get(kVi0 + i);
     }
 
-    void backup_active(unsigned i) {
-        c_.get(kBi);
-        c_.i32c(i);
-        c_.op(kOpEq);
-        c_.get(kT);
-        c_.get(kBkTime);
-        c_.op(kOpSub);
-        c_.i32c(kViBackupCycles);
-        c_.op(kOpLtU);
-        c_.op(kOpAnd);
-    }
-
     void branch_vi(unsigned i) {
-        if (!(backup_regs_ & (1u << i))) {
+        if (!i || !delay_mode_ || (delay_mode_ == 1 && i != delay_reg_)) {
             vi(i);
             return;
         }
         c_.get(kBk);
+        if (delay_mode_ == 1) return;
         vi(i);
-        backup_active(i);
-        c_.op(kOpSelect);
-    }
-
-    void save_vi_backup(unsigned i) {
-        c_.get(kBk);
-        vi(i);
-        backup_active(i);
-        c_.op(kOpSelect);
-        c_.set(kBk);
+        c_.get(kBi);
         c_.i32c(i);
-        c_.set(kBi);
-        c_.get(kT);
-        c_.set(kBkTime);
+        c_.op(kOpEq);
+        c_.op(kOpSelect);
     }
 
     template <typename F>
@@ -617,11 +642,49 @@ private:
         }
     }
 
+    void if_kick() {
+        c_.i32c(layout_.entry);
+        c_.load(offsetof(Entry, packet) + offsetof(Kick, cycle));
+        c_.i32c(0);
+        c_.op(kOpGtS);
+        c_.open_if();
+    }
+
+    void save_waits(std::uint32_t pc) {
+        const auto &waits = plan_.exits[pc >> 3];
+        if (waits.empty()) return;
+        std::uint32_t count = 0;
+        for (unsigned i = 0; i < kPipeQ; ++i) {
+            if (!waits[0][i]) continue;
+            c_.i32c(layout_.wait_buf);
+            c_.i32c(i);
+            c_.store8(1 + count * 2);
+            c_.i32c(layout_.wait_buf);
+            c_.i32c(waits[0][i]);
+            c_.store8(2 + count * 2);
+            ++count;
+        }
+        c_.i32c(layout_.wait_buf);
+        c_.i32c(count);
+        c_.store8(0);
+        c_.i32c(layout_.entry);
+        c_.i32c(layout_.wait_buf);
+        c_.store(offsetof(Entry, pending));
+    }
+
     template <typename F>
-    void qword(F index) {
+    void qword(F index, bool store = false) {
         c_.get(kMem);
         index();
-        c_.i32c(1023);
+        if (store) {
+            c_.tee(kTmp);
+            if_kick();
+            c_.get(kTmp);
+            c_.get(kT);
+            c_.call(kStore);
+            c_.end();
+        }
+        c_.i32c(kVu1Qwords - 1);
         c_.op(kOpAnd);
         c_.i32c(4);
         c_.op(kOpShl);
@@ -899,20 +962,62 @@ private:
         c_.store8(kOffQPending);
     }
 
-    void divide_status(std::uint32_t divisor) {
+    // Updates STATUS.I/D (bits 4/5) and sticky IS/DS (bits 10/11) for Q-unit ops,
+    // matching vu::div / vu::sqrt / vu::rsqrt in vu.hpp.
+    void write_q_status(auto emit_flag) {
         c_.get(kR);
         c_.get(kR);
         c_.load(kOffStatus);
         c_.i32c(~0x30u);
         c_.op(kOpAnd);
-        c_.i32c(0);
-        c_.i32c(0x20u);
-        c_.get(divisor);
-        c_.i32c(0x7F800000u);
-        c_.op(kOpAnd);
-        c_.op(kOpSelect);
+        emit_flag();
         c_.op(kOpOr);
         c_.store(kOffStatus);
+    }
+
+    void divide_status(std::uint32_t numerator, std::uint32_t divisor, bool check_neg) {
+        write_q_status([&] {
+            // When divisor is non-zero (exp != 0): check_neg ? (sign ? I|IS : 0) : 0.
+            if (check_neg) {
+                c_.i32c(0x410u);
+                c_.i32c(0);
+                c_.get(divisor);
+                c_.i32c(0x80000000u);
+                c_.op(kOpAnd);
+                c_.op(kOpSelect);
+            } else {
+                c_.i32c(0);
+            }
+            // When divisor is zero (exp == 0): (numerator exp != 0) ? D|DS : I|IS.
+            c_.i32c(0x820u);
+            c_.i32c(0x410u);
+            c_.get(numerator);
+            c_.i32c(0x7F800000u);
+            c_.op(kOpAnd);
+            c_.op(kOpSelect);
+            // Pick based on divisor exponent != 0.
+            c_.get(divisor);
+            c_.i32c(0x7F800000u);
+            c_.op(kOpAnd);
+            c_.op(kOpSelect);
+        });
+    }
+
+    void sqrt_status(std::uint32_t operand) {
+        write_q_status([&] {
+            // Negative non-zero operand (sign bit set and exponent != 0) sets I|IS.
+            c_.i32c(0x410u);
+            c_.i32c(0);
+            c_.get(operand);
+            c_.i32c(0x80000000u);
+            c_.op(kOpAnd);
+            c_.op(kOpSelect);
+            c_.i32c(0);
+            c_.get(operand);
+            c_.i32c(0x7F800000u);
+            c_.op(kOpAnd);
+            c_.op(kOpSelect);
+        });
     }
 
     void clip_value(const Up &u);
@@ -1262,7 +1367,7 @@ bool Translator::lower(std::uint32_t w, std::uint32_t pc) {
             });
             break;
         case 0x35:
-            qword([&] { vi(it); });
+            qword([&] { vi(it); }, true);
             c_.set(kTmp);
             lanes_store(dest, fs);
             set_vi(it, [&] {
@@ -1287,7 +1392,7 @@ bool Translator::lower(std::uint32_t w, std::uint32_t pc) {
                 c_.i32c(1);
                 c_.op(kOpSub);
             });
-            qword([&] { vi(it); });
+            qword([&] { vi(it); }, true);
             c_.set(kTmp);
             lanes_store(dest, fs);
             break;
@@ -1315,10 +1420,11 @@ bool Translator::lower(std::uint32_t w, std::uint32_t pc) {
                     c_.op(kOpSelect);
                 },
                 7);
-            divide_status(kTmp2);
+            divide_status(kTmp, kTmp2, false);
             break;
         case 0x39:
             mem_lane(ft, ftf);
+            c_.tee(kTmp);
             c_.i32c(0x7FFFFFFFu);
             c_.op(kOpAnd);
             c_.set(kTmp2);
@@ -1329,11 +1435,15 @@ bool Translator::lower(std::uint32_t w, std::uint32_t pc) {
                     from_double();
                 },
                 7);
+            sqrt_status(kTmp);
             break;
         case 0x3A:
             mem_lane(fs, fsf);
             c_.set(kTmp);
             mem_lane(ft, ftf);
+            c_.set(kTmp2);
+            divide_status(kTmp, kTmp2, true);
+            c_.get(kTmp2);
             c_.i32c(0x7FFFFFFFu);
             c_.op(kOpAnd);
             c_.set(kTmp2);
@@ -1355,9 +1465,13 @@ bool Translator::lower(std::uint32_t w, std::uint32_t pc) {
                     c_.op(kOpSelect);
                 },
                 13);
-            divide_status(kTmp2);
             break;
-        case 0x3B: flush_q(); break;
+        case 0x3B:
+            flush_q();
+            fl();
+            c_.i32c(0);
+            c_.store(kOffQReady);
+            break;
         case 0x3C: set_vi(it, [&] { mem_lane(fs, fsf); }); break;
         case 0x3D:
             if (ft) {
@@ -1378,7 +1492,7 @@ bool Translator::lower(std::uint32_t w, std::uint32_t pc) {
                 }
             break;
         case 0x3F:
-            qword([&] { vi(is); });
+            qword([&] { vi(is); }, true);
             c_.set(kTmp);
             vi(it);
             c_.set(kTmp2);
@@ -1459,6 +1573,7 @@ bool Translator::lower(std::uint32_t w, std::uint32_t pc) {
         case 0x69: set_vi(it, [&] { c_.call(kItop); }); break;
         case 0x6C:
             vi(is);
+            c_.get(kT);
             c_.call(kKick);
             break;
         case 0x70: case 0x71: case 0x72: case 0x73: case 0x74: case 0x75: case 0x76: case 0x78: case 0x79: case 0x7A: case 0x7C: case 0x7D: case 0x7E:
@@ -1467,8 +1582,19 @@ bool Translator::lower(std::uint32_t w, std::uint32_t pc) {
             c_.i32c(fs);
             c_.i32c(fsf);
             c_.call(kEfu);
+            if (const std::uint32_t plat = p_unit_latency(w, 0)) {
+                fl();
+                c_.get(kT);
+                c_.i32c(plat - 1u);
+                c_.op(kOpAdd);
+                c_.store(kOffPReady);
+            }
             break;
-        case 0x7B: break;
+        case 0x7B:
+            fl();
+            c_.i32c(0);
+            c_.store(kOffPReady);
+            break;
         default: return false;
         }
         return true;
@@ -1503,7 +1629,7 @@ bool Translator::lower(std::uint32_t w, std::uint32_t pc) {
         if (ft) lanes_copy(dest, ft);
         break;
     case 0x01:
-        qword([&] { offset(it); });
+        qword([&] { offset(it); }, true);
         c_.set(kTmp);
         lanes_store(dest, fs);
         break;
@@ -1518,7 +1644,7 @@ bool Translator::lower(std::uint32_t w, std::uint32_t pc) {
             }
         break;
     case 0x05:
-        qword([&] { offset(is); });
+        qword([&] { offset(is); }, true);
         c_.set(kTmp);
         vi(it);
         c_.set(kTmp2);
@@ -1701,32 +1827,83 @@ void Translator::fsset(std::uint32_t w) {
 }
 
 void Translator::instruction(std::uint32_t pc, std::uint32_t following) {
+    if (hops_interp(pc)) {
+        save_waits(pc);
+        leave(pc);
+        return;
+    }
     const std::uint32_t lo = word(pc), hi = word(pc + 4);
     const Up u = decode_upper(hi);
     const bool flags_live = any_status_ ? true : (any_flags_ && out_live(pc));
     const LowerInfo &li = lowers_[pc];
+
+    // Snapshot any pending transfer from `prev` before `pc` executes so a direct branch into `pc`
+    // (a split delay slot) cannot cause `pc`'s own E-bit, branch, or jump to trigger `prev`'s transfer.
+    const std::uint32_t prev = (pc - 8u) & kMask;
+    const bool has_prev = in_.count(prev) != 0;
+    const bool prev_e = has_prev && (word(prev + 4) & 0x40000000u) != 0u;
+    const bool prev_b = has_prev && lowers_[prev].branch;
+    const bool prev_j = has_prev && lowers_[prev].jump;
+    if (prev_e) {
+        c_.get(kEnding);
+        c_.set(kPrevEnding);
+        c_.i32c(0);
+        c_.set(kEnding);
+    }
+    if (prev_b) {
+        c_.get(kPend);
+        c_.set(kPrevPend);
+        c_.i32c(0);
+        c_.set(kPend);
+    }
+    if (prev_j) {
+        c_.get(kPendj);
+        c_.set(kPrevPendj);
+        c_.i32c(0);
+        c_.set(kPendj);
+        c_.get(kJpc);
+        c_.set(kPrevJpc);
+    }
 
     c_.get(kT);
     c_.i32c(1 + plan_.stall[pc >> 3]);
     c_.op(kOpAdd);
     c_.set(kT);
     if (reads_q(hi)) {
-        const QRead kind = q_read_kind(code_, kMask, pc);
+        const QRead kind = q_read_kind(code_, kMask, pcs_, entry_, pc);
         if (kind == kQNew) flush_q();
         else if (kind == kQDynamic) sync_q();
     }
     upper_pre(u, flags_live);
-    const unsigned def = vi_backup_write(lo, hi);
-    if (backup_regs_ & (1u << def)) save_vi_backup(def);
+    const unsigned def = vi_def_[pc];
+    if (const auto kb = keep_bk_.find(pc); kb != keep_bk_.end()) {
+        vi(kb->second);
+        c_.set(kBkNext);
+    }
+    const auto delay = delay_.find(pc);
+    delay_mode_ = delay == delay_.end() ? 0 : delay->second;
+    delay_reg_ = delay_mode_ == 1 ? vi_def_[(pc - 8u) & kMask] : 0;
     bool fsset_after = false;
     if (hi & 0x80000000u) {
+        // the constant as it stands in the code memory now: the key of the program does not hold it (program_key_moved)
         c_.get(kR);
-        c_.i32c(lo);
+        c_.i32c(layout_.entry);
+        c_.load(offsetof(Entry, code));
+        c_.load(pc);
         c_.store(kOffI);
     } else if (!li.supported || !lower(lo, pc)) {
         leave(pc);
     } else {
         fsset_after = (lo >> 25) == 0x15;
+    }
+    delay_mode_ = 0;
+    if (keep_bk_.count(pc)) {
+        c_.get(kBkNext);
+        c_.set(kBk);
+    }
+    if (set_bi_.count(pc)) {
+        c_.i32c(def);
+        c_.set(kBi);
     }
     upper_post(u, flags_live);
     if (fsset_after) fsset(lo);
@@ -1759,17 +1936,16 @@ void Translator::instruction(std::uint32_t pc, std::uint32_t following) {
         c_.set(kEnding);
     }
 
-    const std::uint32_t prev = (pc - 8u) & kMask;
-    if (in_.count(prev)) {
+    if (has_prev) {
         const LowerInfo &pl = lowers_[prev];
-        if (word(prev + 4) & 0x40000000u) {
-            c_.get(kEnding);
+        if (prev_e) {
+            c_.get(kPrevEnding);
             c_.open_if();
-            if (pl.branch || pl.jump) {
-                if (pl.branch) c_.i32c(pl.target & kMask);
-                else c_.get(kJpc);
+            if (prev_b || prev_j) {
+                if (prev_b) c_.i32c(pl.target & kMask);
+                else c_.get(kPrevJpc);
                 c_.i32c((pc + 8u) & kMask);
-                c_.get(pl.branch ? kPend : kPendj);
+                c_.get(prev_b ? kPrevPend : kPrevPendj);
                 c_.op(kOpSelect);
             } else {
                 c_.i32c((pc + 8u) & kMask);
@@ -1778,20 +1954,17 @@ void Translator::instruction(std::uint32_t pc, std::uint32_t following) {
             br(ret_depth());
             c_.end();
         }
-        if (pl.branch) {
-            c_.get(kPend);
+        if (prev_b && in_.count(pl.target)) {
+            c_.get(kPrevPend);
             c_.open_if();
-            c_.i32c(0);
-            c_.set(kPend);
             go(pl.target);
             c_.end();
         }
-        if (pl.jump) {
-            c_.get(kPendj);
+        if (prev_j) {
+            c_.get(kPrevPendj);
             c_.open_if();
-            c_.i32c(0);
-            c_.set(kPendj);
-            c_.get(kJpc);
+            save_waits(pc);
+            c_.get(kPrevJpc);
             c_.set(kExit);
             br(fallback_depth());
             c_.end();
@@ -1830,8 +2003,25 @@ void Translator::prologue() {
     fl();
     c_.i32c(0);
     c_.store8(kOffQPending);
-    c_.i32c(16);
+    c_.i32c(layout_.entry);
+    c_.load(offsetof(Entry, cycle));
+    c_.tee(kTmp);
+    c_.i32c(kStartCycle);
+    c_.get(kTmp);
+    c_.op(kOpSelect);
     c_.set(kT);
+    fl();
+    c_.get(kT);
+    c_.i32c(layout_.entry);
+    c_.load8(offsetof(Entry, q_wait));
+    c_.op(kOpAdd);
+    c_.store(kOffQReady);
+    fl();
+    c_.get(kT);
+    c_.i32c(layout_.entry);
+    c_.load8(offsetof(Entry, p_wait));
+    c_.op(kOpAdd);
+    c_.store(kOffPReady);
     for (unsigned i = 1; i < 16; ++i) {
         if (!(vi_used_ & (1u << i))) continue;
         c_.get(kR);
@@ -1853,23 +2043,27 @@ void Translator::prologue() {
 bool Translator::run(std::vector<std::uint8_t> &out) {
     pcs_ = reachable(code_, kMask, entry_);
     if (pcs_.empty() || branch_in_delay_slot(code_, kMask, entry_)) return false;
-    // Stalls that depend on the path taken are left to the interpreter, which counts them as they happen.
-    plan_ = stall_plan(code_, kMask, pcs_, entry_);
-    if (!plan_.ok || plan_.any_tracked) return false;
     in_.insert(pcs_.begin(), pcs_.end());
-    unsigned branch_reads = 0, backup_writes = 0;
+    std::array<std::uint8_t, 2048> in_pcs{}, handoff{};
     for (std::uint32_t pc : pcs_) {
+        in_pcs[pc >> 3] = 1;
         LowerInfo l;
         if (!(word(pc + 4) & 0x80000000u)) l = analyze_lower(word(pc), pc);
-        // A mid-program fallback cannot transfer pending VI pipeline state.
-        if (!l.supported || l.jump || branch_in_delay_slot(code_, kMask, pc)) return false;
-        branch_reads |= vi_branch_reads(word(pc), word(pc + 4));
-        backup_writes |= 1u << vi_backup_write(word(pc), word(pc + 4));
+        if (branch_in_delay_slot(code_, kMask, pc) ||
+            ((l.jump || (l.branch && in_.count(l.target & kMask))) && (word(((pc + 8u) & kMask) + 4u) & 0x40000000u)))
+            l.supported = false;
+        if (!l.supported) handoff[pc >> 3] = 1;
         any_status_ = any_status_ || l.reads_status;
         any_flags_ = any_flags_ || l.reads_flags;
         lowers_[pc] = l;
     }
-    backup_regs_ = branch_reads & backup_writes;
+    propagate_handoff(code_, kMask, pcs_, entry_, in_pcs, handoff);
+    for (std::uint32_t pc : pcs_)
+        if (handoff[pc >> 3]) e_handoff_.insert(pc);
+    if (hops_interp(entry_)) return false;
+    // Stalls that depend on the path taken are left to the interpreter, which counts them as they happen.
+    plan_ = stall_plan(code_, kMask, pcs_, entry_, nullptr, e_handoff_);
+    if (!plan_.ok || plan_.any_tracked) return false;
     for (std::uint32_t pc : pcs_) live_in_[pc] = false;
     for (bool changed = true; changed;) {
         changed = false;
@@ -1881,8 +2075,8 @@ bool Translator::run(std::vector<std::uint8_t> &out) {
                 const std::uint32_t q = (pc + 8u * k) & kMask;
                 if (in_.count(q) && (lowers_[q].reads_flags || lowers_[q].branch || lowers_[q].jump)) reader_near = true;
             }
-            const bool kills = sets_flags(word(pc + 4)) && !reader_near;
-            const bool v = lowers_[pc].reads_flags || (!kills && out);
+            const bool kills = !hops_interp(pc) && sets_flags(word(pc + 4)) && !reader_near;
+            const bool v = hops_interp(pc) || lowers_[pc].reads_flags || (!kills && out);
             if (v != live_in_[pc]) {
                 live_in_[pc] = v;
                 changed = true;
@@ -1897,6 +2091,44 @@ bool Translator::run(std::vector<std::uint8_t> &out) {
         if (l.branch && in_.count(l.target)) leaders.insert(l.target);
     }
     for (std::uint32_t pc : leaders) case_of_[pc] = cases_++;
+    std::map<std::uint32_t, std::vector<std::uint32_t>> preds;
+    for (std::uint32_t pc : pcs_) {
+        vi_def_[pc] = vi_def(pc);
+        for (std::uint32_t s : flow(pc)) preds[s].push_back(pc);
+    }
+    for (std::uint32_t pc : pcs_) {
+        const std::uint32_t reads = branch_reads(pc);
+        bool hit = false;
+        for (std::uint32_t p : preds[pc]) hit = hit || (vi_def_[p] && ((reads >> vi_def_[p]) & 1u));
+        if (!hit) continue;
+        const bool dynamic = case_of_.count(pc) != 0;
+        delay_[pc] = dynamic ? 2 : 1;
+        for (std::uint32_t p0 : preds[pc]) {
+            const unsigned reg = vi_def_[p0];
+            if (dynamic) set_bi_.insert(p0);
+            if (!reg || !((reads >> reg) & 1u)) continue;
+            auto walk = [&](auto &self, std::uint32_t u, int depth) -> void {
+                bool extended = false;
+                if (depth < 3) {
+                    for (std::uint32_t pred : preds[u]) {
+                        if (vi_def_[pred] == reg) {
+                            extended = true;
+                            self(self, pred, depth + 1);
+                        }
+                    }
+                }
+                if (extended) {
+                    for (std::uint32_t pred : preds[u]) {
+                        if (vi_def_[pred] != reg) keep_bk_[pred] = reg;
+                    }
+                } else {
+                    keep_bk_[u] = reg;
+                }
+            };
+            walk(walk, p0, 0);
+        }
+    }
+
     std::set<int> shadowed;
     for (std::uint32_t pc : pcs_)
         for (int reg : shadow_reads(word(pc + 4))) shadowed.insert(reg);
@@ -1957,6 +2189,24 @@ bool Translator::run(std::vector<std::uint8_t> &out) {
     }
     c_.byte(0x0B);
     write_back_vi();
+    store_t();
+    for (const auto &[ready_off, wait_off] : std::initializer_list<std::pair<std::uint32_t, std::uint32_t>>{
+             {kOffQReady, offsetof(Entry, q_wait)}, {kOffPReady, offsetof(Entry, p_wait)}}) {
+        c_.i32c(layout_.entry);
+        fl();
+        c_.load(ready_off);
+        c_.get(kT);
+        c_.op(kOpSub);
+        c_.i32c(0);
+        fl();
+        c_.load(ready_off);
+        c_.get(kT);
+        c_.i32c(1);
+        c_.op(kOpAdd);
+        c_.op(kOpGtU);
+        c_.op(kOpSelect);
+        c_.store8(wait_off);
+    }
     c_.get(kR);
     c_.get(kExit);
     c_.tail(kInterpret);
@@ -1964,6 +2214,9 @@ bool Translator::run(std::vector<std::uint8_t> &out) {
     c_.byte(0x0B);
     write_back_vi();
     flush_q();
+    if_kick();
+    c_.call(kFinish);
+    c_.end();
     c_.get(kR);
     c_.get(kExit);
     c_.store(kOffTpc);

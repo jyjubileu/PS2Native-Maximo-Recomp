@@ -25,6 +25,10 @@ bool open(const std::string &name, std::uint64_t size, Reader reader, Probe prob
 bool is_open();
 bool read(std::uint32_t sector, std::uint32_t count, void *out);
 bool ready(std::uint32_t sector, std::uint32_t count);
+void fast_reads();  // a file is being loaded: the EE's reads of the next 0.1 s (of the game's time) take an eighth of the drive's time
+// Sectors read since the start: the picture pace reads it once a refresh to see that the game is loading. Not part of a
+// save state.
+std::uint64_t sectors_read();
 std::optional<Entry> find(const std::string &path);  // layer 0's file system first, as cdvdman's sceCdSearchFile
 std::optional<Entry> find(const std::string &path, int layer);  // sceCdLayerSearchFile: layer 1's entry when it has one
 std::uint32_t layer1_start();

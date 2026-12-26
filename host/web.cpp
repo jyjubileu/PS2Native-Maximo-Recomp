@@ -378,7 +378,7 @@ int main(int argc, char **argv) {
         const std::string a = argv[i];
         if (a == "--arg" && i + 1 < argc) launch.args.push_back(argv[++i]);
         else if (a == "--frames" && i + 1 < argc) ps2::g_options.max_frames = std::strtoull(argv[++i], nullptr, 10);
-        else if (a == "--widescreen") ps2::g_options.widescreen = true, ps2::g_options.aspect_forced = true;
+        else if (a == "--widescreen") ps2::g_options.widescreen = true;
         else if (a == "--press" && i + 1 < argc) {
             ps2::Press press;
             if (ps2::parse_press(argv[++i], press)) ps2::g_options.presses.push_back(press);
@@ -412,6 +412,7 @@ int main(int argc, char **argv) {
         ps2::g_options.on_memcard_saved = [] { MAIN_THREAD_ASYNC_EM_ASM({ if (Module.ps2CardSaved) Module.ps2CardSaved(); }); };
     }
     ps2::set_audio_sink(push_audio);
+    ps2::read_switches();  // the switches the runtime tests as plain flags
     register_generated_code();
     register_generated_vu();
 
@@ -455,7 +456,7 @@ int main(int argc, char **argv) {
         return 1;
     }
     const std::function<void(const std::uint32_t *, std::uint32_t, std::uint32_t)> blit = [](const std::uint32_t *rgba, std::uint32_t width, std::uint32_t height) {
-        ps2web_blit(rgba, static_cast<int>(width), static_cast<int>(height), ps2::widescreen() ? 1 : 0);
+        ps2web_blit(rgba, static_cast<int>(width), static_cast<int>(height), ps2::g_options.widescreen ? 1 : 0);
     };
     const std::function<void(const std::uint32_t *, std::uint32_t, std::uint32_t)> streamed = [copy, &blit](const std::uint32_t *rgba, std::uint32_t width, std::uint32_t height) {
         if (copy) blit(rgba, width, height);

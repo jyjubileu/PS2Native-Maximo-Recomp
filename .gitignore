@@ -139,3 +139,6 @@ SLUS_[0-9]*.[0-9][0-9]
 SCES_[0-9]*.[0-9][0-9]
 SLPS_[0-9]*.[0-9][0-9]
 
+
+# compiled shaders of the PCSX2 renderer
+/gs-cache/

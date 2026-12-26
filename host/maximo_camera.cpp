@@ -89,13 +89,15 @@ void apply(std::uint32_t follow, std::uint32_t view) {
 constexpr float kNear = 1.0f, kSide = 0.5f, kGap = 0.35f;  // shortest distance; half size kept clear around the eye; gap to the wall (the game's units)
 constexpr float kBack = 0.12f, kIn = 0.3f;                  // share of the way out, and in ahead of a corner, done per frame
 constexpr int kHold = 12, kRamp = 12;                       // after a wall pushed the eye in: frames without going back out, then frames to reach full speed
-constexpr float kLevel = 0.15f;                             // share of the change of height, as an angle, followed per frame
+constexpr float kDistance = 13.0f, kElevation = 12.0f * 3.14159265358979f / 180.0f;  // the eye from the target with nothing in the way and no pitch, whatever the ground does
+constexpr float kSettle = 0.05f;                            // share of the way from the game's own angle to kElevation, per frame, when the orbit starts
+constexpr float kAimSide = 0.3f, kAimUp = 0.12f, kAimJump = 15.0f;  // share of the way to Maximo the target goes per frame; from kAimJump away it goes there at once
 constexpr float kAhead = 30.0f;                             // degrees to each side where a corner starts to bring the eye in
 constexpr float kMaxElevation = 80.0f, kDeg = 3.14159265358979f / 180.0f;
 constexpr std::uint32_t kWalls = 0x00345F70, kFindIntersect = 0x001714A0, kCameraWalls = 2;  // the BGCollision, its ray test, the mask the camera uses
 constexpr std::uint32_t kNearWall = 25328;                                  // u8: the target is near a wall, no stick turn
 constexpr std::uint32_t kEyeBefore = 240;                                   // the eye SetHeadCam (0x00179220) kept to put back when the head camera ends
-constexpr std::uint32_t kAway = 320, kPlayerPos = 384, kPlayer = 276;       // distance the game wants; pointer to the position it follows; the Player (+56 its Physics, +180 there the ground's height)
+constexpr std::uint32_t kPlayerPos = 384;                                   // pointer to the position it follows
 constexpr std::uint32_t kPush = 25184, kPushTimer = 25228, kPushOn = 25232;  // the native push out of a wall: vector, time left, u8 on
 
 struct Vec { float x, y, z; };
@@ -112,8 +114,6 @@ float g_length = 0.0f;     // distance shown
 std::uint8_t g_near_wall = 0;
 int g_hold = -kRamp;       // > 0: held; 0 down to -kRamp: speeding up
 float g_level = 0.0f;      // elevation without the pitch, radians
-float g_away = 0.0f;
-float g_rest = 0.0f;       // height of the target with Maximo on the ground
 bool g_aiming = false;     // between kTargetIn and kTargetOut
 bool g_restarted = false;  // for the trace
 bool g_running = false;     // this UpdateCameraPos is ours
@@ -156,21 +156,15 @@ float clear_share(ps2::Cpu &c, std::uint32_t depth, Vec a, Vec b) {
 
 bool ours(std::uint32_t follow) { return modern() && ps2::ld32(kCamera + kMode) == 0 && ps2::ld32(follow + kHeadcam) != 1; }
 
-// UpdateTargetPos moves the target up and down to keep both Maximo's head and his feet on the screen. With the eye close to him they do not fit,
-// and the target went up and down every few frames. The game leaves that out up to kClose away, by the distance it wants, so it gets the one
-// shown; the target then follows a jump or a fall by how far Maximo is from the target, which settles.
-constexpr float kClose = 8.0f;
-void aim_in(std::uint32_t follow) {
-    g_away = f32(follow + kAway);
-    if (showing(follow)) put(follow + kAway, std::min(g_away, g_length));
-}
-
-void aim_out(std::uint32_t follow) {
-    put(follow + kAway, g_away);
-    if (!showing(follow) || g_length > kClose) return;
-    const float off = f32(ps2::ld32(follow + kPlayerPos) + 4) + 5.0f - f32(follow + kTarget + 4), band = std::clamp(0.3f * g_length, 0.5f, 3.0f);
-    if (std::fabs(off) <= band) return;
-    put(follow + kTarget + 4, f32(follow + kTarget + 4) + (off - std::copysign(band, off)) * 0.25f);
+// The game's target trails Maximo by up to 6 units and moves up and down to keep his head and feet on the screen, so his distance and the angle
+// depended on where he ran and jumped. Here it is always the point kAimHeight above him, eased.
+constexpr std::uint32_t kTargetBefore = 80;  // the target UpdateTargetPos started from
+constexpr float kAimHeight = 5.0f;           // the game's own
+constexpr float kAimSlack = 4.0f;            // the most a long fall leaves him behind
+void aim(std::uint32_t follow) {
+    const Vec old = get(follow + kTargetBefore), way = get(ps2::ld32(follow + kPlayerPos)) + Vec{0.0f, kAimHeight, 0.0f} - old;
+    const bool far = length(way) > kAimJump;
+    put(follow + kTarget, old + (far ? way : Vec{way.x * kAimSide, way.y - std::clamp(way.y * (1.0f - kAimUp), -kAimSlack, kAimSlack), way.z * kAimSide}));
 }
 
 void orbit_in(std::uint32_t follow) {
@@ -180,7 +174,6 @@ void orbit_in(std::uint32_t follow) {
         const Vec v = g_free - get(follow + kTarget);
         g_length = length(v);
         g_level = std::asin(v.y / std::max(g_length, 1e-3f));
-        g_rest = f32(follow + kTarget + 4);
         g_hold = -kRamp;
     }
     g_orbit = true;
@@ -195,16 +188,12 @@ void orbit_out(ps2::Cpu &c, std::uint32_t depth, std::uint32_t follow) {
     if (std::fabs(rate) > kDeadZone) g_pitch_deg = std::clamp(g_pitch_deg - kDegPerFrame * rate, kMinDeg, kMaxDeg);
     g_free = get(follow + kEye);
     const Vec target = get(follow + kTarget), v = g_free - target;
-    const float full = length(v), flat = std::hypot(v.x, v.z);
-    if (full < kNear || flat < 1e-3f) {
+    const float full = kDistance, flat = std::hypot(v.x, v.z);  // the free eye only gives the direction
+    if (flat < 1e-3f) {
         g_orbit = false;
         return;
     }
-    // The free eye keeps to the ground, not to a jump: close to Maximo its angle is taken from where the target is when he stands.
-    const float ground = f32(ps2::ld32(ps2::ld32(follow + kPlayer) + 56) + 180);
-    if (g_length > kClose) g_rest += (target.y - g_rest) * kLevel;
-    else if (ground > -999.0f) g_rest += (ground + 5.0f - g_rest) * 0.05f;  // the pace of the game's own height
-    g_level += (std::asin(std::clamp((g_free.y - g_rest) / full, -1.0f, 1.0f)) - g_level) * kLevel;
+    g_level += (kElevation - g_level) * kSettle;
     const float up = std::clamp(g_level + g_pitch_deg * kDeg, -kMaxElevation * kDeg, kMaxElevation * kDeg);
     const Vec dir{v.x / flat * std::cos(up), std::sin(up), v.z / flat * std::cos(up)};
     const Vec side{-v.z / flat * kSide, 0.0f, v.x / flat * kSide}, over = Vec{-v.x / flat * std::sin(up), std::cos(up), -v.z / flat * std::sin(up)} * kSide;
@@ -224,8 +213,8 @@ void orbit_out(ps2::Cpu &c, std::uint32_t depth, std::uint32_t follow) {
     g_length = std::clamp(std::min(room, g_length + (soft - g_length) * ease), kNear, full);
     static const bool trace = [] { const char *v = std::getenv("PS2_CAMERA_LOG"); return v && v[0] == '2'; }();
     if (trace)
-        std::fprintf(stderr, "[orbit] %llu full %.3f room %.3f soft %.3f length %.3f up %.2f yaw %.2f target %.3f %.3f %.3f restart %d\n", static_cast<unsigned long long>(ps2::frames_run()),
-                     full, room, soft, g_length, up / kDeg, std::atan2(v.x, v.z) / kDeg, target.x, target.y, target.z, g_restarted ? 1 : 0);
+        std::fprintf(stderr, "[orbit] %llu full %.3f room %.3f soft %.3f length %.3f up %.2f yaw %.2f target %.3f %.3f %.3f restart %d player %.3f real %.2f\n", static_cast<unsigned long long>(ps2::frames_run()),
+                     full, room, soft, g_length, up / kDeg, std::atan2(v.x, v.z) / kDeg, target.x, target.y, target.z, g_restarted ? 1 : 0, f32(ps2::ld32(follow + kPlayerPos) + 4), length(target + dir * g_length - get(ps2::ld32(follow + kPlayerPos)) - Vec{0.0f, 5.0f, 0.0f}));
     g_shown = target + dir * g_length;
     put(follow + kEye, g_shown);
 }
@@ -374,10 +363,9 @@ void hook(ps2::Cpu &c, std::uint32_t depth, std::uint32_t site) {
         break;
     case kTargetIn:
         g_aiming = c.r[2].w[0] != 0 && ours(c.r[16].w[0]);
-        if (g_aiming) aim_in(c.r[16].w[0]);
         break;
     case kTargetOut:
-        if (g_aiming) aim_out(c.r[16].w[0]);
+        if (g_aiming) aim(c.r[16].w[0]);
         g_aiming = false;
         break;
     case kOrbitIn:

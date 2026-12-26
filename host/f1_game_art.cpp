@@ -1,8 +1,11 @@
 #include "f1_game_art.hpp"
 
 #include "ps2/disc.hpp"
+#include "../runtime/src/gs/gpu/pcsx2tex.hpp"
+#include "../runtime/src/gs/gpu/xxh3.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 #include <utility>
 
@@ -42,6 +45,31 @@ int nibble4(int x, int y, int bw) {
            ((wx & 0x18) + (wy & 2) * 2) / 4;
 }
 
+std::uint32_t premultiplied(const std::uint8_t *c) {
+    const unsigned a = std::min(255, c[3] * 2);  // 0x80 is opaque on the PS2
+    return c[0] * a / 255 | (c[1] * a / 255) << 8 | (c[2] * a / 255) << 16 | a << 24;
+}
+
+// Gives a picture that is much lighter than another its brightness and contrast: a pack can paint the gears light, and the text of
+// the menu lies on them. One that is dark already stays as it was painted.
+void match_tone(std::vector<std::uint32_t> &picture, const std::vector<std::uint32_t> &like) {
+    const auto tone = [](const std::vector<std::uint32_t> &p, int shift) {
+        double sum = 0, squares = 0;
+        for (const auto v : p) sum += v >> shift & 255, squares += double(v >> shift & 255) * (v >> shift & 255);
+        const double mean = sum / p.size();
+        return std::pair(mean, std::sqrt(std::max(0.0, squares / p.size() - mean * mean)));
+    };
+    if (tone(picture, 0).first + tone(picture, 8).first + tone(picture, 16).first <
+        1.5 * (tone(like, 0).first + tone(like, 8).first + tone(like, 16).first)) return;
+    for (int shift = 0; shift < 24; shift += 8) {
+        const auto [mean, spread] = tone(picture, shift);
+        const auto [want_mean, want_spread] = tone(like, shift);
+        const double gain = spread > 0 ? std::min(1.0, want_spread / spread) : 0;
+        for (auto &v : picture)
+            v = (v & ~(255u << shift)) | std::uint32_t(std::clamp(std::lround(((v >> shift & 255) - mean) * gain + want_mean), 0l, 255l)) << shift;
+    }
+}
+
 // A texture record: log2 of the sizes and the format, the palette 60 bytes on, the pixels 16 bytes after the palette.
 bool texture(const std::vector<std::uint8_t> &file, std::size_t at, int log_w, int log_h, bool eight_bits, Image &out) {
     const int w = 1 << log_w, h = 1 << log_h, bw = w / 64;
@@ -59,12 +87,12 @@ bool texture(const std::vector<std::uint8_t> &file, std::size_t at, int log_w, i
         if (to + step > size) return false;
         std::memcpy(memory.data() + to, file.data() + pixels + n * step, step);
     }
-    std::uint32_t colors[256] = {};
+    std::uint32_t colors[256] = {}, stored[256] = {};
     for (int i = 0; i < (eight_bits ? 256 : 16); ++i) {
         const int from = eight_bits ? (i & ~24) | (i & 8) << 1 | (i & 16) >> 1 : i;
         const std::uint8_t *c = file.data() + palette + from * 4;
-        const unsigned a = std::min(255, c[3] * 2);  // 0x80 is opaque on the PS2
-        colors[i] = c[0] * a / 255 | (c[1] * a / 255) << 8 | (c[2] * a / 255) << 16 | a << 24;
+        std::memcpy(&stored[i], c, 4);
+        colors[i] = premultiplied(c);
     }
     out.w = w, out.h = h;
     out.rgba.resize(std::size_t(w) * h);
@@ -74,7 +102,36 @@ bool texture(const std::vector<std::uint8_t> &file, std::size_t at, int log_w, i
             const int index = eight_bits ? memory[k] : memory[k / 2] >> k % 2 * 4 & 15;
             out.rgba[std::size_t(y) * w + x] = colors[index];
         }
+    // PCSX2 hashes the blocks of 256 bytes in the order they are read.
+    std::vector<std::uint8_t> blocks;
+    for (int y = 0; y < h; y += 16)
+        for (int x = 0; x < w; x += eight_bits ? 16 : 32) {
+            const auto from = memory.begin() + (eight_bits ? at8(x, y, bw) : nibble4(x, y, bw) / 2) / 256 * 256;
+            blocks.insert(blocks.end(), from, from + 256);
+        }
+    out.pixels_hash = ps2::gs::gpu::xxh3::hash(blocks.data(), blocks.size());
+    out.colors_hash = ps2::gs::gpu::xxh3::hash(stored, eight_bits ? 1024 : 64);
+    out.bits = (eight_bits ? 0x13u : 0x14u) | std::uint32_t(log_w) << 6 | std::uint32_t(log_h) << 10;
     return true;
+}
+
+// A picture of any size to w by h, each new pixel the mean of the area it covers.
+std::vector<std::uint32_t> resize(const std::vector<std::uint32_t> &from, int from_w, int from_h, int w, int h) {
+    std::vector<std::uint32_t> out(std::size_t(w) * h);
+    const double sx = double(from_w) / w, sy = double(from_h) / h;
+    for (int y = 0; y < h; ++y)
+        for (int x = 0; x < w; ++x) {
+            double sum[4] = {}, area = 0;
+            for (int v = int(y * sy); v < from_h && v < (y + 1) * sy; ++v)
+                for (int u = int(x * sx); u < from_w && u < (x + 1) * sx; ++u) {
+                    const double part = (std::min(v + 1.0, (y + 1) * sy) - std::max(double(v), y * sy)) * (std::min(u + 1.0, (x + 1) * sx) - std::max(double(u), x * sx));
+                    const std::uint32_t p = from[std::size_t(v) * from_w + u];
+                    for (int c = 0; c < 4; ++c) sum[c] += (p >> c * 8 & 255) * part;
+                    area += part;
+                }
+            for (int c = 0; c < 4 && area > 0; ++c) out[std::size_t(y) * w + x] |= std::uint32_t(std::lround(sum[c] / area)) << c * 8;
+        }
+    return out;
 }
 
 }  // namespace
@@ -98,6 +155,33 @@ bool load(Art &out, const ReadFile &read) {
         !texture(letters, 0xA5D4, 9, 8, false, art.font)) return false;
     out = std::move(art);
     return true;
+}
+
+int load_pack(Art &art, const std::string &folder) {
+    namespace tex = ps2::gs::gpu::pcsx2tex;
+    tex::Pack pack;
+    int found = 0;
+    if (!pack.load(folder)) return 0;
+    for (Image *image : {&art.gears, &art.frame, &art.font}) {
+        tex::Name name{image->pixels_hash, image->colors_hash, image->bits};
+        const std::string *path = pack.find(name);
+        if (!path) name.clut_hash = 0, path = pack.find(name);
+        if (!path) continue;
+        constexpr std::uint32_t kMost = 32u << 20;  // pixels
+        std::uint32_t w = 0, h = 0;
+        std::vector<std::uint32_t> words;
+        const bool dds = path->size() > 4 && (path->back() == 's' || path->back() == 'S');
+        if (!(dds ? tex::decode_dds_rgba(*path, kMost, w, h, words) : tex::decode_png_rgba(*path, kMost, false, w, h, words)) || !w || !h) continue;
+        for (auto &p : words) p = premultiplied(reinterpret_cast<const std::uint8_t *>(&p));
+        if (image == &art.gears) match_tone(words, art.gears.rgba);
+        image->hd.clear();
+        int k = 1;
+        while (k < 4 && image->w * k < int(w)) k *= 2;
+        image->hd.push_back(resize(words, int(w), int(h), image->w * k, image->h * k));
+        for (; k > 1; k /= 2) image->hd.insert(image->hd.begin(), resize(image->hd.front(), image->w * k, image->h * k, image->w * k / 2, image->h * k / 2));
+        ++found;
+    }
+    return found;
 }
 
 bool load(Art &out) { return load(out, read_disc); }

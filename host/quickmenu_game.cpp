@@ -4,6 +4,7 @@
 #include "f1_game_art.hpp"
 #include "f1_text.hpp"
 #include "ps2/os.hpp"
+#include "ps2/video.hpp"
 
 #ifdef _WIN32
 #ifndef NOMINMAX
@@ -16,6 +17,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <future>
 #include <map>
 #include <string_view>
 
@@ -69,6 +71,8 @@ void over(std::uint32_t &dst, std::uint32_t src) {
 struct Theme {
     f1art::Art art;
     bool ready = false;
+    bool pack_read = false, hd = false;  // hd: the texture pack is on, as for the game's own menus
+    std::future<f1art::Art> reading;
     std::map<char32_t, Glyph> letters;
     std::map<char32_t, Image> drawn;  // letters from a system font, made when first needed
 
@@ -102,6 +106,62 @@ struct Theme {
             g.accent.h = m.rows;
             letters[m.made] = g;
         }
+    }
+
+    // Reading a pack takes most of a second: it goes on behind the menu, which has the game's pictures until then.
+    void follow_pack() {
+        const bool on = ps2::tex_pack_loaded() && ps2::tex_pack_on();
+        if (on && !pack_read) {
+            pack_read = true;
+            reading = std::async(std::launch::async, [copy = art]() mutable {
+                const int found = f1art::load_pack(copy, ps2::os::env("PS2_TEX_PACK"));
+                clean_letters(copy.font);
+                std::fprintf(stderr, "[menu] F1 pictures in the texture pack: %d of 3\n", found);
+                return copy;
+            });
+        }
+        if (reading.valid() && reading.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+            auto made = reading.get();
+            art.gears.hd = std::move(made.gears.hd), art.frame.hd = std::move(made.frame.hd), art.font.hd = std::move(made.font.hd);
+        }
+        hd = on && !reading.valid();
+    }
+
+    // Painted letters are not exactly where the game's are, and a sliver of one shows beside its neighbour: in the box of a letter,
+    // a loose piece on the edge that is at most two texels deep goes.
+    static void clean_letters(Image &font) {
+        constexpr unsigned kSolid = 96;
+        for (std::size_t level = 0; level < font.hd.size(); ++level)
+            for (const auto &l : kLetters) {
+                const int k = 1 << level, w = l.cell.w * k, h = l.cell.h * k, deep = 2 * k;
+                const auto at = [&](int n) -> std::uint32_t & {
+                    return font.hd[level][std::size_t(l.cell.y * k + n / w) * font.w * k + l.cell.x * k + n % w];
+                };
+                std::vector<char> seen(std::size_t(w) * h);
+                for (int first = 0; first < w * h; ++first) {
+                    if (seen[first] || at(first) >> 24 < kSolid) continue;
+                    std::vector<int> piece{first};
+                    seen[first] = 1;
+                    int x0 = w, x1 = 0, y0 = h, y1 = 0;
+                    const auto around = [&](int n, int reach, const auto &visit) {
+                        for (int y = std::max(0, n / w - reach); y <= std::min(h - 1, n / w + reach); ++y)
+                            for (int x = std::max(0, n % w - reach); x <= std::min(w - 1, n % w + reach); ++x) visit(y * w + x);
+                    };
+                    for (std::size_t i = 0; i < piece.size(); ++i) {
+                        const int n = piece[i];
+                        x0 = std::min(x0, n % w), x1 = std::max(x1, n % w), y0 = std::min(y0, n / w), y1 = std::max(y1, n / w);
+                        around(n, 1, [&](int m) {
+                            if (!seen[m] && at(m) >> 24 >= kSolid) seen[m] = 1, piece.push_back(m);
+                        });
+                    }
+                    if (!(x1 < deep || x0 >= w - deep || y1 < deep || y0 >= h - deep)) continue;
+                    for (const int n : piece) at(n) = 0;
+                    for (const int n : piece)  // and its soft edge
+                        around(n, k, [&](int m) {
+                            if (at(m) >> 24 < kSolid) at(m) = 0;
+                        });
+                }
+            }
     }
 
     const Glyph &glyph(char32_t c) {
@@ -183,10 +243,13 @@ public:
         const double left = x_ + to.x * scale_, top = y_ + to.y * scale_, w = to.w * scale_, h = to.h * scale_;
         const int x0 = std::max(0, int(std::lround(left))), x1 = std::min(p_.width, int(std::lround(left + w)));
         const int y0 = std::max(0, int(std::lround(top))), y1 = std::min(p_.height, int(std::lround(top + h)));
+        const auto [pixels, k] = finest(from, h / part.h);
+        const int from_w = from.w * k;
+        part.x *= k, part.y *= k, part.w *= k, part.h *= k;
         for (int y = y0; y < y1; ++y) {
             const double v = std::clamp((y + .5 - top) / h * part.h - .5, 0.0, part.h - 1.0);
             const int vi = int(v), vn = std::min(vi + 1, part.h - 1);
-            const auto *a = &from.rgba[std::size_t(part.y + vi) * from.w + part.x], *b = &from.rgba[std::size_t(part.y + vn) * from.w + part.x];
+            const auto *a = &pixels[std::size_t(part.y + vi) * from_w + part.x], *b = &pixels[std::size_t(part.y + vn) * from_w + part.x];
             auto *row = &p_.rgba[std::size_t(y) * p_.width];
             for (int x = x0; x < x1; ++x) {
                 double u = (x + .5 - left) / w;
@@ -201,21 +264,23 @@ public:
 
     void gears(const Image &from, double size) {
         // The block drawn once at each quarter of a pixel: copying it is all a moving background costs.
-        static struct { int side = 0; std::vector<std::uint32_t> at[4]; } block;
+        static struct { int side = 0; bool hd = false; std::vector<std::uint32_t> at[4]; } block;
         const int side = std::max(1, int(std::lround(size * scale_)));
-        if (block.side != side) {
-            block.side = side;
+        if (block.side != side || block.hd != theme_.hd) {
+            block.side = side, block.hd = theme_.hd;
+            const auto [pixels, k] = finest(from, double(side) / from.w);
+            const int from_w = from.w * k;
             for (int q = 0; q < 4; ++q) {
                 block.at[q].resize(std::size_t(side) * side);
                 const auto place = [&](int i, int &a, int &b, unsigned &f) {
-                    const double v = (i + .5 - q / 4.0) * from.w / side + from.w;
-                    a = int(v) % from.w, b = (a + 1) % from.w, f = unsigned((v - std::floor(v)) * 256);
+                    const double v = (i + .5 - q / 4.0) * from_w / side + from_w;
+                    a = int(v) % from_w, b = (a + 1) % from_w, f = unsigned((v - std::floor(v)) * 256);
                 };
                 for (int y = 0; y < side; ++y) {
                     int va, vb, ua, ub;
                     unsigned fv, fu;
                     place(y, va, vb, fv);
-                    const auto *a = &from.rgba[std::size_t(va) * from.w], *b = &from.rgba[std::size_t(vb) * from.w];
+                    const auto *a = &pixels[std::size_t(va) * from_w], *b = &pixels[std::size_t(vb) * from_w];
                     for (int x = 0; x < side; ++x) {
                         place(x, ua, ub, fu);
                         block.at[q][std::size_t(y) * side + x] = mix(mix(a[ua], a[ub], fu), mix(b[ua], b[ub], fu), fv) | 0xFF000000u;
@@ -272,6 +337,15 @@ public:
     }
 
 private:
+    struct Pixels { const std::uint32_t *at; int k; };
+    // The texture pack's picture just finer than what is drawn (a larger one would flicker), or the game's.
+    Pixels finest(const Image &from, double pixels_per_texel) const {
+        if (!theme_.hd || from.hd.empty()) return {from.rgba.data(), 1};
+        std::size_t i = 0;
+        while (i + 1 < from.hd.size() && (1 << i) < pixels_per_texel) ++i;
+        return {from.hd[i].data(), 1 << i};
+    }
+
     Picture &p_;
     Theme &theme_;
     double scale_, x_, y_;
@@ -280,15 +354,15 @@ private:
 // The rows that are a plain yes or no, and the ones with a range.
 bool is_switch(Command c) {
     switch (c) {
-    case Command::fps: case Command::cas: case Command::ao_temporal: case Command::dyn_light: case Command::bloom:
-    case Command::color_grade: case Command::invert: case Command::mouse_invert: case Command::rumble: case Command::game_vibration: return true;
+    case Command::fps: case Command::cas: case Command::ao_temporal: case Command::dyn_light:
+    case Command::invert: case Command::mouse_invert: case Command::rumble: case Command::game_vibration: return true;
     default: return false;
     }
 }
 double level(const Row &row) {  // 0 to 1, or -1: no bar (the same limits as menu_command in host/window.cpp)
     int low = 0, high = 100;
     switch (row.command) {
-    case Command::cas_strength: case Command::ao_intensity: case Command::game_music: case Command::game_effects: break;
+    case Command::cas_strength: case Command::bloom_strength: case Command::color_grade_strength: case Command::fog: case Command::particles: case Command::effect_light: case Command::depth_of_field: case Command::bounce_light: case Command::water_reflection: case Command::ao_intensity: case Command::game_music: case Command::game_effects: break;
     case Command::ao_radius: low = 25, high = 400; break;
     case Command::deadzone: high = 40; break;
     case Command::sensitivity: low = 50, high = 150; break;
@@ -305,6 +379,7 @@ bool Menu::draw_game(int width, int height, Picture &out, bool wide_canvas) {
     if (scale < .4) return false;
     static Theme theme;
     if (!theme.ready) return false;
+    theme.follow_pack();
     const double page_x = (width - 1440 * scale) / 2, page_y = (height - 1080 * scale) / 2;
     const int ox = wide_canvas ? 0 : int(page_x), oy = wide_canvas ? 0 : int(page_y);
     const auto hit = [&](Box b) -> Rect {

@@ -15,8 +15,11 @@
 #include <emscripten.h>
 #include <emscripten/threading.h>
 #elif defined(__linux__)
+#include <cerrno>
+#include <csignal>
 #include <ctime>
 #include <linux/futex.h>
+#include <sys/mman.h>
 #include <sys/syscall.h>
 #include <unistd.h>
 #elif defined(_WIN32)
@@ -82,6 +85,7 @@ struct Timeline {
     double frames = 0, frame_ms = 0, to_finish_ms = 0, to_finish_wait = 0, after_finish_ms = 0, after_finish_wait = 0, to_draw_ms = 0, to_draw_wait = 0, finish_frames = 0, draw_frames = 0, in_flight = 0;
     double cpu_start = 0;
     std::uint64_t period_start = 0, seen_ns[2][kWaitKinds] = {}, seen_n[2][kWaitKinds] = {}, seen_window = 0;
+    std::uint64_t seen_pictures = 0, seen_refreshes = 0, seen_copies = 0;  // the game's picture counts (kernel pace counters) at the period start
 } g_tl;
 
 #if defined(__linux__) && !defined(__EMSCRIPTEN__)
@@ -150,6 +154,12 @@ bool vu_active() { return g_vu.active(); }
 void post(Type type, std::uint32_t arg0, std::uint32_t arg1, const void *data, std::uint32_t bytes) { outbox().post(type, arg0, arg1, data, bytes); }
 
 void Ring::start(std::size_t capacity) {
+    if (this == &g_vu && !g_render.active()) {   // every program starts the drawing thread's queue first; a test must too
+        // Without it each thread draws what it reads: two threads in one GS, and the SIGNAL, FINISH and LABEL of PATH2 are carried out
+        // twice, by the emulation thread and again, later and at the same time as others, by the vector-unit thread.
+        std::fprintf(stderr, "[queue] the vector-unit thread needs the drawing thread's queue: start that one first\n");
+        std::abort();
+    }
     while (capacity & (capacity - 1)) capacity &= capacity - 1;   // a power of two (8 MiB for the drawing thread, 32 MiB for the vector-unit thread), so a position is a mask away
     buffer_ = std::make_unique<std::uint8_t[]>(capacity);
     capacity_ = capacity;
@@ -332,6 +342,10 @@ void Ring::flush() {
     if (write_ != published_ || wake_owed_) publish();
 }
 
+void Ring::show() {
+    if (write_ != published_ || wake_owed_) publish(true);
+}
+
 void Ring::wake_producer() {
     if (producer_waiting_.exchange(0)) {
         freed_.fetch_add(1);
@@ -474,7 +488,7 @@ void note_window_busy(std::uint64_t ns) {
     if (wait_stats()) g_window_busy_ns.fetch_add(ns, std::memory_order_relaxed);
 }
 
-void stats_vblank(std::uint32_t frame, std::uint32_t presents_in_flight) {
+void stats_vblank(std::uint32_t frame, std::uint32_t presents_in_flight, std::uint64_t pictures, std::uint64_t refreshes, std::uint64_t copies) {
     if (!wait_stats() || g_role != Role::Emulation) return;
     Timeline &t = g_tl;
     const std::uint64_t now = now_ns(), w_now = emu_wait_total();
@@ -503,6 +517,9 @@ void stats_vblank(std::uint32_t frame, std::uint32_t presents_in_flight) {
     if (!t.period_start) {
         t.period_start = now;
         t.cpu_start = hitch::thread_cpu_ms();
+        t.seen_pictures = pictures;
+        t.seen_refreshes = refreshes;
+        t.seen_copies = copies;
         return;
     }
     if (now - t.period_start < 1000000000ull) return;
@@ -521,10 +538,22 @@ void stats_vblank(std::uint32_t frame, std::uint32_t presents_in_flight) {
     t.seen_window = window;
     double emu_total = 0, vu_total = 0;
     for (int k = 0; k < kWaitKinds; ++k) emu_total += per[0][k], vu_total += per[1][k];
+    // The game's own picture rate this second: refreshes in which the shown buffer changed. Fewer pictures than refreshes while the frame
+    // rate holds means the game itself drops pictures; a low frame rate means the PC falls behind. A game that copies every picture into
+    // one shown buffer never changes it: then the refreshes in which it drew into the shown buffer, marked "(copied)".
+    // No count when neither happened this second and the shown buffer never changed in the whole run.
+    char game[96];
+    const unsigned long long flips = pictures - t.seen_pictures, copied = copies - t.seen_copies, seconds_refreshes = refreshes - t.seen_refreshes;
+    if (flips || (pictures && !copied)) std::snprintf(game, sizeof game, "game pictures %llu of %llu refreshes", flips, seconds_refreshes);
+    else if (copied) std::snprintf(game, sizeof game, "game pictures %llu of %llu refreshes (copied)", copied, seconds_refreshes);
+    else std::snprintf(game, sizeof game, "game pictures unknown (one shown buffer)");
+    t.seen_pictures = pictures;
+    t.seen_refreshes = refreshes;
+    t.seen_copies = copies;
     std::fprintf(stderr,
-        "[wait-stats] f%u %.1f frames/s, %.2f ms/frame; emulation thread waits %.2f ms/frame (present %.2f in %.2f waits, download %.2f in %.2f, vu-fence+other %.2f in %.2f, state %.2f, ring-full %.2f); "
+        "[wait-stats] f%u %.1f frames/s, %s, %.2f ms/frame; emulation thread waits %.2f ms/frame (present %.2f in %.2f waits, download %.2f in %.2f, vu-fence+other %.2f in %.2f, state %.2f, ring-full %.2f); "
         "vu thread ring-full wait %.2f ms/frame; window thread busy %.0f %%; pictures in flight at frame end %.2f\n",
-        frame, f / seconds, t.frame_ms / f, emu_total, per[0][1], count[0][1], per[0][2], count[0][2], per[0][0], count[0][0], per[0][3], per[0][4], per[1][4], window_busy, t.in_flight / f);
+        frame, f / seconds, game, t.frame_ms / f, emu_total, per[0][1], count[0][1], per[0][2], count[0][2], per[0][0], count[0][0], per[0][3], per[0][4], per[1][4], window_busy, t.in_flight / f);
     (void)vu_total;
     const double cpu = hitch::thread_cpu_ms() - t.cpu_start;   // what the emulation thread really computed (its own CPU clock)
     const double cpu_f = cpu / f, unexplained = t.frame_ms / f - cpu_f - emu_total;
@@ -541,14 +570,55 @@ void stats_vblank(std::uint32_t frame, std::uint32_t presents_in_flight) {
 
 // Page guards for the depth round trip: memory the game must not see before the drawing thread has caught up
 // is made inaccessible, and the first touch of it, by any thread and any code, lands in the handler, which makes it right and lets
-// the access go on. Windows only for now (a vectored handler runs before the crash filter of host/crash.cpp); elsewhere guard()
-// says no and the caller takes the waiting path.
+// the access go on. On Windows a vectored handler (it runs before the crash filter of host/crash.cpp); on Linux mprotect and a
+// SIGSEGV handler, installed on the first guard and chained to the action that was there before (host/crash.cpp's report), so a
+// fault that is not a guard stop still ends the way it would have. Elsewhere guard() says no and the caller takes the waiting path.
+//
+// The Linux handler waits for the drawing thread and may allocate, which a signal handler may not do in general. It is fine here
+// because of where a guard stop can happen: only a plain load or store (recompiled code, the interpreter, memcpy of a DMA, a save
+// state) on the EE's main memory, which nothing in the C library or the drivers touches. So the faulting thread never holds a lock
+// of malloc's or one the drawing thread needs (the trip's own g_mutex is never held across a wait, see gs.cpp). System calls
+// that read or write guarded memory get EFAULT instead of a fault. The runtime's disc and file reads go through buffers, not
+// straight into the EE's main memory; only the debug dump PS2_DUMP writes it with fwrite and would come out short while a trip is
+// armed, as it would on Windows, where such calls fail the same way.
 namespace {
 bool (*g_guard_handler)(std::uintptr_t) = nullptr;
 #if defined(_WIN32) && !defined(__EMSCRIPTEN__)
 LONG CALLBACK guard_fault(EXCEPTION_POINTERS *e) {
     if (e->ExceptionRecord->ExceptionCode != EXCEPTION_ACCESS_VIOLATION || e->ExceptionRecord->NumberParameters < 2 || !g_guard_handler) return EXCEPTION_CONTINUE_SEARCH;
     return g_guard_handler(static_cast<std::uintptr_t>(e->ExceptionRecord->ExceptionInformation[1])) ? EXCEPTION_CONTINUE_EXECUTION : EXCEPTION_CONTINUE_SEARCH;
+}
+#elif defined(__linux__) && !defined(__EMSCRIPTEN__)
+struct sigaction g_previous{};  // SIGSEGV's action before ours: where every fault that is not a guard stop goes
+
+void guard_fault(int sig, siginfo_t *info, void *context) {
+    const int saved = errno;  // the interrupted code's errno must survive the handler's system calls
+    // a guarded page gives SEGV_ACCERR; anything else (no mapping, a fault the kernel sent without an address) is not ours
+    if (info && info->si_code == SEGV_ACCERR && g_guard_handler && g_guard_handler(reinterpret_cast<std::uintptr_t>(info->si_addr))) {
+        errno = saved;
+        return;  // the page is readable and writable again: the access runs again and goes on
+    }
+    errno = saved;
+    if (g_previous.sa_flags & SA_SIGINFO) {
+        if (g_previous.sa_sigaction) return g_previous.sa_sigaction(sig, info, context);
+    } else if (g_previous.sa_handler != SIG_DFL && g_previous.sa_handler != SIG_IGN) {
+        return g_previous.sa_handler(sig);
+    }
+    // No handler before ours: put the old action back and return, so the access faults again and the system ends the run
+    // (a fault the kernel raises cannot be ignored, so SIG_IGN ends it as well).
+    sigaction(SIGSEGV, &g_previous, nullptr);
+}
+
+bool install_guard_handler() {
+    struct sigaction action{};
+    action.sa_sigaction = guard_fault;
+    // SA_ONSTACK like host/crash.cpp's: a stack overflow must still reach its report (the alternate stacks it gives every named
+    // thread are 256 KiB, plenty for a guard stop)
+    action.sa_flags = SA_SIGINFO | SA_ONSTACK;
+    sigemptyset(&action.sa_mask);
+    // the old action first, so a fault in another thread that comes right after ours is in place finds it already
+    if (sigaction(SIGSEGV, nullptr, &g_previous) != 0) return false;
+    return sigaction(SIGSEGV, &action, nullptr) == 0;
 }
 #endif
 }
@@ -560,6 +630,11 @@ bool guard(void *at, std::size_t bytes, bool on) {
     if (!installed) return false;
     DWORD old = 0;
     return VirtualProtect(at, bytes, on ? PAGE_NOACCESS : PAGE_READWRITE, &old) != 0;
+#elif defined(__linux__) && !defined(__EMSCRIPTEN__)
+    if (on && !g_guard_handler) return false;
+    static const bool installed = install_guard_handler();  // on the first guard, so it comes after host/crash.cpp's and chains to it
+    if (!installed) return false;
+    return mprotect(at, bytes, on ? PROT_NONE : PROT_READ | PROT_WRITE) == 0;
 #else
     (void)at, (void)bytes, (void)on;
     return false;
@@ -568,7 +643,17 @@ bool guard(void *at, std::size_t bytes, bool on) {
 
 void on_guard_fault(bool (*handler)(std::uintptr_t address)) { g_guard_handler = handler; }
 
-std::size_t guard_page() { return 4096; }
+std::size_t guard_page() {
+#if defined(__linux__) && !defined(__EMSCRIPTEN__)
+    static const std::size_t page = [] {
+        const long size = sysconf(_SC_PAGESIZE);
+        return size > 0 ? static_cast<std::size_t>(size) : std::size_t{4096};
+    }();
+    return page;
+#else
+    return 4096;
+#endif
+}
 
 }
 

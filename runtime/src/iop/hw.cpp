@@ -4,7 +4,9 @@
 #include "kernel.hpp"
 #include "sio2.hpp"
 #include "spu2.hpp"
+#include "usb.hpp"
 
+#include "ps2/snapshot.hpp"
 #include "ps2/state.hpp"
 
 #include <cstdio>
@@ -108,7 +110,6 @@ struct Dma {
     std::uint32_t madr, bcr, chcr, tadr;
 };
 Dma g_dma[14];
-std::uint32_t g_ohci[0x18];
 
 int dma_channel(std::uint32_t a, std::uint32_t &reg) {
     if (a >= 0x1F801080u && a < 0x1F8010F0u) {
@@ -123,7 +124,7 @@ int dma_channel(std::uint32_t a, std::uint32_t &reg) {
 }
 
 void report(const char *what, std::uint32_t a, std::uint32_t v) {
-    if (g_reported.insert(a).second)
+    if (!snapshot::speculating() && g_reported.insert(a).second)
         std::fprintf(stderr, "[iop-io] %s 0x%08X = 0x%X (pc 0x%08X)\n", what, a, v, g_cpu.pc);
 }
 
@@ -149,6 +150,7 @@ void reset() {
     kernel::register_job(kernel::kJobDmaDone, [](const kernel::Job &j) { dma_done(j.a); });
     g_istat = g_imask = g_dicr = g_dicr2 = 0;
     g_ictrl = 1;
+    for (RecentRead &r : g_recent_reads) r = RecentRead{};
     g_regs.clear();
     std::memset(g_dma, 0, sizeof g_dma);
     std::memset(g_scratchpad, 0, sizeof g_scratchpad);
@@ -161,14 +163,14 @@ void reset() {
     }
     spu2::reset();
     sio2::reset();
-    std::memset(g_ohci, 0, sizeof g_ohci);
+    usb::reset();
 }
 
 void soft_reset() {
     g_istat = g_imask = g_dicr = g_dicr2 = 0;
     g_ictrl = 1;
     std::memset(g_dma, 0, sizeof g_dma);
-    std::memset(g_ohci, 0, sizeof g_ohci);
+    usb::soft_reset();
     spu2::restart_ticks();
 }
 
@@ -225,8 +227,12 @@ void dma_done(unsigned ch) {
     // a transfer the driver stopped by clearing the start bit never completes (follows upstream 8cb3a92)
     if (!(g_dma[ch].chcr & 0x01000000u)) return;
     g_dma[ch].chcr &= ~0x01000000u;
-    if (ch < 7) g_dicr |= 1u << (24 + ch);
-    else g_dicr2 |= 1u << (24 + ch - 7);
+    // The end is only noted when the channel's interrupt is on, else an old end would fire when it is switched on later. The SIF channels (9
+    // and 10) always note it: their tag interrupts cannot be masked (PCSX2 IopHw.cpp, psxDmaInterrupt and psxDmaInterrupt2).
+    const unsigned bit = ch < 7 ? ch : ch - 7;
+    std::uint32_t &control = ch < 7 ? g_dicr : g_dicr2;
+    if (!(control & (1u << (16 + bit))) && ch != 9 && ch != 10) return;
+    control |= 1u << (24 + bit);
     g_istat |= 8u;
 }
 
@@ -234,45 +240,39 @@ void dma_progress(unsigned ch, std::uint32_t madr) {
     if (ch < 14 && (g_dma[ch].chcr & 0x01000000u)) g_dma[ch].madr = madr;
 }
 
-std::uint32_t ohci_read(std::uint32_t a) {
-    const std::uint32_t reg = (a - 0x1F801600u) >> 2;
-    switch (reg) {
-    case 0x00: return 0x110u;
-    case 0x02: return g_ohci[reg] & ~1u;
-    case 0x0E: return static_cast<std::uint32_t>(kernel::now() / 36864u) & 0xFFFFu;
-    case 0x12: return 0x00000202u;
-    default: return reg < 0x18 ? g_ohci[reg] : 0u;
-    }
-}
-
-void ohci_write(std::uint32_t a, std::uint32_t v) {
-    const std::uint32_t reg = (a - 0x1F801600u) >> 2;
-    if (reg >= 0x18) return;
-    if (reg == 0x03) g_ohci[reg] &= ~v;
-    else if (reg == 0x05) g_ohci[0x04] &= ~v;
-    else if (reg == 0x04) g_ohci[reg] |= v;
-    else g_ohci[reg] = v;
-}
+std::uint32_t ohci_read(std::uint32_t a) { return usb::read(a); }
+void ohci_write(std::uint32_t a, std::uint32_t v) { usb::write(a, v); }
 
 // The i.LINK (IEEE 1394) link chip at 0x1F808400, as it answers with no cable plugged in. Register names and bits from ps2sdk's
 // iLinkman (iop/iLink/iLinkman/src/include/iLink_internal.h, iLink_internal.c, iLink_PHY.c; AFL-2.0). A driver switches the link
-// on by writing LPSEn (bit 1) to ctrl2 (+0x10) and then waits for SOK (bit 3, "the clock is stable"); it resets the transmitter and
-// receiver through ctrl0 (+0x08) bits 24 and 25 and waits for them to clear; it reads a PHY register by writing its number and
-// RdPhy (bit 31) to PHYAccess (+0x14), waits for PhyRRx (bit 30) in intr0 (+0x20) and takes the byte from PHYAccess bits 0 to 7.
-// The interrupt registers intr0/1/2 (+0x20/+0x28/+0x30) clear the bits written as 1. Every other register keeps what was written.
-// Unreal Tournament's PSX2ILI module waited for SOK for ever when it started, so the game stayed on its first picture (public issue 91).
+// on by writing LPSEn (bit 1) to ctrl2 (+0x10) and then waits for SOK (bit 3, "the clock is stable") and NodeID (+0x00) iDValid
+// (bit 0, local bus 0x3FF, node 0); it resets the transmitter and receiver through ctrl0 (+0x08) bits 24 and 25 and waits for
+// them to clear; it reads a PHY register by writing its number and RdPhy (bit 31) to PHYAccess (+0x14), waits for PhyRRx (bit 30)
+// in intr0 (+0x20) -- either by polling or via IOP IRQ 24 when enabled in intr0Mask (+0x24) -- and takes the byte from PHYAccess
+// bits 0 to 7. The interrupt registers intr0/1/2 (+0x20/+0x28/+0x30) clear the bits written as 1. Every other register keeps what
+// was written. Unreal Tournament's PSX2ILI/ILINK waited for SOK, IRQ 24 on PHY reads, and NodeID iDValid (issue 91).
 constexpr std::uint32_t kIlink = 0x1F808400u, kIlinkEnd = 0x1F808600u;
-constexpr std::uint32_t kIlinkCtrl0 = kIlink + 0x08u, kIlinkCtrl2 = kIlink + 0x10u, kIlinkPhy = kIlink + 0x14u, kIlinkIntr0 = kIlink + 0x20u;
-constexpr std::uint32_t kCtrl0Resets = 0x03000000u, kCtrl2LpsEn = 0x2u, kCtrl2Sok = 0x8u, kPhyRead = 0x80000000u, kPhyWrite = 0x40000000u,
-                        kIntr0PhyRRx = 0x40000000u;
+constexpr std::uint32_t kIlinkNodeId = kIlink + 0x00u, kIlinkCtrl0 = kIlink + 0x08u, kIlinkCtrl2 = kIlink + 0x10u, kIlinkPhy = kIlink + 0x14u,
+                        kIlinkIntr0 = kIlink + 0x20u, kIlinkIntr0Mask = kIlink + 0x24u, kIlinkIntr1 = kIlink + 0x28u,
+                        kIlinkIntr1Mask = kIlink + 0x2Cu, kIlinkIntr2 = kIlink + 0x30u, kIlinkIntr2Mask = kIlink + 0x34u;
+constexpr std::uint32_t kNodeIdValid = 0x1u, kNodeIdLocalBus = 0xFFC00000u, kCtrl0Resets = 0x03000000u, kCtrl2LpsEn = 0x2u, kCtrl2Sok = 0x8u,
+                        kPhyRead = 0x80000000u, kPhyWrite = 0x40000000u, kIntr0PhyRRx = 0x40000000u;
+constexpr unsigned kIlinkIrq = 24u;
 
 std::uint32_t ilink_reg(std::uint32_t a) {
     const auto it = g_regs.find(a);
     return it == g_regs.end() ? 0u : it->second;
 }
 
+void ilink_check_irq() {
+    if ((ilink_reg(kIlinkIntr0) & ilink_reg(kIlinkIntr0Mask)) || (ilink_reg(kIlinkIntr1) & ilink_reg(kIlinkIntr1Mask)) ||
+        (ilink_reg(kIlinkIntr2) & ilink_reg(kIlinkIntr2Mask)))
+        raise_interrupt(kIlinkIrq);
+}
+
 std::uint32_t ilink_read(std::uint32_t a) {
     const std::uint32_t v = ilink_reg(a);
+    if (a == kIlinkNodeId) return (ilink_reg(kIlinkCtrl2) & kCtrl2LpsEn) ? ((v ? v : kNodeIdLocalBus) | kNodeIdValid) : v;
     if (a == kIlinkCtrl0) return v & ~kCtrl0Resets;
     if (a == kIlinkCtrl2) return (v & kCtrl2LpsEn) ? (v | kCtrl2Sok) : v;
     if (a == kIlinkPhy) return v & ~(kPhyRead | kPhyWrite);
@@ -280,13 +280,14 @@ std::uint32_t ilink_read(std::uint32_t a) {
 }
 
 void ilink_write(std::uint32_t a, std::uint32_t v) {
-    if (a == kIlinkIntr0 || a == kIlink + 0x28u || a == kIlink + 0x30u) {
+    if (a == kIlinkIntr0 || a == kIlinkIntr1 || a == kIlinkIntr2) {
         g_regs[a] = ilink_reg(a) & ~v;
         return;
     }
     if (a == kIlinkPhy && (v & kPhyRead)) {
         g_regs[a] = ((v >> 24) & 0xFu) << 8;  // the register number comes back in bits 8 to 11, its value (0: nothing attached) in 0 to 7
         g_regs[kIlinkIntr0] = ilink_reg(kIlinkIntr0) | kIntr0PhyRRx;
+        ilink_check_irq();
         return;
     }
     if (a == kIlinkPhy) {
@@ -294,9 +295,32 @@ void ilink_write(std::uint32_t a, std::uint32_t v) {
         return;
     }
     g_regs[a] = v;
+    if (a == kIlinkIntr0Mask || a == kIlinkIntr1Mask || a == kIlinkIntr2Mask) ilink_check_irq();
+}
+
+RecentRead g_recent_reads[4];
+
+namespace {
+std::uint32_t read_register(std::uint32_t a, unsigned size);
 }
 
 std::uint32_t read(std::uint32_t a, unsigned size) {
+    const std::uint32_t v = read_register(a, size);
+    RecentRead *slot = g_recent_reads;
+    for (RecentRead &r : g_recent_reads) {
+        if (r.address == a && r.pc == g_cpu.pc) { slot = &r; break; }
+        if (r.at < slot->at) slot = &r;
+    }
+    if (slot->address != a || slot->pc != g_cpu.pc) *slot = RecentRead{a, g_cpu.pc};
+    slot->value = v;
+    slot->at = kernel::now();
+    ++slot->count;
+    return v;
+}
+
+namespace {
+
+std::uint32_t read_register(std::uint32_t a, unsigned size) {
     if (a >= 0x1F900000u && a < 0x1F900800u) return spu2::read(a, size);
     if (a >= 0x1F801600u && a < 0x1F801660u) return ohci_read(a);
     if (a >= 0x1F808200u && a < 0x1F808280u) return sio2::read(a);
@@ -320,7 +344,7 @@ std::uint32_t read(std::uint32_t a, unsigned size) {
         const Dma &d = g_dma[ch];
         static const bool trace_regs = std::getenv("PS2_TRACE_DMA_REGS") != nullptr;  // porting work: reads of the sound DMA channels' registers
         static std::uint32_t last_madr = 0, last_bcr = 0;
-        if (trace_regs && (ch == 4 || ch == 7) && (d.madr != last_madr || d.bcr != last_bcr)) {  // only when the value changed since the last read
+        if (trace_regs && !snapshot::speculating() && (ch == 4 || ch == 7) && (d.madr != last_madr || d.bcr != last_bcr)) {  // only when the value changed since the last read
             last_madr = d.madr;
             last_bcr = d.bcr;
             std::fprintf(stderr, "[dma-reg] %.5f s ch %d reg %u read at pc 0x%08X ra 0x%08X: madr %08X bcr %08X chcr %08X\n", static_cast<double>(kernel::now()) / 36864000.0, ch, reg,
@@ -335,6 +359,8 @@ std::uint32_t read(std::uint32_t a, unsigned size) {
     const std::uint32_t v = it == g_regs.end() ? 0 : it->second;
     report("read", a, v);
     return v;
+}
+
 }
 
 void write(std::uint32_t a, std::uint32_t v, unsigned size) {
@@ -399,8 +425,9 @@ void state(ps2::state::Stream &s) {
     s.pod(g_dicr2);
     s.map(g_regs);
     s.pod(g_dma);
-    s.pod(g_ohci);
+    usb::state(s);
     s.pod(g_scratchpad);
+    if (s.transient()) s.pod(g_recent_reads);
 }
 
 }

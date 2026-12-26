@@ -22,6 +22,7 @@ struct Press {
     std::uint32_t frames;
     std::uint16_t buttons;
     std::uint8_t stick = 0;
+    std::uint8_t pad = 0;  // 0-3: the host pad the press is for (--press p2:...); pad 0 without the prefix
 };
 
 struct Patch {
@@ -46,9 +47,11 @@ struct Options {
     bool aspect_forced = false;  // --aspect or --widescreen was given: the menu and rex-settings.ini leave the shape alone
     bool widescreen = false;  // only where the run starts (--aspect, --widescreen); afterwards ps2::widescreen() says what the shape is
     std::vector<std::pair<std::uint64_t, bool>> aspect_at;  // --aspect-at frame:shape (true = 16:9): request_widescreen at that frame
+    bool widescreen_built = false;  // the 16:9 picture is compiled into the game: the shape stays as it is
     unsigned language = 0;  // --language: the console's language the game reads (1 English ... 7 Portuguese); 0 leaves PS2_LANGUAGE in charge
     bool rate_forced = false;
     std::uint64_t max_frames = 0;
+    int run_ahead = 0;  // 0 (off), 1 or 2 predicted frames
     std::string misses_path;
     std::string disc_path;
     bool trace_iop_modules = false;
@@ -60,13 +63,23 @@ struct Options {
     std::vector<Press> presses;
     std::vector<AxisPress> axis_presses;
     std::vector<Patch> patches;
+    // --widescreen-patches <file>: the words a game's widescreen patch changes (same lines as --patches). While widescreen is on they
+    // hold the patch's values, while it is off the values they had at boot (taken just before the first patches are written). Both are
+    // written whenever patches are (every frame, after a state load), whatever the line's place, so a state saved in either mode loads
+    // right in either mode. set_widescreen() switches the picture's 16:9 stretch and these words together, at a frame boundary.
+    std::vector<Patch> wide_patches;
     std::function<void()> on_vblank;
+    std::function<void()> before_latch;  // sample the window immediately before the committed input latch
     // Optional buttons added to each port 1 poll on the emulation thread. Receives the original buttons and left-stick Y.
     std::uint16_t (*port1_extra_buttons)(std::uint16_t, std::uint8_t) = nullptr;
     // Called about every 20 ms by the game's own thread while it waits for something long (a live translation, ee_live.cpp). Set by a window run
     // that has the game on the window thread (--frames-dir, PS2_ONE_THREAD): that thread must go on taking window messages, or Windows marks the
     // window "not responding" after 5 s and ends the program when the player closes it (no crash line: nothing crashed). Empty when the window has a thread of its own.
     std::function<void()> keep_alive;
+    // Runs one long stop of the drawing thread, the live resolution switch (gpu.cpp, apply_pending_scale: it rebuilds the graphics programs,
+    // 37 s on one player's PC), so the window goes on answering meanwhile. Set by a Windows window run (window.cpp, while_window_answers: the
+    // work on a helper thread while the calling thread takes the window's messages); empty elsewhere, and then the work runs where it is.
+    std::function<void(const std::function<void()> &work)> while_busy;
     std::function<void(const std::string &name, const std::uint8_t *code, std::size_t size)> on_vu_program;
     std::string memcard_path;
     std::function<void()> on_memcard_saved;
@@ -107,6 +120,11 @@ void save_context(const Cpu &c, ThreadContext &t);
 void load_context(Cpu &c, const ThreadContext &t);
 
 std::uint64_t now();
+// The running slice of the EE (hw.cpp, a waiting loop on a timer's count): the cycles it has used so far, a number that changes
+// with every new slice, and the clock now() gives once the slice has used `used` cycles.
+std::int64_t slice_used();
+std::uint64_t slice_number();
+std::uint64_t now_at(std::int64_t used);
 bool frame_capture_requested(std::uint64_t frame);
 std::uint64_t rtc_seconds();  // the clock the game reads, in seconds since 1970 (UTC), see Options::rtc_epoch
 std::uint64_t hblank_cycles();
@@ -116,14 +134,19 @@ std::uint64_t scheduled_at(int event);
 bool preempt(Cpu &c);
 
 bool has_code(std::uint32_t pc);
-void code_may_have_changed();  // the next call into each code window compares all of its words with memory (dispatch.cpp)
+void filter_served_addrs(std::vector<std::uint32_t> &addrs, std::uint32_t base, std::uint32_t size, bool keep_served);
 void raise_intc(unsigned cause);
 void request_reschedule();
 void request_iop_sync();
 void sync_iop();
+void sync_iop_for_read();  // the same, unless the IOP is only a few cycles behind: before an uncached read of main memory
 
 bool load_elf(const std::string &path, std::uint32_t &entry);
 bool load_elf(std::span<const std::uint8_t> data, std::uint32_t &entry);
+// Reads the switches that hot paths test as plain flags (PS2_TRACE_INTC, PS2_INTERP_RANGE, PS2_GPU_HW_MEMLOG). A runner
+// calls it once at the start of main(), after it has put the switches of switches.txt into the environment and before anything runs:
+// a global filled when the program loads would miss the file's switches. Other switches are read on first use.
+void read_switches();
 void boot(std::uint32_t entry, const std::vector<std::string> &args);
 int run();
 void halt(const std::string &reason);
@@ -170,11 +193,18 @@ bool copy_frame(std::vector<std::uint32_t> &rgba, std::uint32_t &width, std::uin
 bool parse_press(const std::string &spec, Press &press);
 bool parse_axis(const std::string &spec, AxisPress &press);
 bool load_patches(const std::string &path);
+bool load_widescreen_patches(const std::string &path);
+// Widescreen on or off, from any thread: the emulation thread makes the switch at its next frame boundary (Options::wide_patches).
+// widescreen_wanted() is the latest choice, which may not have reached the picture yet.
+void set_widescreen(bool on);
+bool widescreen_wanted();
 double gpu_busy_ms();
 void browser_yield();
 std::uint64_t frames_run();
 std::uint64_t primitives_drawn();
-// pad 0 is the first controller port, pad 1 the second, which starts unplugged
+// pad 0 is the first controller port, pad 1 the second, which starts unplugged. With PS2_MULTITAP=1, pad_count() is 4 and the
+// pads fill the first port's four multitap slots; pad 1 also answers the second port's first slot.
+int pad_count();
 void set_pad_buttons(std::uint16_t pressed, int pad = 0);
 void set_pad_axis(int axis, std::uint8_t value, int pad = 0);
 void set_pad_pressure(int button, std::uint8_t value, int pad = 0);
@@ -209,10 +239,10 @@ bool aspect_switchable();
 int aspect_requested();
 
 // --- Keys of a window run (docs/play-keys.md): F5 quick save, F8 quick load, F9 problem report ---
-enum class QuickKey { save, load, report };
+enum class QuickKey { save, load, report, renderer };  // renderer: the game goes on with the other renderer, where the program has two (gs/backend.hpp)
 // Asks for it; any thread may call this. The emulation does the work at the next frame boundary.
 void quick_request(QuickKey key);
-// What the player should be told. kind: 0 working on it, 1 saved, 2 loaded, 3 report written, 4 trouble. Returns the newest message
+// What the player should be told. kind: 0 working on it, 1 saved, 2 loaded, 3 report written, 4 trouble, 5 another renderer draws. Returns the newest message
 // that was not taken yet.
 struct QuickNotice {
     std::string text;

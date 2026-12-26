@@ -1,4 +1,4 @@
-﻿#include "maximo_menu_mouse.hpp"
+#include "maximo_menu_mouse.hpp"
 
 #include "maximo_hud.hpp"
 
@@ -71,11 +71,9 @@ std::vector<Menu> build() {
         t.push_back(std::move(m));
     }
     t.push_back({"controls", 0x12, 0, 0, 0, 0, {}, {}, kTriangle, 0, 0, 0});
-    t.push_back({"pause", 4, 1, 0x0032d1f4, 0, 2, list({178, 215, 252}, 17, 220, 420), {}, kStart, 0, kUp, kDown});
-    t.push_back({"save-confirm", 7, 0, 0x0032d1f4, 3, 4,
-                 {cell(3, 0, 0, 238, 302, 317, 12), cell(4, 1, 0, 315, 385, 317, 12)}, {}, kTriangle, 0, kLeft, kRight});
-    // NO on "save game?" asks "quit game?" in the same place: 6 YES, 7 NO
-    t.push_back({"quit-confirm", 7, 0, 0x0032d1f4, 6, 7,
+    t.push_back({"pause", 6, 1, 0x0032d1f4, 0, 4, list({178, 215, 252, 289, 326}, 17, 200, 440), {}, kStart, 0, kUp, kDown});
+    // "quit game?", alone on the screen: 6 YES, 7 NO
+    t.push_back({"quit-confirm", 3, 1, 0x0032d1f4, 6, 7,
                  {cell(6, 0, 0, 238, 302, 317, 12), cell(7, 1, 0, 315, 385, 317, 12)}, {}, kTriangle, 0, kLeft, kRight});
     {
         // inventory (Select in play): two rows of 12 icons, idx = row * 12 + position from the left (pad: right wraps 11 -> 0)

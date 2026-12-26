@@ -36,5 +36,18 @@ bool frame_start(ps2::Cpu &cpu, std::uint32_t depth);
 bool title_lines(ps2::Cpu &cpu, std::uint32_t depth, std::uint32_t site);  // where its three lines were just made: adds the fourth
 bool title_step(ps2::Cpu &cpu);  // up or down: true when it chose the line among the four
 void title_exit();               // the fourth line was chosen and the screen has faded out
+// The pause menu (PauseCheck, 0x0013FFC0): Save Game, Load Game and Exit to Menu where the disc has "Save and Exit".
+bool pause_lines(ps2::Cpu &cpu, std::uint32_t depth);    // the menu is drawn: its five lines instead of three
+enum class Pause { game, move, resume };
+Pause pause_choice(ps2::Cpu &cpu);                       // the menu reads the pad: where the generated code goes on
+bool pause_step(ps2::Cpu &cpu);                          // up or down: true when it chose the line among the five
+bool pause_quit(ps2::Cpu &cpu, std::uint32_t depth);     // "quit game?" is about to be asked: takes the menu away first
+bool pause_answer(ps2::Cpu &cpu, std::uint32_t depth, bool &stay);  // it was answered; stay: with NO, the menu is back
+bool card_open(ps2::Cpu &cpu, std::uint32_t depth);      // the save screen opens or runs: the load screen in its place
+bool card_run(ps2::Cpu &cpu, std::uint32_t depth);
+bool card_done(ps2::Cpu &cpu, std::uint32_t depth);      // back from it: with a game loaded, the level ends
+void loaded_game(ps2::Cpu &cpu);                         // the level has ended: on to the map, as LOAD GAME in the title does
+// The loading screen: true when a disc read asks for it too soon after the last time (the read goes on without waiting for a frame).
+bool loading_display(ps2::Cpu &cpu, std::uint32_t depth);
 
 }  // namespace maximo::options

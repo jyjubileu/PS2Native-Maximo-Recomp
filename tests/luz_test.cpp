@@ -40,6 +40,12 @@ int main() {
     CHECK(o.count == 3 && o.directional == 1);
     CHECK(o.light[1].type == 3 && o.light[1].dir[0] == -2 && o.light[1].rgb[0] == 0.5f && o.light[1].radius == 20);
     CHECK(o.light[2].type == 2 && o.light[2].pos[0] == 3 && o.light[2].pos[2] == 5 && o.light[2].rgb[2] == 0.75f);
+    {  // the green lamps of Village 2, where nothing is lit, are left out
+        auto v2 = ram;
+        const float green[3] = {0.0970279797911644f, 0.7639999985694885f, 0.11192364990711212f};
+        put(v2, at[0] + 48, green, 12);
+        CHECK(parse_lights(v2.data(), kSize, o) && o.count == 2 && o.directional == 0 && o.light[1].pos[0] == 3);
+    }
     // (b) list pointer outside the RAM
     put32(ram, kMgr + 8, kSize - 4);
     CHECK(!parse_lights(ram.data(), kSize, o) && o.count == 0);
@@ -288,6 +294,55 @@ int main() {
         }
         CHECK(boxes_ok && std::count(seen.begin(), seen.end(), 1) == static_cast<long>(t.size()));
         CHECK(f(g[1]) == 0.0f && f(g[1] + 4) == 28.0f && f(g[1] + 6) == 27.5f);  // the root holds the whole grid
+    }
+    {  // the lights of the game's effects: a list at 0x49F280, a camera at the origin looking down +z
+        std::vector<std::uint8_t> r(kSize, 0);
+        float cam[21] = {};
+        cam[6] = cam[10] = cam[14] = 1.0f;
+        const auto effect = [&](int i, std::uint32_t vtable, std::uint32_t colours, float x, float z, float red, float green, float blue) {
+            const std::uint32_t e = 0x600000u + 0x400u * i;
+            const float pos[3] = {x, 0, z}, size = 2.6f, rgb[3] = {red, green, blue};
+            put32(r, 0x410000u + 4 * i, e), put32(r, e, vtable), put32(r, e + 0x30, 0x48), r[e + 0x14] = r[e + 0x15] = r[e + 0x18] = 1;
+            put(r, e + 0x80, pos, 12), put(r, e + 0x9C, &size, 4), put(r, e + colours, rgb, 12), put(r, e + colours + 16, rgb, 12);
+        };
+        effect(0, 0x2B5D60u, 0xF0, 0, 20, 128, 185, 255), effect(1, 0x2B5D60u, 0xF0, 1, 20, 128, 185, 255);  // a checkpoint: two halos, one light
+        effect(2, 0x2B5330u, 0x100, 40, 30, 168, 168, 168);   // smoke
+        effect(3, 0x2B5330u, 0x100, 60, 30, 241, 106, 61);    // a fire
+        effect(4, 0x2B5330u, 0x100, 0, -90, 241, 106, 61);    // behind the camera
+        effect(5, 0x2B5300u, 0x130, 90, 30, 254, 149, 7), r[0x600000u + 0x400u * 5 + 0x15] = 0;  // an explosion that is over
+        effect(6, 0x2B6380u, 0x130, -40, 30, 157, 112, 57), put32(r, 0x600000u + 0x400u * 6 + 0x30, 0x44);  // dust
+        effect(7, 0x2B6380u, 0x130, 30, 60, 250, 128, 69), effect(8, 0x2B6380u, 0x130, 30, 60, 247, 97, 50);  // a blow; an explosion, half way
+        const float blow[2] = {30, 5}, half[2] = {20, 10}, over[2] = {20, 21};
+        put(r, 0x600000u + 0x400u * 7 + 0x190, blow, 8), put(r, 0x600000u + 0x400u * 8 + 0x190, half, 8);
+        put32(r, 0x49F280u, 9), put32(r, 0x49F288u, 0x410000u);
+        MapLights lamps{};
+        EffectLight fx[kMaxEffects];
+        CHECK(effect_lights(r.data(), kSize, cam, lamps, fx) == 3 && fx[2].pos[0] == 30 && fx[2].strength == 0.25f);
+        put(r, 0x600000u + 0x400u * 8 + 0x190, over, 8);  // still in the list after its time
+        CHECK(effect_lights(r.data(), kSize, cam, lamps, fx) == 2);
+        CHECK(fx[0].pos[0] == 0.5f && fx[0].rgb[2] == 1.0f && fx[0].rgb[0] < 0.6f && std::fabs(fx[0].radius - 20.8f) < 0.01f && fx[1].pos[0] == 60);
+        Flames flames;
+        effect_lights(r.data(), kSize, cam, lamps, fx, &flames);
+        CHECK(flames.count == 2 && flames.at[0].pos[0] == 60 && flames.at[1].pos[2] == -90);  // the nearest first, also behind the camera; the blue halo is no flame
+        lamps.count = 1, lamps.light[0] = {2, {61, 0, 30}, {}, {1, 0.44f, 0.25f}, 20};
+        CHECK(effect_lights(r.data(), kSize, cam, lamps, fx, &flames) == 1);  // the fire has its lamp
+        CHECK(flames.count == 2);  // and is a flame all the same
+        effect(3, 0x2B5330u, 0x100, 60, 30, 248, 192, 152);  // the same fire as a lantern's
+        effect_lights(r.data(), kSize, cam, lamps, fx, &flames);
+        CHECK(flames.count == 2 && flames.at[0].pos[0] == 60 && flames.at[0].size < 0 && flames.at[1].size > 0);
+        effect(3, 0x2B5330u, 0x100, 60, 30, 241, 106, 61), effect(2, 0x2B5D60u, 0xF0, 60, 31, 252, 155, 97);  // a lantern not listed: a halo round it
+        effect_lights(r.data(), kSize, cam, lamps, fx, &flames);
+        CHECK(flames.count == 2 && flames.at[0].pos[0] == 60 && flames.at[0].size < 0 && flames.at[1].size > 0);
+        effect(2, 0x2B5330u, 0x100, 40, 30, 168, 168, 168), effect(3, 0x2B5330u, 0x100, 60, 30, 255, 189, 157);  // a soul: blue light, no embers
+        effect_lights(r.data(), kSize, cam, lamps, fx, &flames);
+        CHECK(flames.count == 1 && (fx[0].pos[0] == 60 ? fx[0] : fx[1]).rgb[2] == 1.0f && (fx[0].pos[0] == 60 ? fx[0] : fx[1]).rgb[0] == 0.2f);
+        effect(3, 0x2B5330u, 0x100, 60, 30, 241, 106, 61);
+        put32(r, 0x410000u, 0xFFFFFFF0u);
+        CHECK(effect_lights(r.data(), kSize, cam, lamps, fx) == 1);  // a bad pointer is skipped
+        r[0x600000u + 0x400u + 0x17] = 1;  // the game puts the halo out
+        CHECK(effect_lights(r.data(), kSize, cam, lamps, fx) == 0);
+        put32(r, 0x49F280u, 301);
+        CHECK(effect_lights(r.data(), kSize, cam, lamps, fx) == 0);
     }
     std::printf(g_failed ? "FAILED\n" : "ps2luztest PASS\n");
     return g_failed ? 1 : 0;

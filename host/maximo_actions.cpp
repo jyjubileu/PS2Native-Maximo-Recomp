@@ -107,6 +107,16 @@ std::string latin1(std::string_view utf8) {  // the game's own encoding; the tex
 
 }  // namespace
 
+const char *pause_text(int line) {  // Latin-1, as the game's own texts
+    constexpr const char *kPause[][3] = {{"Save Game", "Load Game", "Exit to Menu"},
+                                         {"Sauvegarder", "Charger une partie", "Retour au menu"},
+                                         {"Spiel speichern", "Spiel laden", "Zum Hauptmen\xFC"},
+                                         {"Guardar partida", "Cargar partida", "Salir al men\xFA"},
+                                         {"Salva partita", "Carica partita", "Torna al menu"},
+                                         {"Salvar jogo", "Carregar jogo", "Sair para o menu"}};
+    return kPause[std::max(text_language(), 0)][line];
+}
+
 const char *exit_text() {
     constexpr const char *kExit[] = {"EXIT GAME", "QUITTER LE JEU", "SPIEL BEENDEN", "SALIR DEL JUEGO", "ESCI DAL GIOCO", "SAIR DO JOGO"};
     return kExit[std::max(text_language(), 0)];

@@ -6,7 +6,7 @@ namespace ps2::luz {
 
 struct Settings {
     bool on = false;
-    bool bloom = false, grade = false;  // round 6: the picture's finish, only with the rays (rt2_env) and the light on
+    int bloom = 0, grade = 0, fog = 0, particles = 0, effects = 100, dof = 0, bounce = 50, water = 50;  // percent, 0 = off; round 6: the picture's finish, only with the rays (rt2_env) and the light on
 };
 
 void set(const Settings &s);  // thread-safe; the renderer takes it at the next vblank

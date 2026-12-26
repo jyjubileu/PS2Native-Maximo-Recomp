@@ -7,7 +7,7 @@
 
 namespace ps2::gs::queue {
 
-enum Type : std::uint32_t { kWrap, kGif, kGifReset, kReset, kSoftReset, kVblank, kPresent, kDownload, kVif1, kVif1Write, kVuReset, kState, kVuFence, kDownloadAsync, kPath3Idle, kDownloadTrip };
+enum Type : std::uint32_t { kWrap, kGif, kGifReset, kReset, kSoftReset, kVblank, kPresent, kDownload, kVif1, kVif1Write, kVuReset, kState, kVuFence, kDownloadAsync, kPath3Idle, kDownloadTrip, kIdle, kRegisters, kRenderer };
 
 enum class Role { Emulation, Vu, Render };
 
@@ -25,14 +25,17 @@ class Ring {
 public:
     void start(std::size_t capacity);
     bool active() const { return capacity_ != 0; }
-    bool empty() const { return head_.load(std::memory_order_acquire) == tail_.load(std::memory_order_acquire); }  // everything published is done (a message is popped after its work)
+    // Only the producer asks: everything it posted is done (a message is popped after its work), what a held batch has not shown yet included.
+    bool empty() const { return write_ == tail_.load(std::memory_order_acquire); }
     void post(Type type, std::uint32_t arg0, std::uint32_t arg1, const void *data, std::uint32_t bytes);
     // A batch on the producer side: posts after hold() are written at once but published together, at flush() (or when kBatchBytes
     // have gathered, or before the producer waits for space). Only the producer calls these; a ring nobody holds publishes every post.
     // While holding, a sleeping consumer is woken only once wake_bytes_ (kWakeBytes) have been published since it was found asleep;
-    // flush() and a wait for space always wake it, so the producer must flush before it sleeps or stops.
+    // flush() and a wait for space always wake it, so the producer must flush before it sleeps or stops, or show()
+    // what is written so far when the batch goes on after it.
     void hold() { holding_ = true; }
     void flush();
+    void show();
     bool peek(Header &header, const std::uint8_t *&payload);
     void pop(const Header &header);
     void wait_for_work(int timeout_ms);
@@ -123,6 +126,9 @@ void notify(std::atomic<std::uint32_t> &value);
 bool wait_stats();
 void note_finish();                                                         // the emulation thread saw a FINISH write
 void note_window_busy(std::uint64_t ns);                                    // the window thread worked this long on a batch of messages
-void stats_vblank(std::uint32_t frame, std::uint32_t presents_in_flight);   // the emulation thread, at the end of each frame
+// the emulation thread, at the end of each frame; pictures, refreshes and copies are the game's running totals (kernel pace counters:
+// refreshes in which the shown buffer changed, refreshes, refreshes in which the game drew into the shown buffer), so the line can say
+// how many new pictures the game showed that second
+void stats_vblank(std::uint32_t frame, std::uint32_t presents_in_flight, std::uint64_t pictures, std::uint64_t refreshes, std::uint64_t copies);
 
 }

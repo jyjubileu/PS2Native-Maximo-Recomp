@@ -1,5 +1,6 @@
 #pragma once
 #include <cstdint>
+#include <string>
 
 namespace ps2 {
 // Display-only options, independent of emulated GS state and save states.
@@ -21,4 +22,18 @@ void set_camera_modern(bool modern);
 bool camera_modern();
 void set_video_options(std::uint32_t options);
 std::uint32_t video_options();
+void set_video_scale(std::uint32_t scale);
+std::uint32_t video_scale();
+// For PCSX2's renderer: the anisotropic filter (1 to 16) and the PNG behind the 4:3 menus. Only the window's thread calls them.
+inline std::uint32_t g_video_aniso = 1;
+inline std::string g_menu_art_path;
+// Deinterlace mode for the Classic GPU present pass: 0 = auto (an interlaced picture's two fields
+// blended), 1 = off (the field alone), 2 = blend (each picture blended over three of its own lines).
+void set_deinterlace_mode(int mode);
+int deinterlace_mode();
+// The PCSX2 texture pack: whether one was loaded at start-up, and whether its replacements are drawn (the F1 menu switches it live).
+void set_tex_pack_loaded(bool loaded);
+bool tex_pack_loaded();
+void set_tex_pack_on(bool on);
+bool tex_pack_on();
 }

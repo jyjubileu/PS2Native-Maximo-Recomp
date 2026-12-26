@@ -124,6 +124,37 @@ def merge_seeds(folders, target):
           + (": " + ", ".join(differing) if differing else ""))
 
 
+def vector_programs(elf, listing, target):
+    """Cuts the vector programs out of the executable, as recordings for vurecomp: vu0/ and vu1/ in target. A line of the listing is the
+    unit, the file offset of the first MPG code of a block of microcode, and the addresses the block is entered at (all but the unit
+    in hex). A block is a run of MPG codes, each one loading its instructions right after the ones before."""
+    total = 0
+    for number, line in enumerate(line for line in listing.read_text(encoding="utf-8").splitlines() if line and not line.startswith("#")):
+        unit, offset, *entries = line.split()
+        at = int(offset, 16)
+        start = 8 * int.from_bytes(elf[at:at + 2], "little")  # where the block is loaded
+        code = bytes(start)
+        size = 16384 if unit == "1" else 4096
+        while len(code) < size:
+            word = int.from_bytes(elf[at:at + 4], "little")
+            count = 8 * (word >> 16 & 255 or 256)
+            if word == 0 and len(code) > start:  # VIF NOP between two of them
+                at += 4
+            elif word >> 24 & 127 == 0x4A and 8 * (word & 0xFFFF) == len(code):
+                code += elf[at + 4:at + 4 + count]
+                at += 4 + count
+            else:
+                break
+        if not start < len(code) <= size:
+            raise RuntimeError(f"{listing.name}: no block of vector code at 0x{offset}")
+        folder = target / ("vu" + unit)
+        folder.mkdir(parents=True, exist_ok=True)
+        for entry in entries:
+            (folder / f"{number:X}_{entry}.bin").write_bytes(code.ljust(size, b"\0"))
+        total += len(entries)
+    print(f"{total} vector programs cut from the executable")
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--disc", required=True, type=Path, help="Local PAL ISO from your own disc")
@@ -155,7 +186,6 @@ def main():
     if len(args.seeds) > 1 and not unified:
         p.error("Only the unified profile takes more than one --seeds folder")
     seed_folders = [x.resolve(strict=True) for x in args.seeds]
-    seeds = seed_folders[0] if seed_folders else None
     work =(args.work or ROOT / "build" / ("maximo-pal-" + args.profile)).resolve()
     work.mkdir(parents=True, exist_ok=False)
     generated = work / "generated"
@@ -173,6 +203,10 @@ def main():
     detected_crc = python_script("pnach.py", "crc", elf, capture=True).stdout.strip()
     if detected_crc.upper() != CRC:
         raise RuntimeError(f"Unexpected ELF CRC {detected_crc}; the audited PAL CRC is {CRC}")
+    # The code of the levels is in overlay files of the disc, the vector programs in the executable: translated in the build, the game never stops to translate it while it is played.
+    disc_code = work / "disc-code"
+    python_script("disc.py", "overlays", iso, disc_code)
+    vector_programs(elf.read_bytes(), SCRIPTS / "maximo_vu_entries.txt", disc_code)
 
     run_options = []
     toggles = game / "toggles.txt"
@@ -212,26 +246,21 @@ def main():
         f"-DCMAKE_CXX_COMPILER={cxx.as_posix()}",
         f"-DCMAKE_MAKE_PROGRAM={ninja.as_posix()}",
         f"-DPS2_WGPU_DIR={args.wgpu.resolve().as_posix()}",
-        "-DPS2_RUNTIME_LIB=", "-DCMAKE_EXPORT_COMPILE_COMMANDS=ON",
+        "-DPS2_RUNTIME_LIB=", "-DPS2_REQUIRE_SDL2=ON", "-DPS2_GS_PCSX2=ON",
     ]
     if args.sdl2:
         config.append(f"-DSDL2_DIR={args.sdl2.resolve(strict=True).as_posix()}")
     run([*config, "-B", tools, "-DPS2_GENERATED="])
     run([args.cmake, "--build", tools, "--parallel", args.jobs, "--target", "eerecomp", "vurecomp"])
 
-    if len(seed_folders) > 1:
-        seeds = work / "seeds"
-        merge_seeds(seed_folders, seeds)
+    seeds = work / "seeds"
+    merge_seeds([*seed_folders, disc_code], seeds)
     entries = game / "entries.txt"
-    if seeds and (seeds / "entries.txt").is_file():
-        shutil.copyfile(seeds / "entries.txt", entries)
-    else:
-        entries.touch()
+    shutil.copyfile(seeds / "entries.txt", entries)
     # The runner keeps here the code windows it had to translate while playing (ee_live.cpp remember), so a next build can seed them.
     (game / "overlays").mkdir(exist_ok=True)
     translate_options = ["--entries", entries]
-    if seeds and (seeds / "overlays").is_dir():
-        translate_options.extend(("--overlays", seeds / "overlays"))
+    translate_options.extend(("--overlays", seeds / "overlays"))
     if toggles.is_file():
         translate_options.extend(("--toggles", toggles))
     if any(signature in elf.read_bytes() for signature in (b"SNR2", b"xff2")):
@@ -247,18 +276,15 @@ def main():
             raise RuntimeError(f"{wanted_switches} host toggles were asked for, {found_switches} are in the translation (an address that is not code?)")
         print(f"host toggles in the translation: {found_switches}")
 
-    if seeds:
-        vu1, vu0 = seeds / "vu1", seeds / "vu0"
-        if any(vu1.glob("*.bin")) or any(vu0.glob("*.bin")):
-            empty = game / "empty-vu-recordings"
-            empty.mkdir()
-            run([tools / ("vurecomp" + EXE), vu1 if vu1.is_dir() else empty, generated,
-                 "--vu0-dir", vu0 if vu0.is_dir() else empty])
+    vu1, vu0 = seeds / "vu1", seeds / "vu0"
+    if any(vu1.glob("*.bin")) or any(vu0.glob("*.bin")):
+        empty = game / "empty-vu-recordings"
+        empty.mkdir()
+        run([tools / ("vurecomp" + EXE), vu1 if vu1.is_dir() else empty, generated,
+             "--vu0-dir", vu0 if vu0.is_dir() else empty, "--elf", elf])
 
-    # Every Maximo ReX build has the Maximo ReX boot (docs/maximo-rex/boot-moderno.md: no language screen and no 50/60 Hz
-    # screen, NTSC 60 Hz always) and the HUD anchored to the real screen edges in 16:9 (docs/maximo-rex/hud-ancorada.md).
-    run([*config, "-B", native, f"-DPS2_GENERATED={generated.as_posix()}", "-DPS2_MAXIMO_MODERN_BOOT=ON",
-         "-DPS2_MAXIMO_HUD_ANCHOR=ON", "-DPS2_MAXIMO_CAMERA=ON", "-DPS2_MAXIMO_OPTIONS=ON"])
+    # The boot without the language and 50/60 Hz screens, the HUD at the screen's edges, the camera and the OPTIONS in F1 are always in.
+    run([*config, "-B", native, f"-DPS2_GENERATED={generated.as_posix()}"])
     run([args.cmake, "--build", native, "--parallel", args.jobs, "--target", "ps2run"])
     command = [str(native / ("ps2run" + EXE)), str(elf), "--disc", str(iso),
                "--game-dir", str(game), *run_options]
