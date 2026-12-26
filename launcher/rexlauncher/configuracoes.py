@@ -17,6 +17,7 @@ ESQUEMA = {
     "fmv_aspect":      ("opcao", ["stretch", "pillarbox", "zoom"], "pillarbox"),
     "ui_language":     ("opcao", ["pt-BR", "en", "es", "fr", "de", "it"], "pt-BR"),  # idioma do menu do jogo = o do launcher (F1IDIOMA-01)
     "menu_aspect":     ("opcao", ["stretch", "pillarbox", "art"], "stretch"),
+    "hud_size":        ("opcao", [str(n) for n in range(50, 151, 5)], "100"),
     "camera_mode":     ("opcao", ["classic", "modern"], "classic"),
     "fullscreen":      ("flag", _LIGA, "off"),
     "texture_pack":    ("flag", _LIGA, "off"),
@@ -51,6 +52,7 @@ ESQUEMA = {
     "pad.sensitivity": ("opcao", [str(n) for n in range(50, 151, 10)], "100"),
     "pad.weapon_switch": ("opcao", ["original", "radial", "dpad"], "original"),
     "pad.weapon_wheel": ("opcao", ["-1", "15", "16", "17", "18", "19", "20"], "-1"),  # só os botões que o mapa padrão deixa livres
+    "pad.icons":       ("opcao", ["auto", "xbox", "playstation"], "auto"),
     "pad.rumble":      ("flag", _LIGA, "on"),
     "pad.invert_lx":   ("flag", _LIGA, "off"),
     "pad.invert_ly":   ("flag", _LIGA, "off"),

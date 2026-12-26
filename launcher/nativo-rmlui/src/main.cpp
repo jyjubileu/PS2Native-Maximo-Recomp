@@ -222,7 +222,7 @@ std::string rotulo_opcao(const std::string& chave, const std::string& valor) {  
         return std::to_string(640 * n) + " x " + std::to_string(448 * n);
     }
     if (chave == "anisotropic") return valor + "x";
-    for (const char* c : {"cas_strength", "bloom_strength", "color_grade_strength", "fog", "particles", "effect_light", "depth_of_field", "bounce_light", "water_reflection", "ao_intensity", "ao_radius", "mouse_sensitivity", "pad.deadzone", "pad.sensitivity"})
+    for (const char* c : {"hud_size", "cas_strength", "bloom_strength", "color_grade_strength", "fog", "particles", "effect_light", "depth_of_field", "bounce_light", "water_reflection", "ao_intensity", "ao_radius", "mouse_sensitivity", "pad.deadzone", "pad.sensitivity"})
         if (chave == c) return valor + "%";
     if (chave.rfind("pad.", 0) == 0)
         if (auto b = botoes.find(valor); b != botoes.end()) return b->second;
@@ -596,11 +596,11 @@ void pedir_fechar() {
 // ---------- abas Gráficos, Controles e Mods (REX-NATIVE-03, B3; renderConfig do app.js da v0.3.2) ----------
 // Rótulos e opções vêm do catálogo: rot.<chave>, opt.<chave>.<valor> (ver rotulo_opcao), pad.<id> (direcionais e ajustes).
 const std::vector<const char*> GRAFICOS = {"aspect", "fmv_aspect", "menu_aspect", "scale", "fullscreen", "texture_pack", "sync", "renderer", "anisotropic",
-    "anti_aliasing", "cas", "cas_strength", "fps"};
+    "anti_aliasing", "cas", "cas_strength", "fps", "hud_size"};
 const std::vector<const char*> ILUMINACAO = {"dyn_light", "bounce_light", "effect_light", "bloom_strength", "color_grade_strength", "fog", "particles", "water_reflection", "depth_of_field", "ao_mode", "ao_quality", "ao_intensity", "ao_radius", "ao_temporal", "ao_debug"};
 const std::vector<const char*> CAMERA = {"camera_mode"};
 const std::vector<const char*> CONTROLE = {"pad.deadzone", "pad.sensitivity", "pad.weapon_switch", "pad.weapon_wheel", "pad.invert_lx", "pad.invert_ly",
-    "pad.invert_rx", "pad.invert_ry", "pad.rumble", "pad.cross", "pad.circle", "pad.square", "pad.triangle", "pad.l1", "pad.r1", "pad.l2", "pad.r2",
+    "pad.invert_rx", "pad.invert_ry", "pad.rumble", "pad.icons", "pad.cross", "pad.circle", "pad.square", "pad.triangle", "pad.l1", "pad.r1", "pad.l2", "pad.r2",
     "pad.l3", "pad.r3", "pad.start", "pad.select", "pad.up", "pad.down", "pad.left", "pad.right"};
 const std::vector<const char*> TECLADO = {"mouse_sensitivity", "mouse_invert_x", "mouse_invert_y"};
 const std::vector<const char*> TECLAS = {  // na ordem do menu do jogo
