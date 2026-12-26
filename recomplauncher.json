@@ -38,7 +38,7 @@
       "label": "Aspect Ratio",
       "group": "Display",
       "choices": [{"label": "4:3 (original)", "set": {"aspect": "4:3"}}, {"label": "16:9 (widescreen)", "set": {"aspect": "16:9"}}],
-      "defaults": {"aspect": "4:3"}
+      "defaults": {"aspect": "16:9"}
     },
     {
       "id": "fmv_aspect",
@@ -75,7 +75,7 @@
         {"label": "3x", "set": {"scale": "3"}},
         {"label": "4x", "set": {"scale": "4"}}
       ],
-      "defaults": {"scale": "1"}
+      "defaults": {"scale": "2"}
     },
     {
       "id": "fullscreen",
@@ -168,20 +168,68 @@
       "defaults": {"dyn_light": "off"}
     },
     {
-      "id": "bloom",
+      "id": "bloom_strength",
       "label": "Soft Bloom",
       "group": "Lighting",
       "when": {"dyn_light": "on"},
-      "choices": [{"label": "Off", "set": {"bloom": "off"}}, {"label": "On", "set": {"bloom": "on"}}],
-      "defaults": {"bloom": "on"}
+      "slider": {"key": "bloom_strength", "min": 0, "max": 100, "step": 5, "format": "%.0f"},
+      "defaults": {"bloom_strength": "60"}
     },
     {
-      "id": "color_grade",
+      "id": "color_grade_strength",
       "label": "Color Grading",
       "group": "Lighting",
       "when": {"dyn_light": "on"},
-      "choices": [{"label": "Off", "set": {"color_grade": "off"}}, {"label": "On", "set": {"color_grade": "on"}}],
-      "defaults": {"color_grade": "on"}
+      "slider": {"key": "color_grade_strength", "min": 0, "max": 100, "step": 5, "format": "%.0f"},
+      "defaults": {"color_grade_strength": "60"}
+    },
+    {
+      "id": "fog",
+      "label": "Fog",
+      "group": "Lighting",
+      "when": {"dyn_light": "on"},
+      "slider": {"key": "fog", "min": 0, "max": 100, "step": 5, "format": "%.0f"},
+      "defaults": {"fog": "50"}
+    },
+    {
+      "id": "particles",
+      "label": "Particles",
+      "group": "Lighting",
+      "when": {"dyn_light": "on"},
+      "slider": {"key": "particles", "min": 0, "max": 100, "step": 5, "format": "%.0f"},
+      "defaults": {"particles": "50"}
+    },
+    {
+      "id": "water_reflection",
+      "label": "Water Reflections",
+      "group": "Lighting",
+      "when": {"dyn_light": "on"},
+      "slider": {"key": "water_reflection", "min": 0, "max": 100, "step": 5, "format": "%.0f"},
+      "defaults": {"water_reflection": "50"}
+    },
+    {
+      "id": "bounce_light",
+      "label": "Bounced Light",
+      "group": "Lighting",
+      "when": {"dyn_light": "on"},
+      "slider": {"key": "bounce_light", "min": 0, "max": 100, "step": 5, "format": "%.0f"},
+      "defaults": {"bounce_light": "50"}
+    },
+    {
+      "id": "effect_light",
+      "label": "Effect Lights",
+      "group": "Lighting",
+      "when": {"dyn_light": "on"},
+      "slider": {"key": "effect_light", "min": 0, "max": 100, "step": 5, "format": "%.0f"},
+      "defaults": {"effect_light": "100"}
+    },
+    {
+      "id": "depth_of_field",
+      "label": "Depth of Field",
+      "group": "Lighting",
+      "when": {"dyn_light": "on"},
+      "slider": {"key": "depth_of_field", "min": 0, "max": 100, "step": 5, "format": "%.0f"},
+      "defaults": {"depth_of_field": "0"}
     },
     {
       "id": "ao_mode",

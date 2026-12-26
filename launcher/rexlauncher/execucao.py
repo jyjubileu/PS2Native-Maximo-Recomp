@@ -4,6 +4,7 @@ o Memory Card da pasta saves\\ e --window. O compilador para o código que a bui
 """
 from __future__ import annotations
 
+import ctypes
 import os
 import subprocess
 import time
@@ -18,14 +19,33 @@ _log: Path | None = None
 def jogo_aberto() -> bool:
     if _proc is not None and _proc.poll() is None:
         return True
-    try:  # o jogo também pode ter sido aberto fora do launcher
+    destino = preferencias.destino()
+    if not destino:
+        return False
+    nosso = os.path.normcase(os.path.realpath(destino / "build" / "native" / "ps2run.exe"))
+    try:  # o jogo também pode ter sido aberto fora do launcher; o ps2run.exe de outra pasta é outro jogo do PS2Native
         # bytes: a saída do tasklist vem na página de código do console (cp850 em pt-BR), não em UTF-8
-        saida = subprocess.run(["tasklist", "/FI", "IMAGENAME eq ps2run.exe", "/NH"],
+        saida = subprocess.run(["tasklist", "/FI", "IMAGENAME eq ps2run.exe", "/NH", "/FO", "CSV"],
                                stdin=subprocess.DEVNULL, capture_output=True, timeout=5,
-                               creationflags=subprocess.CREATE_NO_WINDOW).stdout
-        return b"ps2run.exe" in (saida or b"")
+                               creationflags=subprocess.CREATE_NO_WINDOW).stdout or b""
     except (OSError, subprocess.SubprocessError):
         return False
+    pids = [int(c[1].strip(b'"')) for c in (linha.split(b",") for linha in saida.splitlines()) if c[0] == b'"ps2run.exe"']
+    return any(_programa(pid) in ("", nosso) for pid in pids)  # "": o Windows não deixou ver qual é, então conta como o nosso
+
+
+def _programa(pid: int) -> str:
+    k = ctypes.WinDLL("kernel32", use_last_error=True)
+    k.OpenProcess.restype = ctypes.c_void_p
+    h = k.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+    if not h:
+        return ""
+    try:
+        nome, tam = ctypes.create_unicode_buffer(32768), ctypes.c_ulong(32768)
+        ok = k.QueryFullProcessImageNameW(ctypes.c_void_p(h), 0, nome, ctypes.byref(tam))
+        return os.path.normcase(os.path.realpath(nome.value)) if ok else ""
+    finally:
+        k.CloseHandle(ctypes.c_void_p(h))
 
 
 def montar_comando() -> tuple[list[str], dict, Path]:

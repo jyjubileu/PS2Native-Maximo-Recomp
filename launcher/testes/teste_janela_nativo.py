@@ -190,7 +190,7 @@ p = n.p
 ok(h and J.titulo(h) == TITULO, f"janela própria aberta pelo exe em {time.time() - t0:.1f} s")
 e = n.estado()
 ok(e["barra_visivel"] and e["barra"][3] > 0, "barra de título do kit visível")
-ok("v0.8.5" in e["rodape"], f"versão no rodapé ({e['rodape']})")
+ok("v0.9.0" in e["rodape"], f"versão no rodapé ({e['rodape']})")
 filhos = J.descendentes(p.pid)
 nomes = sorted({v[0].lower() for v in filhos.values()})
 ok(set(nomes) <= {"python.exe", "conhost.exe"} and "python.exe" in nomes,  # conhost: console oculto do backend
