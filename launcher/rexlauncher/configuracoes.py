@@ -48,6 +48,8 @@ ESQUEMA = {
     "mouse_sensitivity": ("opcao", [str(n) for n in range(20, 301, 10)], "100"),
     "mouse_invert_x":  ("flag", _LIGA, "off"),
     "mouse_invert_y":  ("flag", _LIGA, "off"),
+    "mouse_invert_first_x": ("flag", _LIGA, "off"),
+    "mouse_invert_first_y": ("flag", _LIGA, "off"),
     "pad.deadzone":    ("opcao", [str(n) for n in range(0, 41, 5)], "0"),
     "pad.sensitivity": ("opcao", [str(n) for n in range(50, 151, 10)], "100"),
     "pad.weapon_switch": ("opcao", ["original", "radial", "dpad"], "original"),
@@ -58,6 +60,8 @@ ESQUEMA = {
     "pad.invert_ly":   ("flag", _LIGA, "off"),
     "pad.invert_rx":   ("flag", _LIGA, "off"),
     "pad.invert_ry":   ("flag", _LIGA, "off"),
+    "pad.invert_first_x": ("flag", _LIGA, "off"),
+    "pad.invert_first_y": ("flag", _LIGA, "off"),
 }
 # botões físicos com o nome que o SDL2 dá a cada um, na ordem dos números dele (o 5, guide, abre o menu do jogo)
 _SDL = ["a", "b", "x", "y", "back", "guide", "start", "leftstick", "rightstick", "leftshoulder", "rightshoulder", "dpup", "dpdown",

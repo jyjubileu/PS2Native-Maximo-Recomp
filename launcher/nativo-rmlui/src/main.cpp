@@ -600,9 +600,9 @@ const std::vector<const char*> GRAFICOS = {"aspect", "fmv_aspect", "menu_aspect"
 const std::vector<const char*> ILUMINACAO = {"dyn_light", "bounce_light", "effect_light", "bloom_strength", "color_grade_strength", "fog", "particles", "water_reflection", "depth_of_field", "ao_mode", "ao_quality", "ao_intensity", "ao_radius", "ao_temporal", "ao_debug"};
 const std::vector<const char*> CAMERA = {"camera_mode"};
 const std::vector<const char*> CONTROLE = {"pad.deadzone", "pad.sensitivity", "pad.weapon_switch", "pad.weapon_wheel", "pad.invert_lx", "pad.invert_ly",
-    "pad.invert_rx", "pad.invert_ry", "pad.rumble", "pad.icons", "pad.cross", "pad.circle", "pad.square", "pad.triangle", "pad.l1", "pad.r1", "pad.l2", "pad.r2",
+    "pad.invert_rx", "pad.invert_ry", "pad.invert_first_x", "pad.invert_first_y", "pad.rumble", "pad.icons", "pad.cross", "pad.circle", "pad.square", "pad.triangle", "pad.l1", "pad.r1", "pad.l2", "pad.r2",
     "pad.l3", "pad.r3", "pad.start", "pad.select", "pad.up", "pad.down", "pad.left", "pad.right"};
-const std::vector<const char*> TECLADO = {"mouse_sensitivity", "mouse_invert_x", "mouse_invert_y"};
+const std::vector<const char*> TECLADO = {"mouse_sensitivity", "mouse_invert_x", "mouse_invert_y", "mouse_invert_first_x", "mouse_invert_first_y"};
 const std::vector<const char*> TECLAS = {  // na ordem do menu do jogo
     "left_up", "left_down", "left_left", "left_right", "walk", "cross", "interact", "square", "triangle", "r2", "circle", "r1",
     "l2", "weapon_1", "weapon_2", "weapon_3", "weapon_4", "weapon_next", "weapon_previous", "l1", "r3", "right_up", "right_down",
