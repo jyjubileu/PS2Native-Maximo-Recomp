@@ -124,7 +124,7 @@ from rexlauncher.configuracoes import ESQUEMA, TECLAS  # noqa: E402
 ok(set(ids("GRAFICOS") + ids("ILUMINACAO") + ids("CAMERA") + ids("CONTROLE") + ids("TECLADO")) | {"language", "ui_language"} == set(ESQUEMA),
    "toda opção do esquema tem uma linha no launcher (e vice-versa)")
 ok(set(ids("TECLAS")) == set(TECLAS), "toda ação do teclado tem uma linha no launcher")
-montadas |= {f"opt.{k}.{x}" for k in ("ao_mode", "ao_quality", "ao_debug", "pad.weapon_switch", "pad.icons") for x in ESQUEMA[k][1]}
+montadas |= {f"opt.{k}.{x}" for k in ("ao_mode", "ao_quality", "pad.weapon_switch", "pad.icons") for x in ESQUEMA[k][1]}
 montadas.add("opt.anisotropic.1")  # os outros valores aparecem como "2x"
 montadas |= {"opt.pad.weapon_wheel.-1"} | {"cfg.restaurar_" + g for g in ("iluminacao", "tudo", "controle", "teclado")}
 for d in set(re.findall(r'confirmar\("(\w+)"', cpp)):

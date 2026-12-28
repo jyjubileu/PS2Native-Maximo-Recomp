@@ -404,12 +404,13 @@ ok(e["E"]["config"]["valores"].get("language") == "italian" and e["E"]["instalac
 ok(situacao(n) == "instalada" and e["E"]["instalacao"]["pronto"], "ao reabrir: instalação reconhecida e JOGAR liberado")
 
 # ---------- 13. JOGAR; fechar o launcher não fecha o jogo ----------
+alheios = set(J.processos())  # um jogo que o usuário já tenha aberto não pode ser fechado aqui
 n.cmd("clicar btn-jogar")
 ok(n.esperar(lambda e: e["E"]["jogo"]["rodando"], 30), "JOGAR abriu o jogo")
 time.sleep(8)
 ok(n.estado()["E"]["config"]["valores"] and n.cmd("valor sel-idioma english")["ok"] and
    (time.sleep(2) or n.estado()["E"]["config"]["valores"].get("language") == "italian"), "configurações travadas com o jogo aberto")
-jogo = [pid for pid, v in J.processos().items() if v[0].lower() == "ps2run.exe"]
+jogo = [pid for pid, v in J.processos().items() if v[0].lower() == "ps2run.exe" and pid not in alheios]
 ok(fechar_pela_barra(n), "launcher fechado com o jogo aberto")
 time.sleep(3)
 ok(jogo and all(pid in J.processos() for pid in jogo), f"o jogo continua aberto depois de fechar o launcher (pid {jogo})")

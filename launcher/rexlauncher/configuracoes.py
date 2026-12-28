@@ -44,7 +44,6 @@ ESQUEMA = {
     "ao_intensity":    ("opcao", [str(n) for n in range(0, 101, 10)], "65"),
     "ao_radius":       ("opcao", [str(n) for n in range(25, 401, 25)], "100"),
     "ao_temporal":     ("flag", _LIGA, "off"),
-    "ao_debug":        ("opcao", ["off", "depth", "ao"], "off"),
     "mouse_sensitivity": ("opcao", [str(n) for n in range(20, 301, 10)], "100"),
     "mouse_invert_x":  ("flag", _LIGA, "off"),
     "mouse_invert_y":  ("flag", _LIGA, "off"),

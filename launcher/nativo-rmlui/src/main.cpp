@@ -597,7 +597,7 @@ void pedir_fechar() {
 // Rótulos e opções vêm do catálogo: rot.<chave>, opt.<chave>.<valor> (ver rotulo_opcao), pad.<id> (direcionais e ajustes).
 const std::vector<const char*> GRAFICOS = {"aspect", "fmv_aspect", "menu_aspect", "scale", "fullscreen", "texture_pack", "sync", "renderer", "anisotropic",
     "anti_aliasing", "cas", "cas_strength", "fps", "hud_size"};
-const std::vector<const char*> ILUMINACAO = {"dyn_light", "bounce_light", "effect_light", "bloom_strength", "color_grade_strength", "fog", "particles", "water_reflection", "depth_of_field", "ao_mode", "ao_quality", "ao_intensity", "ao_radius", "ao_temporal", "ao_debug"};
+const std::vector<const char*> ILUMINACAO = {"dyn_light", "bounce_light", "effect_light", "bloom_strength", "color_grade_strength", "fog", "particles", "water_reflection", "depth_of_field", "ao_mode", "ao_quality", "ao_intensity", "ao_radius", "ao_temporal"};
 const std::vector<const char*> CAMERA = {"camera_mode"};
 const std::vector<const char*> CONTROLE = {"pad.deadzone", "pad.sensitivity", "pad.weapon_switch", "pad.weapon_wheel", "pad.invert_lx", "pad.invert_ly",
     "pad.invert_rx", "pad.invert_ry", "pad.invert_first_x", "pad.invert_first_y", "pad.rumble", "pad.icons", "pad.cross", "pad.circle", "pad.square", "pad.triangle", "pad.l1", "pad.r1", "pad.l2", "pad.r2",
