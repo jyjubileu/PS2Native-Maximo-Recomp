@@ -135,8 +135,7 @@ ok(recusa("scale", "5") and recusa("cas_strength", "7") and recusa("pad.cross", 
 configuracoes.gravar("pad.cross", "b")
 c = configuracoes.ler()
 ok(c["controle"]["cross"] == "b" and c["controle"]["circle"] == "a", "botão em uso: os dois trocam, como no menu do jogo")
-configuracoes.gravar("pad.weapon_wheel", "16")
-ok(recusa("pad.square", "paddle1"), "o botão da roda de armas não pode ir para outra ação")
+ok(recusa("pad.weapon_switch", "radial") and recusa("pad.weapon_wheel", "16"), "a roda de armas, retirada, é recusada")
 configuracoes.gravar("key.dpad_up", "44")  # Espaço era do X
 c = configuracoes.ler()
 ok(c["teclas"]["dpad_up"] == [44] and c["teclas"]["cross"] == [82], "tecla em uso: o X perde o Espaço e fica com a seta")

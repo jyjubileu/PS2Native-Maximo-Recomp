@@ -599,7 +599,7 @@ const std::vector<const char*> GRAFICOS = {"aspect", "fmv_aspect", "menu_aspect"
     "anti_aliasing", "cas", "cas_strength", "fps", "hud_size"};
 const std::vector<const char*> ILUMINACAO = {"dyn_light", "bounce_light", "effect_light", "bloom_strength", "color_grade_strength", "fog", "particles", "water_reflection", "depth_of_field", "ao_mode", "ao_quality", "ao_intensity", "ao_radius", "ao_temporal"};
 const std::vector<const char*> CAMERA = {"camera_mode"};
-const std::vector<const char*> CONTROLE = {"pad.deadzone", "pad.sensitivity", "pad.weapon_switch", "pad.weapon_wheel", "pad.invert_lx", "pad.invert_ly",
+const std::vector<const char*> CONTROLE = {"pad.deadzone", "pad.sensitivity", "pad.weapon_switch", "pad.invert_lx", "pad.invert_ly",
     "pad.invert_rx", "pad.invert_ry", "pad.invert_first_x", "pad.invert_first_y", "pad.rumble", "pad.icons", "pad.cross", "pad.circle", "pad.square", "pad.triangle", "pad.l1", "pad.r1", "pad.l2", "pad.r2",
     "pad.l3", "pad.r3", "pad.start", "pad.select", "pad.up", "pad.down", "pad.left", "pad.right"};
 const std::vector<const char*> TECLADO = {"mouse_sensitivity", "mouse_invert_x", "mouse_invert_y", "mouse_invert_first_x", "mouse_invert_first_y"};
