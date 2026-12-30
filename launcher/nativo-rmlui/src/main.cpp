@@ -349,6 +349,7 @@ void pedir_simples(const char* rota) {
 // ---------- aba Jogar, modal e diálogo de confirmação (REX-NATIVE-03, B2; app.js da v0.3.2) ----------
 bool g_destino_editado = false, g_cancelando = false;
 bool g_traduzindo = false;  // instalando ou removendo a tradução
+bool g_importando = false;  // lendo o disco do primeiro Maximo
 Uint32 g_evt_teste = 0;  // canal de teste (--teste): evento dos comandos do stdin
 bool g_teste_mouse = false;  // o teste assumiu o mouse: só valem os eventos injetados (marca kMouseTeste)
 constexpr SDL_MouseID kMouseTeste = 0x52455854;  // "REXT"
@@ -596,9 +597,10 @@ void pedir_fechar() {
 // ---------- abas Gráficos, Controles e Mods (REX-NATIVE-03, B3; renderConfig do app.js da v0.3.2) ----------
 // Rótulos e opções vêm do catálogo: rot.<chave>, opt.<chave>.<valor> (ver rotulo_opcao), pad.<id> (direcionais e ajustes).
 const std::vector<const char*> GRAFICOS = {"aspect", "fmv_aspect", "menu_aspect", "scale", "fullscreen", "texture_pack", "sync", "renderer", "anisotropic",
-    "anti_aliasing", "cas", "cas_strength", "fps", "hud_size"};
+    "anti_aliasing", "cas", "cas_strength", "fps", "hud_size", "scene_bars"};
 const std::vector<const char*> ILUMINACAO = {"dyn_light", "bounce_light", "effect_light", "bloom_strength", "color_grade_strength", "fog", "particles", "water_reflection", "depth_of_field", "ao_mode", "ao_quality", "ao_intensity", "ao_radius", "ao_temporal"};
 const std::vector<const char*> CAMERA = {"camera_mode"};
+const std::vector<const char*> MODS = {"debug_menu", "sword_hud", "random_enemies", "sword_drops"};
 const std::vector<const char*> CONTROLE = {"pad.deadzone", "pad.sensitivity", "pad.weapon_switch", "pad.invert_lx", "pad.invert_ly",
     "pad.invert_rx", "pad.invert_ry", "pad.invert_first_x", "pad.invert_first_y", "pad.rumble", "pad.icons", "pad.cross", "pad.circle", "pad.square", "pad.triangle", "pad.l1", "pad.r1", "pad.l2", "pad.r2",
     "pad.l3", "pad.r3", "pad.start", "pad.select", "pad.up", "pad.down", "pad.left", "pad.right"};
@@ -696,8 +698,8 @@ void html_se_mudou(const char* id, const std::string& rml) {  // não refaz o la
 void render_config() {
     const json::Valor &c = g_E["config"], &v = c["valores"], &esq = c["esquema"];
     const bool rodando = g_E["jogo"]["rodando"].verdade(), ilegivel = config_ilegivel(), sem_jogo = c["sem_jogo"].verdade(),
-               travado = rodando || ilegivel || sem_jogo;
-    for (const char* pg : {"g", "c"}) {  // sem o jogo, o aviso ocupa o lugar da introdução
+               travado = rodando || ilegivel || sem_jogo, importado = g_E["encantamentos"]["pronto"].verdade();
+    for (const char* pg : {"g", "c", "m"}) {  // sem o jogo, o aviso ocupa o lugar da introdução
         if (auto* e = el((std::string(pg) + "-instale").c_str())) e->SetProperty("display", sem_jogo ? "block" : "none");
         if (auto* e = el((std::string(pg) + "-intro").c_str())) e->SetProperty("display", sem_jogo ? "none" : "block");
     }
@@ -710,9 +712,12 @@ void render_config() {
         const auto linhas = [&](const std::vector<const char*>& chaves) {
             std::string r;
             for (const std::string k : chaves) {
+                const std::string ajuda = tem_texto("ajuda." + k) ? "<div class=\"nota\">" + esc(t("ajuda." + k)) + "</div>" : "";
                 r += "<div class=\"linha\"><div class=\"rotulo\">" + esc(rotulo_config(k)) + "</div>";
                 if (esq[k]["tipo"].str() == "flag") {
-                    r += "<div class=\"chave\" data-chave=\"" + k + "\" data-on=\"on\" data-off=\"off\"/></div>";
+                    r += "<div class=\"chave\" data-chave=\"" + k + "\" data-on=\"on\" data-off=\"off\"/>";
+                    if (k == "sword_drops") r += "<div class=\"btn\" id=\"btn-encantamentos\"/>";  // no lugar da chave, até importar
+                    r += "</div>" + ajuda;
                     continue;
                 }
                 r += "<select data-chave=\"" + k + "\">";
@@ -720,8 +725,7 @@ void render_config() {
                     r += "<option value=\"" + esc(o.str()) + "\">" + esc(rotulo_opcao(k, o.str())) + "</option>";
                 r += "</select>";
                 if (k == "menu_aspect") r += "<div class=\"btn\" id=\"btn-menu-arte\"><span>" + esc(t("cfg.menu_arte.escolher")) + "</span></div>";
-                r += "</div>";
-                if (k == "camera_mode") r += "<div class=\"nota\">" + esc(t("ajuda.camera_mode")) + "</div>";
+                r += "</div>" + ajuda;
             }
             return r;
         };
@@ -733,7 +737,7 @@ void render_config() {
                    grupo + "\"><span>" + esc(t("dlg.restaurar.sim")) + "</span></div></div>";
         };
         const std::pair<const char*, std::string> grades[] = {{"g-editaveis", linhas(GRAFICOS)}, {"g-iluminacao", linhas(ILUMINACAO) + restaurar("iluminacao") + restaurar("tudo")},
-            {"c-camera", linhas(CAMERA)}, {"c-controle", linhas(CONTROLE) + restaurar("controle")}, {"c-teclado", teclas + restaurar("teclado")}};
+            {"m-mods", linhas(MODS)}, {"c-camera", linhas(CAMERA)}, {"c-controle", linhas(CONTROLE) + restaurar("controle")}, {"c-teclado", teclas + restaurar("teclado")}};
         for (const auto& [id, rml] : grades)
             if (auto* e = el(id)) e->SetInnerRML(rml), g_config_montada = true;
     }
@@ -771,7 +775,14 @@ void render_config() {
         } else if (e->IsClassSet("chave")) {
             e->SetClass("ligada", !ilegivel && (k == "sync" ? val != "immediate" : val == e->GetAttribute<Rml::String>("data-on", "")));
             e->SetClass("desabilitada", travado);
+            if (k == "sword_drops") e->SetProperty("display", importado ? "block" : "none");
         }
+    }
+    if (auto* b = el("btn-encantamentos")) {
+        b->SetProperty("display", importado ? "none" : "inline-flex");
+        const std::string x = "<span>" + esc(t(g_importando ? "enc.importando" : "enc.importar")) + "</span>";
+        if (b->GetInnerRML() != x) b->SetInnerRML(x);
+        b->SetClass("desabilitado", travado || g_importando);
     }
     if (auto* b = el("btn-menu-arte")) b->SetProperty("display", v["menu_aspect"].str() == "art" ? "inline-flex" : "none");  // só com "4:3 com arte"
     g_render = false;
@@ -791,10 +802,20 @@ void render_config() {
     g.doc->QuerySelectorAll(ts, "[data-restaurar]");
     for (auto* e : ts)
         if (e->HasAttribute("data-restaurar")) e->SetClass("desabilitado", travado);
-    for (const char* f : {"mods", "atualizacoes"}) {
-        const json::Valor& x = g_E["futuros"][f];
-        html_se_mudou(("futuro-" + std::string(f)).c_str(), x.nulo() ? "" : corpo_futuro(x));
-    }
+}
+
+void importar_encantamentos() {
+    g_back.pedir("/api/encantamentos/escolher", "{}", [](bool ok, const json::Valor& d, const std::string& erro) {
+        if (!ok) return aviso(erro);
+        if (d["caminho"].str().empty()) return;
+        g_importando = true;
+        render_config();
+        g_back.pedir("/api/encantamentos/importar", "{\"caminho\":" + json::aspas(d["caminho"].str()) + "}", [](bool ok, const json::Valor&, const std::string& erro) {
+            g_importando = false;
+            aviso(ok ? t("enc.pronto") : erro);
+            atualizar_estado();
+        });
+    });
 }
 
 // ---------- navegação por controle (SDL3 gamepad) e pelas setas (B3) ----------
@@ -952,7 +973,8 @@ void mover(int dir) {
         // distância lateral: zero quando as faixas se sobrepõem (mesma linha ou coluna)
         const float a0 = vert ? pf.x : pf.y, a1 = a0 + (vert ? tf.x : tf.y), b0 = vert ? pe.x : pe.y, b1 = b0 + (vert ? te.x : te.y);
         const float lat = std::max(0.f, std::max(a0 - b1, b0 - a1));
-        const float n = prim + 3.f * lat + (lat > 0 ? 400.f * g.escala : 0.f);  // mesma linha ou coluna primeiro
+        const float n = f->IsClassSet("aba") ? prim + .1f * lat  // da aba para a página: a primeira linha
+                                             : prim + 3.f * lat + (lat > 0 ? 400.f * g.escala : 0.f);  // mesma linha ou coluna primeiro
         if (n < nota) nota = n, melhor = e;
     }
     if (melhor) focar(melhor);
@@ -1203,6 +1225,7 @@ public:
             if (id == "btn-procurar") return procurar_iso();
             if (id == "btn-menu-arte") return escolher_menu_arte();
             if (id == "btn-traducao") return escolher_traducao();
+            if (id == "btn-encantamentos") return importar_encantamentos();
             if (id == "btn-traducao-remover") return pedir_traducao("/api/traducao/remover", "{}");
             if (id == "btn-verificar") return verificar();
             if (id == "btn-cancelar") return cancelar_instalacao();

@@ -31,7 +31,7 @@ IGNORAR_LAUNCHER = shutil.ignore_patterns("data", "__pycache__", "empacotar.py",
 # Defender já acusou o zip da 0.9.0 como Trojan:Script (REX-NATIVE-19)
 SCRIPTS_USADOS = {"scripts/build_maximo.py", "scripts/disc.py", "scripts/pnach.py"}
 SCRIPTS_EXT = {".py", ".ps1", ".sh", ".mjs", ".awk", ".cs", ".cmd", ".bat", ".js"}
-FORA_DA_FONTE = ("app", "server", "web", "tools", "third_party/wgpu-native/lib/wgpu_native.dll",
+FORA_DA_FONTE = ("app", "server", "web", "tools", "scripts/espada", "scripts/hud-espada", "third_party/wgpu-native/lib/wgpu_native.dll",
                  "third_party/wgpu-native/lib/libwgpu_native.dll.a", "third_party/sdl2/lib/libSDL2_test.a")
 # artes que só a página do WebView2 usa; as do ReX Native estão em imagens/
 IMAGENS_WEB = ("logo_maximo_rex_vs_army_of_zin.png", "maximo_e_companheira.png", "fundo_atmosferico_recriado_sem_ui.png",

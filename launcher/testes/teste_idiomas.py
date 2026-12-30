@@ -115,16 +115,17 @@ def ids(tabela):
 
 
 proprios = {"cross", "circle", "square", "triangle", "l1", "r1", "l2", "r2", "l3", "r3", "start", "select"}  # nome_botao_ps2()
-for tabela in ("GRAFICOS", "ILUMINACAO", "CAMERA", "TECLADO"):
+for tabela in ("GRAFICOS", "ILUMINACAO", "CAMERA", "TECLADO", "MODS"):
     montadas |= {"rot." + x for x in ids(tabela)}
 montadas |= {x for x in ids("CONTROLE") if x[4:] not in proprios}
 montadas |= {"pad." + x[5:] if x.startswith("dpad_") else "tecla." + x for x in ids("TECLAS")}
 montadas |= {f"mouse.{n}" for n in (1000, 1001, 1002, 1003, 1004, 1010, 1011)}
 from rexlauncher.configuracoes import ESQUEMA, TECLAS  # noqa: E402
-ok(set(ids("GRAFICOS") + ids("ILUMINACAO") + ids("CAMERA") + ids("CONTROLE") + ids("TECLADO")) | {"language", "ui_language"} == set(ESQUEMA),
+ok(set(ids("GRAFICOS") + ids("ILUMINACAO") + ids("CAMERA") + ids("MODS") + ids("CONTROLE") + ids("TECLADO")) | {"language", "ui_language"} == set(ESQUEMA),
    "toda opção do esquema tem uma linha no launcher (e vice-versa)")
 ok(set(ids("TECLAS")) == set(TECLAS), "toda ação do teclado tem uma linha no launcher")
 montadas |= {f"opt.{k}.{x}" for k in ("ao_mode", "ao_quality", "pad.weapon_switch", "pad.icons") for x in ESQUEMA[k][1]}
+montadas |= {f"ajuda.{k}" for k in ["camera_mode", *ids("MODS")]}
 montadas.add("opt.anisotropic.1")  # os outros valores aparecem como "2x"
 montadas |= {"cfg.restaurar_" + g for g in ("iluminacao", "tudo", "controle", "teclado")}
 for d in set(re.findall(r'confirmar\("(\w+)"', cpp)):
@@ -193,7 +194,7 @@ except ValueError:
 ok(rejeitou and idioma.atual() == "fr", "rota /api/idioma recusa código inválido")
 try:
     ok(servidor.estado_geral()["launcher"]["idioma"] == "fr", "estado_geral() informa launcher.idioma")
-    ok(servidor.estado_geral()["futuros"]["mods"]["titulo"] == cats["fr"]["futuro.mods.titulo"], "o estado já vem traduzido (futuros)")
+    ok(servidor.estado_geral()["futuros"]["saves_backup"]["titulo"] == cats["fr"]["futuro.saves_backup.titulo"], "o estado já vem traduzido (futuros)")
 except Exception as e:  # noqa: BLE001
     ok(False, f"estado_geral() falhou: {e!r}")
 ok(hashlib.sha256(ini.read_bytes()).hexdigest() == sha0, "a troca de idioma não alterou o rex-settings.ini existente")

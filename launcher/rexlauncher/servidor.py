@@ -17,7 +17,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlparse
 
-from . import ambiente, configuracoes, execucao, futuros, idioma, instalacao, instalador, iso, menu_arte, preferencias, saves, traducao
+from . import ambiente, configuracoes, encantamentos, execucao, futuros, idioma, instalacao, instalador, iso, menu_arte, preferencias, saves, traducao
 
 log = logging.getLogger("rexlauncher")
 TOKEN = secrets.token_urlsafe(24)
@@ -68,6 +68,7 @@ def estado_geral() -> dict:
         "jogo": execucao.estado(),
         "saves": saves.estado(),
         "traducao": traducao.estado(),
+        "encantamentos": encantamentos.estado(),
         "config": configuracoes.ler(),
         "futuros": futuros.estado(),
     }
@@ -85,6 +86,8 @@ ROTAS_POST = {
     "/api/musica": lambda c: {"musica": preferencias.atualizar(musica=c.get("ligada") is True)["musica"]},
     "/api/config": lambda c: configuracoes.gravar(str(c.get("chave")), str(c.get("valor"))),
     "/api/menu_arte/escolher": lambda _: menu_arte.escolher(),
+    "/api/encantamentos/escolher": lambda _: encantamentos.escolher(),
+    "/api/encantamentos/importar": lambda c: encantamentos.importar(Path(str(c.get("caminho", "")))),
     "/api/traducao/escolher": lambda _: traducao.escolher(),
     "/api/traducao/instalar": lambda c: traducao.instalar(Path(str(c.get("caminho", "")))),
     "/api/traducao/remover": lambda _: traducao.remover(),

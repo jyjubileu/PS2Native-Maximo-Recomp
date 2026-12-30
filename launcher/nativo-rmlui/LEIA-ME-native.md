@@ -52,6 +52,15 @@ Ligue em **Gráficos**, no launcher, ou com **F1** durante o jogo. Ela traz a lu
 a luz rebatida, o reflexo na água e a profundidade de campo. Cada um tem a sua barra, e 0% desliga. Se o jogo ficar lento,
 diminua primeiro a resolução interna.
 
+## Itens do primeiro Maximo (opcional)
+
+Baús e inimigos passam a deixar os encantamentos de *Maximo: Ghosts to Glory* para a primeira espada: fogo, gelo, sol e Armagedom. Os modelos, os
+sons e as partículas vêm do **seu** disco: o MaximoRex não traz nada dele.
+
+1. Tenha a ISO do disco europeu de *Maximo: Ghosts to Glory* (SLES_507.03). Outras versões são recusadas.
+2. Com o jogo fechado, na página **Mods**, em **Itens do primeiro Maximo**, clique em **Importar…** e aponte a ISO. Leva alguns segundos.
+3. O botão vira uma chave, já ligada. A ISO não é mais usada: os arquivos (~2 MB) ficam em `jogo\saves\encantamentos\`. Não os distribua.
+
 ## Tradução do jogo (opcional)
 
 O português é o sexto idioma do jogo e vem da tradução feita por fãs, no formato `.xdelta`. O launcher a instala. Ele não vem com nenhuma e não baixa nenhuma: pegue o arquivo no
@@ -102,7 +111,7 @@ forma limpa e pode ser retomada.
 | JOGAR | Liberado só com a instalação verificada e a ISO conferida. A saída do jogo vai para `<pasta>\logs\jogo-*.log`. |
 | Configurações | As mesmas opções do F1 do jogo, gravadas no `<pasta>\saves\rex-settings.ini`. Só aceita valores do runtime. Backup do original em `rex-settings.ini.launcher-bak`. Fica bloqueado com o jogo aberto e antes da instalação. |
 | Controles | Câmera, controle, teclado e mouse, com as teclas remapeáveis. |
-| Mods | Reservada (Mod Loader e atualizações em desenvolvimento). |
+| Mods | Menu de debug, HUD da espada, inimigos aleatórios e itens do primeiro Maximo (depois de importar), as mesmas opções da aba Mods das OPTIONS do jogo. |
 | Saves | Mostra o Memory Card (`<pasta>\saves\maximo.ps2`) e abre a pasta. |
 | Suporte | Ko-fi e LivePix (abrem o navegador) |
 

@@ -154,10 +154,9 @@
 	</div>
 	<div class="pagina pagina-cheia" id="pg-mods">
 		<h1 data-t="mods.titulo">Mods</h1>
-		<div class="colunas">
-			<div class="bloco futuro futuro-grande" id="futuro-mods"/>
-			<div class="bloco futuro futuro-grande" id="futuro-atualizacoes"/>
-		</div>
+		<p class="intro" id="m-intro" data-t="ctrl.intro.rml">As mesmas opções do menu do jogo. Com o jogo aberto, use OPTIONS no menu do jogo.</p>
+		<p class="instale" id="m-instale" data-t="cfg.instale_primeiro"/>
+		<div class="grade-opcoes" id="m-mods"/>
 	</div>
 
 	<div class="rodape">

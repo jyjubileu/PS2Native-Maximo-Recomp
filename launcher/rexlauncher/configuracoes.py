@@ -17,8 +17,13 @@ ESQUEMA = {
     "fmv_aspect":      ("opcao", ["stretch", "pillarbox", "zoom"], "pillarbox"),
     "ui_language":     ("opcao", ["pt-BR", "en", "es", "fr", "de", "it"], "pt-BR"),  # idioma do menu do jogo = o do launcher (F1IDIOMA-01)
     "menu_aspect":     ("opcao", ["stretch", "pillarbox", "art"], "stretch"),
+    "scene_bars":      ("flag", _LIGA, "off"),  # barras pretas das cenas
     "hud_size":        ("opcao", [str(n) for n in range(50, 151, 5)], "100"),
     "camera_mode":     ("opcao", ["classic", "modern"], "classic"),
+    "debug_menu":      ("flag", _LIGA, "off"),  # aba Mods
+    "sword_hud":       ("flag", _LIGA, "off"),
+    "random_enemies":  ("flag", _LIGA, "off"),
+    "sword_drops":     ("flag", _LIGA, "off"),  # só aparece depois de importar (encantamentos.py)
     "fullscreen":      ("flag", _LIGA, "off"),
     "texture_pack":    ("flag", _LIGA, "off"),
     "sync":            ("opcao", ["auto", "fifo", "immediate"], "auto"),
