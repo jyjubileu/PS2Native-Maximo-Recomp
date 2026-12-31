@@ -312,11 +312,11 @@ input.text.desabilitado { opacity: 0.5; }
 .grade-opcoes { display: flex; flex-wrap: wrap; justify-content: space-between; }
 .grade-opcoes .linha { width: 621dp; height: 46dp; }
 .grade-opcoes .linha .rotulo { flex: 1; }
+#m-mods .linha { width: 100%; }  /* a chave embaixo da aba: o controle desce até ela */
+#m-mods .nota { width: 100%; margin: 4dp 0 14dp 0; }
 .grade-opcoes select, .grade-opcoes select selectbox { width: 230dp; }
 .grade-opcoes .tecla { width: 230dp; justify-content: center; font-size: 15dp; white-space: nowrap; overflow: hidden; }
 .grade-opcoes .tecla.capturando { border-color: #f3dca0; color: #f3dca0; }
-.futuro-grande { margin: 0; padding: 26dp; font-size: 15dp; }
-.futuro-grande strong { font-size: 20dp; margin-bottom: 8dp; }
 
 /* ---------- navegação por controle e teclado (B3): o destaque só aparece com body.navegando (o mouse o desliga) ---------- */
 .aba, select, .chave, .link, .link-vermelho, .abrir, .botao-jogar, input.text { tab-index: auto; }

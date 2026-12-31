@@ -65,6 +65,13 @@
       "defaults": {"menu_aspect": "stretch"}
     },
     {
+      "id": "hud_size",
+      "label": "HUD Size",
+      "group": "Display",
+      "slider": {"key": "hud_size", "min": 50, "max": 150, "step": 5, "format": "%.0f"},
+      "defaults": {"hud_size": "100"}
+    },
+    {
       "id": "scale",
       "label": "Internal Resolution",
       "group": "Display",
@@ -259,6 +266,17 @@
       "group": "Controls",
       "choices": [{"label": "Off", "set": {"pad.rumble": "off"}}, {"label": "On", "set": {"pad.rumble": "on"}}],
       "defaults": {"pad.rumble": "on"}
+    },
+    {
+      "id": "pad_icons",
+      "label": "Button Prompts",
+      "group": "Controls",
+      "choices": [
+        {"label": "Automatic", "set": {"pad.icons": "auto"}},
+        {"label": "Xbox", "set": {"pad.icons": "xbox"}},
+        {"label": "PlayStation", "set": {"pad.icons": "playstation"}}
+      ],
+      "defaults": {"pad.icons": "auto"}
     },
     {
       "id": "pad_deadzone",

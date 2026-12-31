@@ -27,6 +27,15 @@ ASSETS_NATIVO = ("inicio.rml", "rex.rcss", "icones.rcss", "icones.png",  # ui-rm
                  *(f"../../imagens/{i}.png" for i in ("fundo", "esquerda", "centro", "direita", "lua")))  # artes da cena, fora do Git como os outros PNGs
 IGNORAR_LAUNCHER = shutil.ignore_patterns("data", "__pycache__", "empacotar.py", "zipar.py", "testes", "nativo", "nativo-rmlui", "ferramentas",
                                           "*.pyc")
+# A instalação só roda estes três scripts. Os outros ficam de fora: o Start.cmd do projeto original abre um PowerShell escondido, e o
+# Defender já acusou o zip da 0.9.0 como Trojan:Script (REX-NATIVE-19)
+SCRIPTS_USADOS = {"scripts/build_maximo.py", "scripts/disc.py", "scripts/pnach.py"}
+SCRIPTS_EXT = {".py", ".ps1", ".sh", ".mjs", ".awk", ".cs", ".cmd", ".bat", ".js"}
+FORA_DA_FONTE = ("app", "server", "web", "tools", "scripts/espada", "scripts/hud-espada", "third_party/wgpu-native/lib/wgpu_native.dll",
+                 "third_party/wgpu-native/lib/libwgpu_native.dll.a", "third_party/sdl2/lib/libSDL2_test.a")
+# artes que só a página do WebView2 usa; as do ReX Native estão em imagens/
+IMAGENS_WEB = ("logo_maximo_rex_vs_army_of_zin.png", "maximo_e_companheira.png", "fundo_atmosferico_recriado_sem_ui.png",
+               "faixa_hero_completa.png", "inimigos_direita_com_fundo.png", "icone_maximo_rex_64.png")
 IMAGENS = "imagens"  # fora do manifesto: o usuário troca estas artes, e a verificação não deve acusá-las
 WEBVIEW2_SDK = "toolchain/webview2-sdk/1.0.4370.26/pacote"  # Microsoft.Web.WebView2 do nuget.org (REX-LAUNCHER-NATIVE-01)
 
@@ -56,6 +65,18 @@ def arquivos_da_pasta(bancada: Path, fonte: Path) -> tuple[list[str], str]:
     for r in arquivos:
         soma.update(r.encode() + b"\0" + hashlib.sha1((fonte / r).read_bytes()).digest())
     return arquivos, soma.hexdigest()
+
+
+def enxugar(fonte: Path) -> None:
+    """Tira da cópia da fonte o que a instalação não usa. Os tests/*.cpp ficam: o CMake exige que existam."""
+    for rel in FORA_DA_FONTE:
+        alvo = fonte / rel
+        shutil.rmtree(alvo) if alvo.is_dir() else alvo.unlink(missing_ok=True)
+    for p in list(fonte.rglob("*")):
+        if p.is_file() and p.suffix.lower() in SCRIPTS_EXT and p.relative_to(fonte).as_posix() not in SCRIPTS_USADOS:
+            p.unlink()
+    if faltam := [r for r in SCRIPTS_USADOS if not (fonte / r).is_file()]:
+        sys.exit(f"Faltam na fonte: {', '.join(faltam)}")
 
 
 def main() -> int:
@@ -106,6 +127,7 @@ def main() -> int:
     log("third_party (wgpu-native, SDL2, shaderc)")
     # O DXC fica de fora: os termos da Microsoft não combinam com a GPL. Só o renderizador antigo o usava; sem ele, vale o FXC do Windows
     shutil.copytree((a.fonte or bancada / "repo") / "third_party", fonte / "third_party", dirs_exist_ok=True, ignore=shutil.ignore_patterns("dxc"))
+    enxugar(fonte)
 
     log("gravações: só entries.txt (endereços); overlays/vu0/vu1 ficam de fora")
     for perfil in ("4x3", "16x9"):
@@ -126,7 +148,7 @@ def main() -> int:
     log("launcher")
     ignorar = IGNORAR_LAUNCHER
     if a.host == "nativo":  # sem a página web do WebView2 (index.html, css, js); o servidor.py só fornece a tabela de rotas ao --ipc
-        web = shutil.ignore_patterns("index.html", "css", "js", "MaximoReX-Launcher.cmd", "LEIA-ME.md")
+        web = shutil.ignore_patterns("index.html", "css", "js", "MaximoReX-Launcher.cmd", "LEIA-ME.md", *IMAGENS_WEB)
         ignorar = lambda d, nomes: set(IGNORAR_LAUNCHER(d, nomes)) | set(web(d, nomes))  # noqa: E731
     shutil.copytree(AQUI, saida / "launcher", ignore=ignorar)
     leiame = AQUI / "nativo-rmlui" / "LEIA-ME-native.md" if a.host == "nativo" else AQUI / "LEIA-ME.md"
@@ -224,7 +246,7 @@ def manifesto_final(saida: Path, runtime: Path, commit: str, a, ambiente, extras
                                                          "sha256": hashlib.sha256(p.read_bytes()).hexdigest()}
     arquivos.update(extras or {})  # ferramentas baixadas: ausentes da pasta, presentes no manifesto
     manifesto = {
-        "launcher": ambiente.LAUNCHER_VERSAO, "base": "Plus (teste)" if a.fonte else a.tag, "commit": commit, "ferramentas": a.ferramentas,
+        "launcher": ambiente.LAUNCHER_VERSAO, "base": "Plus" if a.fonte else a.tag, "commit": commit, "ferramentas": a.ferramentas,
         "gerado": time.strftime("%Y-%m-%d %H:%M:%S"), "iso_sha256": ambiente.ISO_SHA256,
         "total_bytes": sum(v["tam"] for v in arquivos.values()), "arquivos": arquivos,
     }

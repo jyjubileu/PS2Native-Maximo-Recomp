@@ -161,7 +161,7 @@ time.sleep(20)
 vivo = execucao.estado()["rodando"]
 log = Path(r["log"]).read_text(encoding="utf-8", errors="replace")
 subprocess.run(["taskkill", "/PID", str(r["pid"]), "/T", "/F"], capture_output=True)
-ok(vivo and "[gpu]" in log, f"JOGAR abriu o jogo (vivo após 20 s, log {len(log.splitlines())} linhas: {r['log']})")
+ok(vivo and "drawing with pcsx2" in log, f"JOGAR abriu o jogo (vivo após 20 s, log {len(log.splitlines())} linhas: {r['log']})")
 
 falhas = [m for c, m in resultados if not c and m]
 print(f"\n{sum(1 for c, m in resultados if c and m)}/{sum(1 for _, m in resultados if m)} passaram")

@@ -17,7 +17,13 @@ ESQUEMA = {
     "fmv_aspect":      ("opcao", ["stretch", "pillarbox", "zoom"], "pillarbox"),
     "ui_language":     ("opcao", ["pt-BR", "en", "es", "fr", "de", "it"], "pt-BR"),  # idioma do menu do jogo = o do launcher (F1IDIOMA-01)
     "menu_aspect":     ("opcao", ["stretch", "pillarbox", "art"], "stretch"),
+    "scene_bars":      ("flag", _LIGA, "off"),  # barras pretas das cenas
+    "hud_size":        ("opcao", [str(n) for n in range(50, 151, 5)], "100"),
     "camera_mode":     ("opcao", ["classic", "modern"], "classic"),
+    "debug_menu":      ("flag", _LIGA, "off"),  # aba Mods
+    "sword_hud":       ("flag", _LIGA, "off"),
+    "random_enemies":  ("flag", _LIGA, "off"),
+    "sword_drops":     ("flag", _LIGA, "off"),  # só aparece depois de importar (encantamentos.py)
     "fullscreen":      ("flag", _LIGA, "off"),
     "texture_pack":    ("flag", _LIGA, "off"),
     "sync":            ("opcao", ["auto", "fifo", "immediate"], "auto"),
@@ -43,19 +49,22 @@ ESQUEMA = {
     "ao_intensity":    ("opcao", [str(n) for n in range(0, 101, 10)], "65"),
     "ao_radius":       ("opcao", [str(n) for n in range(25, 401, 25)], "100"),
     "ao_temporal":     ("flag", _LIGA, "off"),
-    "ao_debug":        ("opcao", ["off", "depth", "ao"], "off"),
     "mouse_sensitivity": ("opcao", [str(n) for n in range(20, 301, 10)], "100"),
     "mouse_invert_x":  ("flag", _LIGA, "off"),
     "mouse_invert_y":  ("flag", _LIGA, "off"),
+    "mouse_invert_first_x": ("flag", _LIGA, "off"),
+    "mouse_invert_first_y": ("flag", _LIGA, "off"),
     "pad.deadzone":    ("opcao", [str(n) for n in range(0, 41, 5)], "0"),
     "pad.sensitivity": ("opcao", [str(n) for n in range(50, 151, 10)], "100"),
-    "pad.weapon_switch": ("opcao", ["original", "radial", "dpad"], "original"),
-    "pad.weapon_wheel": ("opcao", ["-1", "15", "16", "17", "18", "19", "20"], "-1"),  # só os botões que o mapa padrão deixa livres
+    "pad.weapon_switch": ("opcao", ["original", "dpad"], "original"),
+    "pad.icons":       ("opcao", ["auto", "xbox", "playstation"], "auto"),
     "pad.rumble":      ("flag", _LIGA, "on"),
     "pad.invert_lx":   ("flag", _LIGA, "off"),
     "pad.invert_ly":   ("flag", _LIGA, "off"),
     "pad.invert_rx":   ("flag", _LIGA, "off"),
     "pad.invert_ry":   ("flag", _LIGA, "off"),
+    "pad.invert_first_x": ("flag", _LIGA, "off"),
+    "pad.invert_first_y": ("flag", _LIGA, "off"),
 }
 # botões físicos com o nome que o SDL2 dá a cada um, na ordem dos números dele (o 5, guide, abre o menu do jogo)
 _SDL = ["a", "b", "x", "y", "back", "guide", "start", "leftstick", "rightstick", "leftshoulder", "rightshoulder", "dpup", "dpdown",
@@ -133,6 +142,8 @@ def ler() -> dict:
                 (pad if k.startswith("pad.") else valores)[k.removeprefix("pad.") if k.startswith("pad.") else k] = v
     if valores.get("scale") == "0":
         del valores["scale"]  # "automático" do runtime = o padrão
+    if pad.get("weapon_switch") == "radial":
+        del pad["weapon_switch"]  # a roda de armas das versões antigas: o jogo volta ao padrão
     return {
         "arquivo": str(p) if p else "", "existe": existe, "legivel": legivel, "aviso": aviso,
         "sem_jogo": not (pasta and pasta.is_dir()),  # a instalação cria a pasta dos saves no começo
@@ -235,20 +246,15 @@ def _mudancas(chave: str, valor: str, atual: dict) -> dict:
                 mudou[f"key.{outra}"] = ", ".join(str(t) for t in [*resto, *(t for t in saem if t not in resto)])
         return mudou
     botao = chave.removeprefix("pad.")
-    if botao in BOTOES or botao == "weapon_wheel":
+    if botao in BOTOES:
         mapa = {k: atual["controle"].get(k, v) for k, v in BOTOES.items()}
-        roda = valor if botao == "weapon_wheel" else atual["controle"].get("weapon_wheel", "-1")
         mudou = {}
         if len(set(mapa.values())) < len(mapa):  # o jogo também volta ao mapa padrão quando há botões repetidos
             mapa = dict(BOTOES)
             mudou = {f"pad.{k}": v for k, v in mapa.items()}
         mudou[chave] = valor
-        if botao in BOTOES:
-            for outro, b in mapa.items():
-                if outro != botao and b == valor:
-                    mudou[f"pad.{outro}"] = mapa[outro] = mapa[botao]
-            mapa[botao] = valor
-        if roda.isdecimal() and int(roda) < len(_SDL) and _SDL[int(roda)] in mapa.values():
-            raise ValueError(idioma.t("cfg.botao_roda"))
+        for outro, b in mapa.items():
+            if outro != botao and b == valor:
+                mudou[f"pad.{outro}"] = mapa[botao]
         return mudou
     return {chave: valor}
