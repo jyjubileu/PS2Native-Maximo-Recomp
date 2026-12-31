@@ -270,7 +270,7 @@ void render() {
     const std::string pasta = E["saves"]["pasta"].str();
     texto("h-saves", pasta.empty() ? t("ini.saves_vazio") : pasta);
     const std::string base = inst["base"].str();
-    texto("rodape-versao", "Launcher v" + E["launcher"]["versao"].str() + " (" + E["launcher"]["canal"].str() + ")" +
+    texto("rodape-versao", "Launcher v" + E["launcher"]["versao"].str() +
                                (base.empty() ? "" : " · " + base));
     render_config();  // painel do Início e abas Gráficos, Controles e Mods (B3)
     render_jogar();

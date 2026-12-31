@@ -11,8 +11,7 @@ from pathlib import Path
 LAUNCHER_DIR = Path(__file__).resolve().parent.parent  # .../launcher
 UI_DIR = LAUNCHER_DIR / "ui"
 
-LAUNCHER_VERSAO = "1.0.0"
-LAUNCHER_CANAL = "experimental"
+LAUNCHER_VERSAO = "1.0"
 EXECUTAVEL = "MaximoReX-Launcher.exe"  # janela que chama o backend; o --ipc troca para o MaximoReX-Native.exe
 
 # ISO PAL SLES_517.59 (CRC 86E533E0), registrada em reference\expected.json da bancada.

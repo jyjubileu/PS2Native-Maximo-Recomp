@@ -343,7 +343,7 @@ function renderInstalacao() {
   $("#j-cartao").textContent = s.cartao || "—";
   $("#j-cartao-info").textContent = s.cartao_existe ? `${(s.tamanho / 1048576).toFixed(1)} MB · modificado em ${s.modificado}`
                                                     : "Ainda não criado (o jogo cria na primeira execução).";
-  $("#rodape-versao").textContent = `Launcher v${E.launcher.versao} (${E.launcher.canal})` + (inst.base ? ` · ${inst.base}` : "");
+  $("#rodape-versao").textContent = `Launcher v${E.launcher.versao}` + (inst.base ? ` · ${inst.base}` : "");
 }
 
 function renderFuturos() {

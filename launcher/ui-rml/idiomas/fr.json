@@ -85,7 +85,7 @@
  "rod.musica_vazia": "Musique : dossier vide",
  "rod.leiame": "Lisez-moi",
  "rod.suporte": "Assistance",
- "notas.titulo": "Notes de version — 1.0.0",
+ "notas.titulo": "Notes de version — 1.0",
  "notas.corpo.rml": "<p>Toutes les nouveautés sont désactivées au départ ou peuvent l'être. La mise à jour conserve vos sauvegardes et vos options.</p><p><strong>Mods (désactivés par défaut)</strong></p><li>• Ennemis aléatoires : chaque niveau tire au sort des ennemis de tous les mondes. Parfois, un boss miniature apparaît.</li><li>• ATH épée : vie, pouvoir et charges sur une épée qui change selon l'enchantement.</li><li>• Objets du premier Maximo : enchantements de feu, de glace, du soleil et d'Armageddon, importés de votre disque européen de Ghosts to Glory.</li><li>• Menu de débogage : caméra libre, choix du niveau, salle des modèles, apparences de Maximo et plus. S'ouvre avec F1 ou L1 + R1 + Select.</li><p><strong>Jeu</strong></p><li>• Boutons Xbox ou PlayStation dans les textes du jeu.</li><li>• Taille du HUD réglable, de 50 à 150 %.</li><li>• Scènes sans les bandes noires ; vous pouvez les rétablir dans Graphismes.</li><li>• Carte et compteur de coups adaptés au 16:9.</li><p><strong>Corrections</strong></p><li>• Écran bleu avec l'éclairage dynamique sur certaines cartes graphiques.</li><li>• Le jeu se fermait avec le filtrage temporel activé.</li><li>• Textures HD qui disparaissaient ou revenaient à l'original.</li><li>• La caméra pouvait rester bloquée dos à Maximo.</li><p>Code source ouvert : licence GPL-3.0. Pas encore de mises à jour automatiques.</p>",
  "dlg.fechar.titulo": "Fermer le launcher ?",
  "dlg.fechar.texto": "Une installation est en cours. La fermer maintenant l'interrompt ; elle pourra être reprise plus tard.",

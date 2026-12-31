@@ -14,9 +14,9 @@ BEGIN
     BEGIN
       VALUE "CompanyName", "Maximo ReX"
       VALUE "FileDescription", "Maximo ReX Launcher (ReX Native)"
-      VALUE "FileVersion", "1.0.0"
+      VALUE "FileVersion", "1.0"
       VALUE "ProductName", "Maximo ReX Launcher"
-      VALUE "ProductVersion", "1.0.0 experimental"
+      VALUE "ProductVersion", "1.0"
       VALUE "OriginalFilename", "MaximoReX-Native.exe"
     END
   END

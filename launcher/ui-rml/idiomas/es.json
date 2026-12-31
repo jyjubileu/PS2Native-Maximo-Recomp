@@ -85,7 +85,7 @@
  "rod.musica_vazia": "Música: carpeta vacía",
  "rod.leiame": "Léeme",
  "rod.suporte": "Soporte",
- "notas.titulo": "Notas de la versión — 1.0.0",
+ "notas.titulo": "Notas de la versión — 1.0",
  "notas.corpo.rml": "<p>Todo lo nuevo viene desactivado o se puede desactivar. Al actualizar se conservan tus partidas y opciones.</p><p><strong>Mods (desactivados de fábrica)</strong></p><li>• Enemigos aleatorios: cada nivel sortea enemigos de todos los mundos. A veces aparece un jefe en miniatura.</li><li>• HUD de la espada: vida, poder y cargas en una espada que cambia con el encantamiento.</li><li>• Objetos del primer Maximo: encantamientos de fuego, hielo, sol y Armagedón, importados de tu disco europeo de Ghosts to Glory.</li><li>• Menú de depuración: cámara libre, elección de nivel, sala de modelos, aspectos de Maximo y más. Se abre con F1 o L1 + R1 + Select.</li><p><strong>Juego</strong></p><li>• Botones de Xbox o PlayStation en los textos del juego.</li><li>• Tamaño del HUD ajustable, del 50 al 150 %.</li><li>• Escenas sin las barras negras; puedes recuperarlas en Gráficos.</li><li>• Mapa y contador de golpes adaptados a 16:9.</li><p><strong>Correcciones</strong></p><li>• Pantalla azul con la iluminación dinámica en algunas tarjetas gráficas.</li><li>• El juego se cerraba con el filtrado temporal activado.</li><li>• Texturas HD que desaparecían o volvían a la original.</li><li>• La cámara podía quedarse atascada de espaldas a Maximo.</li><p>Código abierto: licencia GPL-3.0. Todavía no hay actualizaciones automáticas.</p>",
  "dlg.fechar.titulo": "¿Cerrar el launcher?",
  "dlg.fechar.texto": "Hay una instalación en curso. Cerrar ahora la interrumpe; podrás reanudarla después.",

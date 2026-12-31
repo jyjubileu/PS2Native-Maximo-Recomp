@@ -85,7 +85,7 @@
  "rod.musica_vazia": "Musica: cartella vuota",
  "rod.leiame": "Leggimi",
  "rod.suporte": "Supporto",
- "notas.titulo": "Note di versione — 1.0.0",
+ "notas.titulo": "Note di versione — 1.0",
  "notas.corpo.rml": "<p>Tutte le novità sono spente all'inizio o si possono spegnere. L'aggiornamento conserva salvataggi e opzioni.</p><p><strong>Mod (spente di fabbrica)</strong></p><li>• Nemici casuali: ogni livello sorteggia nemici di tutti i mondi. A volte compare un boss in miniatura.</li><li>• HUD spada: vita, potere e cariche su una spada che cambia con l'incantesimo.</li><li>• Oggetti del primo Maximo: incantesimi di fuoco, ghiaccio, sole e Armageddon, importati dal tuo disco europeo di Ghosts to Glory.</li><li>• Menu di debug: telecamera libera, scelta del livello, sala dei modelli, aspetti di Maximo e altro. Si apre con F1 o L1 + R1 + Select.</li><p><strong>Gioco</strong></p><li>• Pulsanti Xbox o PlayStation nei testi del gioco.</li><li>• Dimensioni dell'HUD regolabili, dal 50 al 150%.</li><li>• Scene senza le bande nere; puoi ripristinarle in Grafica.</li><li>• Mappa e contatore dei colpi adattati al 16:9.</li><p><strong>Correzioni</strong></p><li>• Schermo blu con l'illuminazione dinamica su alcune schede video.</li><li>• Il gioco si chiudeva con il filtro temporale attivo.</li><li>• Texture HD che sparivano o tornavano all'originale.</li><li>• La telecamera poteva restare bloccata di spalle a Maximo.</li><p>Codice aperto: licenza GPL-3.0. Non ci sono ancora aggiornamenti automatici.</p>",
  "dlg.fechar.titulo": "Chiudere il launcher?",
  "dlg.fechar.texto": "È in corso un'installazione. Chiudere ora la interrompe; potrà essere ripresa più tardi.",

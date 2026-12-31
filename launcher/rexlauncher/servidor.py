@@ -61,7 +61,7 @@ def escolher_pasta() -> str:
 
 def estado_geral() -> dict:
     return {
-        "launcher": {"versao": ambiente.LAUNCHER_VERSAO, "canal": ambiente.LAUNCHER_CANAL,
+        "launcher": {"versao": ambiente.LAUNCHER_VERSAO,
                      "distribuicao": str(ambiente.DIST_DIR or ""), "idioma": idioma.atual(),
                      "musica": preferencias.carregar().get("musica") is not False},
         "instalacao": instalacao.estado(),
