@@ -12,6 +12,7 @@ from pathlib import Path
 
 dist, extras = Path(sys.argv[1]).resolve(), [Path(p).resolve() for p in sys.argv[2:]]
 versao = json.loads((dist / "runtime" / "manifesto.json").read_text(encoding="utf-8"))["launcher"]
+versao += ".0" * (2 - versao.count("."))  # o arquivo leva sempre três números, como nas outras Releases: o RecompLauncher o acha pelo nome
 saida = dist.parent / f"MaximoRex-{versao}-Windows-x64.zip"
 gerado = [n for n in ("jogo", "dados", "recompdata", "Musica") if (dist / n).exists()]
 if saida.exists() or not (dist / "recomplauncher.json").is_file() or gerado or not all(p.is_dir() for p in extras):
