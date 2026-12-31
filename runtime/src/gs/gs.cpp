@@ -2222,7 +2222,7 @@ void vblank(bool start) {
                 g_backend_vsynced = false;
             }
         }
-        std::uint8_t pack[2048];
+        std::uint8_t pack[2304];
         const std::uint32_t packed = backend_on() ? light::sample(pack, sizeof pack) : 0;  // the ReX light: the camera and the lights of what comes next
         if (queue::active()) queue::post(queue::kVblank, static_cast<std::uint32_t>(frame_count()), 0, pack, packed);
         else {

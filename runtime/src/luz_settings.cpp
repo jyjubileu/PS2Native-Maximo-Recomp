@@ -26,6 +26,20 @@ void set(const Settings &s) {
     g_bloom.store(s.bloom, std::memory_order_relaxed), g_grade.store(s.grade, std::memory_order_relaxed), g_fog.store(s.fog, std::memory_order_relaxed), g_particles.store(s.particles, std::memory_order_relaxed), g_effects.store(s.effects, std::memory_order_relaxed), g_dof.store(s.dof, std::memory_order_relaxed), g_bounce.store(s.bounce, std::memory_order_relaxed), g_water.store(s.water, std::memory_order_relaxed);
 }
 Settings get() { return {g_on.load(std::memory_order_relaxed), g_bloom.load(std::memory_order_relaxed), g_grade.load(std::memory_order_relaxed), g_fog.load(std::memory_order_relaxed), g_particles.load(std::memory_order_relaxed), g_effects.load(std::memory_order_relaxed), g_dof.load(std::memory_order_relaxed), g_bounce.load(std::memory_order_relaxed), g_water.load(std::memory_order_relaxed)}; }
+namespace {
+float g_bright[kMaxBright][4];
+int g_bright_count = 0, g_bright_left = 0;
+}  // namespace
+void set_bright(const float (*at)[4], int count) {
+    g_bright_count = std::clamp(count, 0, kMaxBright), g_bright_left = 6;
+    std::copy_n(&at[0][0], 4 * g_bright_count, &g_bright[0][0]);
+}
+int take_bright(float out[kMaxBright][4]) {
+    if (!g_bright_left || !g_bright_count) return 0;
+    --g_bright_left;
+    std::copy_n(&g_bright[0][0], 4 * g_bright_count, &out[0][0]);
+    return g_bright_count;
+}
 bool env_locked() { return forced() >= 0; }
 
 bool enabled() {

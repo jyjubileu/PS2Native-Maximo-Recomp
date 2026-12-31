@@ -6,10 +6,24 @@
 # The pause menu's five lines: PauseDisplay (0x0013FF10) and, in PauseCheck, where the state is read (0x0014025C), up or down
 # (0x00140788), "quit game?" (0x001404C0) and its answer (0x00140568), the card's screen (0x00153A30, 0x001537D0) and its end
 # (0x00140718), and the main loop after the level (0x001399B0).
+# The map's two texts with L1 and R1 (MapscreenPrintInfo, 0x0013D900), just made at 0x0013DB3C and 0x0013DB64,
+# and the place of its chest, made anew every frame (MapScreen, at 0x0013D65C and 0x0013D7EC).
+# The Debug Menu (host/maximo_debug.hpp): Player::Execute (0x00165CA0), Player::GameVarSub (0x00167BF0) and Player::SetMaximo (0x00161FA0).
+# Its tab "World": in the main loop after PauseCheck (0x0013F548), after Camera::Update (0x0013F5A0, on to the drawing of the pause at
+# 0x0013F700) and before the HUD (0x0013F794); EntityManager::ExecuteApparitions, each entity (0x00148094, on to the next at 0x0014825C);
+# the entries of EntityBaseClass::ProcessPhysics (0x0014BFF0) and Animate (0x0014FDB0); Camera::Update, entry (0x0017BE70) and end (0x0017C018); the view of a cut scene in PWorld::Render (0x0019C998, 0x0019CAD0).
+# The black bars of the cut scenes, two rectangles over the finished picture in Interface::Render (0x00146D54, on to 0x00146E5C), are drawn only when F1 asks for them.
 # And Interface::LoadingDisplay (0x00146510), so that a load does not wait for a new frame at every 32 KB.
 foreach(entry IN ITEMS "00137350:options_screen" "00132B70:frame_start" "001393D0:title_lines" "00139784:title_lines" "001395AC:title_step" "00138E50:title_exit" "00146510:loading_display"
         "0013FF10:pause_lines" "0014025C:pause_choice" "00140788:pause_step" "001404C0:pause_quit" "00140568:pause_answer"
-        "00153A30:card_open" "001537D0:card_run" "00140718:card_done" "001399B0:loaded_game")
+        "00153A30:card_open" "001537D0:card_run" "00140718:card_done" "001399B0:loaded_game" "0013DB3C:map_text" "0013DB64:map_text"
+        "0013D65C:map_chest" "0013D7EC:map_chest"
+        "00165CA0:player_point" "00167BF0:life_point" "00161FA0:skin_point"
+        "0013F548:held_time" "0013F5A0:held_frame" "0013F794:held_hud" "00148094:enemy_turn" "0014BFF0:enemy_moves" "0014FDB0:enemy_animates" "0017BE70:camera_in" "0017C018:camera_out" "0019C998:cut_camera_in" "0019CAD0:cut_camera_out" "00146D54:no_bars"
+        "0012C7A0:read_point" "00156210:resource_point" "001AA9A0:sound_point" "00211630:lift_point" "001496A0:woken_point" "001B24D0:guest_point" "0014FDB0:size_point" "0013ECE0:scene_point" "001BAD70:effect_point" "001687F8:shot_over" "00169358:shot_made"
+        "00138E40:title_room" "001335A0:title_place" "00157E50:keep_point" "0014A630:skin_dress" "00158B20:skin_undress"
+        "00161330:sword_power" "00162A20:sword_hit" "00169610:sword_wave" "00168610:sword_wave_hit" "0014FC20:sword_freeze" "0014D5F0:sword_chest" "0014DB30:sword_enemy" "0019ED40:sword_pickup" "00165CA0:sword_turn_begins" "00166098:sword_show" "001BB5C0:sword_effects"
+        "001A8CD0:sword_hear")
     string(REPLACE ":" ";" parts "${entry}")
     list(GET parts 0 site)
     list(GET parts 1 hook)
@@ -30,6 +44,73 @@ foreach(entry IN ITEMS "00137350:options_screen" "00132B70:frame_start" "001393D
         set(entered FALSE)
     elseif(hook STREQUAL "pause_answer")
         set(line "{ bool stay; if (maximo::options::pause_answer(c, depth, stay)) return; if (stay) goto L_00140638; }")
+    elseif(hook STREQUAL "map_text")
+        set(line "maximo::options::map_text(c, 0x${site}u);")
+        set(entered FALSE)
+    elseif(hook STREQUAL "map_chest")
+        set(line "maximo::options::map_chest(c);")
+        set(entered FALSE)
+    elseif(hook STREQUAL "held_time")
+        set(line "if (maximo::debug::held_time(c)) goto L_0013F590;")
+        set(entered FALSE)
+    elseif(hook STREQUAL "held_frame")
+        set(line "if (maximo::debug::held_frame(c)) goto L_0013F700;")
+        set(entered FALSE)
+    elseif(hook STREQUAL "enemy_turn")
+        set(line "if (maximo::debug::enemy_turn(c)) goto L_0014825C;")
+        set(entered FALSE)
+    elseif(hook STREQUAL "enemy_moves")
+        set(line "if (maximo::debug::enemy_moves(c)) return;")
+    elseif(hook MATCHES "^(held_hud|enemy_animates|camera_in|camera_out|cut_camera_in|skin_point)$")
+        set(line "maximo::debug::${hook}(c);")
+        set(entered FALSE)
+    elseif(hook STREQUAL "no_bars")
+        set(line "if (!maximo::hud::g_bars) { c.r[2].sd[0] = 0x00150000; goto L_00146E5C; }")
+        set(entered FALSE)
+    elseif(hook STREQUAL "cut_camera_out")
+        set(line "maximo::debug::cut_camera_out();")
+        set(entered FALSE)
+    elseif(hook STREQUAL "keep_point")
+        set(line "maximo::models::keep_point(c);")
+        set(entered FALSE)
+    elseif(hook STREQUAL "sword_freeze")
+        set(line "if (maximo::sword::freeze(c)) return;")
+    elseif(hook STREQUAL "sword_effects")
+        set(line "maximo::sword::effects(c, depth);")
+    elseif(hook STREQUAL "sword_hear")
+        set(line "if (maximo::sword::hear(c)) return;")
+    elseif(hook STREQUAL "sword_show")
+        set(line "maximo::sword::show(c);")
+        set(entered FALSE)
+    elseif(hook MATCHES "^sword_(.*)$")
+        set(line "maximo::sword::${CMAKE_MATCH_1}(c);")
+    elseif(hook STREQUAL "skin_dress")
+        set(line "maximo::skin::dress();")
+    elseif(hook STREQUAL "skin_undress")
+        set(line "maximo::skin::undress();")
+    elseif(hook STREQUAL "title_place")
+        set(line "maximo::options::title_place(c);")
+    elseif(hook STREQUAL "title_room")
+        set(line "if (maximo::options::title_room(c)) goto L_00138FE0;")
+        set(entered FALSE)
+    elseif(hook STREQUAL "read_point")
+        set(line "if (maximo::random::read_point(c, depth)) return;")
+    elseif(hook STREQUAL "shot_over")
+        set(line "if (maximo::random::told_point(c, depth, 0x0051F3A0u, 0x0016880Cu)) { if (c.pc != 0x0016880Cu) return; goto L_0016880C; }")
+        set(entered FALSE)
+    elseif(hook STREQUAL "shot_made")
+        set(line "if (maximo::random::told_point(c, depth, 0x0051C910u, 0x00169368u)) { if (c.pc != 0x00169368u) return; goto L_00169368; }")
+        set(entered FALSE)
+    elseif(hook STREQUAL "guest_point")
+        set(line "if (maximo::random::guest_point(c, depth)) return;")
+    elseif(hook STREQUAL "scene_point")
+        set(line "if (maximo::random::scene_point(c, depth)) return;")
+    elseif(hook STREQUAL "effect_point")
+        set(line "if (maximo::random::effect_point(c, depth)) return;")
+    elseif(hook STREQUAL "size_point")
+        set(line "maximo::random::size_point(c, depth);")
+    elseif(hook MATCHES "^(resource|sound|lift|woken)_point$")
+        set(line "maximo::random::${hook}(c);")
     elseif(hook STREQUAL "loaded_game")
         set(line "maximo::options::loaded_game(c);")
     else()
@@ -58,7 +139,7 @@ foreach(entry IN ITEMS "00137350:options_screen" "00132B70:frame_start" "001393D
         options_source "${options_source}")
     get_filename_component(options_name "${options_unit}" NAME)
     set(options_generated "${CMAKE_CURRENT_BINARY_DIR}/maximo-options/${options_name}")
-    file(CONFIGURE OUTPUT "${options_generated}" CONTENT "#include \"maximo_options.hpp\"\n${options_source}" @ONLY)
+    file(CONFIGURE OUTPUT "${options_generated}" CONTENT "#include \"maximo_options.hpp\"\n#include \"maximo_debug.hpp\"\n#include \"maximo_random.hpp\"\n#include \"maximo_models.hpp\"\n#include \"maximo_skin.hpp\"\n#include \"maximo_sword.hpp\"\n${options_source}" @ONLY)
     list(REMOVE_ITEM PS2_UNITS "${options_unit}")
     list(APPEND PS2_UNITS "${options_generated}")
 endforeach()

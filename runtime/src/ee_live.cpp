@@ -2335,7 +2335,7 @@ constexpr std::uint32_t kLoadedCap = 0x400000;   // the longest run of memory ta
 // proper is read to 0x001EA000 and called from there). There is no window and no segment to go by, so the run of non-empty 16 KiB units
 // around the address is the image, as for a window, only longer: such a program is 1 to 2 MiB with data between its code.
 bool loaded_run(std::uint32_t pc, std::uint32_t &base, std::uint32_t &size) {
-    constexpr std::uint32_t kUnit = recomp::kWindowUnit, kLowest = 0x00100000u;
+    constexpr std::uint32_t kUnit = recomp::kWindowUnit, kLowest = 0x00080000u;  // the host puts code of the disc behind the kernel's stack
     if (pc < kLowest || pc >= kRamSize || (pc & 3u)) return false;
     const auto filled = [](std::uint32_t at) {
         for (std::uint32_t i = 0; i < kUnit; i += 8) {

@@ -3,6 +3,7 @@
 
 #include "f1_game_art.hpp"
 #include "f1_text.hpp"
+#include "ps2/pad_icons.hpp"
 #include "ps2/os.hpp"
 #include "ps2/video.hpp"
 
@@ -22,6 +23,16 @@
 #include <string_view>
 
 namespace quickmenu {
+
+bool is_switch(Command c) {
+    switch (c) {
+    case Command::fps: case Command::scene_bars: case Command::cas: case Command::ao_temporal: case Command::dyn_light:
+    case Command::invert: case Command::mouse_invert: case Command::rumble: case Command::game_vibration:
+    case Command::sword_hud: case Command::random_enemies: case Command::sword_drops: case Command::debug_menu: case Command::debug_section: case Command::debug_hud: case Command::debug_plain: case Command::debug_effect: case Command::debug_god:
+    case Command::debug_freeze: case Command::debug_fly: case Command::debug_show: case Command::debug_enemies: case Command::debug_parked: case Command::models_turn: return true;
+    default: return false;
+    }
+}
 namespace {
 
 using f1art::Image;
@@ -328,7 +339,9 @@ public:
             const Glyph &g = theme_.glyph(c);
             const double top = base - g.cell.rise * sy;
             const bool icon = c <= 4;
-            stamp(*g.from, g.cell, {at, top, g.cell.w * sx, g.cell.h * sy}, icon ? kPlain : color);
+            const Box place{at, top, g.cell.w * sx, g.cell.h * sy};
+            if (icon && ps2::pad_icons::g_on) xbox_button(c, place);
+            else stamp(*g.from, g.cell, place, icon ? kPlain : color);
             if (g.accent.h)
                 stamp(*g.from, g.accent, {at + (g.cell.w - g.accent.w) * sx / 2, top - (g.accent.h - .5) * sy, g.accent.w * sx, g.accent.h * sy}, color);
             at += g.cell.w * sx;
@@ -337,6 +350,17 @@ public:
     }
 
 private:
+    void xbox_button(char32_t c, Box b) {
+        const int icon = c == kTriangle ? ps2::pad_icons::kY : c == kCircle ? ps2::pad_icons::kB : c == kL1 ? ps2::pad_icons::kLB : ps2::pad_icons::kRB;
+        const auto &cell = ps2::pad_icons::kCells[icon];
+        const double left = x_ + b.x * scale_, top = y_ + b.y * scale_, w = b.w * scale_, h = b.h * scale_;
+        for (int y = std::max(0, int(top)); y < std::min(p_.height, int(std::ceil(top + h))); ++y)
+            for (int x = std::max(0, int(left)); x < std::min(p_.width, int(std::ceil(left + w))); ++x) {
+                const auto p = ps2::pad_icons::at(icon, float((x + .5 - left) / w * cell.w), float((y + .5 - top) / h * cell.h), float(cell.h / h));
+                const auto byte = [&](float v) { return std::uint32_t(std::lround(v * p.a * 255)); };
+                over(p_.rgba[std::size_t(y) * p_.width + x], byte(p.r) | byte(p.g) << 8 | byte(p.b) << 16 | byte(1) << 24);
+            }
+    }
     struct Pixels { const std::uint32_t *at; int k; };
     // The texture pack's picture just finer than what is drawn (a larger one would flicker), or the game's.
     Pixels finest(const Image &from, double pixels_per_texel) const {
@@ -352,20 +376,13 @@ private:
 };
 
 // The rows that are a plain yes or no, and the ones with a range.
-bool is_switch(Command c) {
-    switch (c) {
-    case Command::fps: case Command::cas: case Command::ao_temporal: case Command::dyn_light:
-    case Command::invert: case Command::mouse_invert: case Command::rumble: case Command::game_vibration: return true;
-    default: return false;
-    }
-}
 double level(const Row &row) {  // 0 to 1, or -1: no bar (the same limits as menu_command in host/window.cpp)
     int low = 0, high = 100;
     switch (row.command) {
     case Command::cas_strength: case Command::bloom_strength: case Command::color_grade_strength: case Command::fog: case Command::particles: case Command::effect_light: case Command::depth_of_field: case Command::bounce_light: case Command::water_reflection: case Command::ao_intensity: case Command::game_music: case Command::game_effects: break;
     case Command::ao_radius: low = 25, high = 400; break;
     case Command::deadzone: high = 40; break;
-    case Command::sensitivity: low = 50, high = 150; break;
+    case Command::sensitivity: case Command::hud_size: low = 50, high = 150; break;
     case Command::mouse_sensitivity: low = 20, high = 300; break;
     default: return -1;
     }

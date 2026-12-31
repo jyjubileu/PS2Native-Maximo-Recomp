@@ -212,7 +212,7 @@ struct Canvas {
 void Menu::open() {
     open_ = true;
     hover_button_ = pressed_button_ = -1;
-    set_tab(Tab::graphics);
+    set_tab(Tab::game);
 }
 
 void Menu::set_tab(Tab tab) {
@@ -416,105 +416,120 @@ void Menu::draw_note(int window_width, int window_height, const std::string &tex
 }
 
 
-void draw_weapon_wheel(int window_width, int window_height, int selected, int equipped,
-                       unsigned available, Picture &out) {
+void draw_debug(int window_width, int window_height, const std::vector<std::string> &lines, const std::vector<float> &ms, float target, Picture &out, DebugMenu *menu) {
     out = {};
-    const int span = std::min(window_width, window_height);
-    if (span < 120 || selected < 0 || selected >= 4 || equipped < 0 || equipped >= 4) return;
-    const int diameter = std::min(576, span * 3 / 4);
-    const int center = diameter / 2;
-    const int radius = center - 6;
-    const int scale = std::max(1, diameter / 200);
-    const std::array colors{rgba(207, 227, 244), rgba(255, 150, 70), rgba(226, 187, 128), rgba(127, 220, 250)};
-    const std::array<std::string_view, 4> labels{"PARILLA", "FLAME", "HAMMER OF", "BLEAK FORGE"};
-    const int font = diameter >= 380 ? 2 : 1;
-    const std::array<std::string_view, 4> captions{f1text::tr("Espada normal"), f1text::tr("Espada de fogo"), f1text::tr("Martelo normal"), f1text::tr("Martelo de gelo")};
-    const auto active = [&](int i) { return (available & (1u << i)) != 0; };
-
-    out.width = out.height = diameter;
-    out.x = (window_width - diameter) / 2;
-    out.y = (window_height - diameter) / 2;
-    out.rgba.resize(static_cast<std::size_t>(diameter) * diameter);
-    const int inner = radius * 35 / 100, seam = std::max(2, radius / 45);
-    for (int y = 0; y < diameter; ++y) {
-        const int dy = y - center;
-        for (int x = 0; x < diameter; ++x) {
-            const int dx = x - center;
-            const int r2 = dx * dx + dy * dy;
-            if (r2 >= (radius + 6) * (radius + 6)) continue;
-            std::uint32_t color = rgba(5, 9, 14, 210);
-            if (r2 < inner * inner) {
-                color = r2 >= (inner - 2) * (inner - 2) ? rgba(89, 108, 125) : rgba(18, 25, 33, 250);
-            } else if (r2 < radius * radius && std::abs(std::abs(dx) - std::abs(dy)) > seam) {
-                const int index = std::abs(dx) > std::abs(dy) ? (dx > 0 ? 1 : 2) : (dy > 0 ? 3 : 0);
-                if (index == selected && r2 >= (radius - 4) * (radius - 4)) {
-                    color = active(index) ? colors[index] : rgba(107, 116, 128);
-                } else if (r2 >= (radius - 1) * (radius - 1)) {
-                    color = rgba(70, 86, 103, 230);
-                } else if (index == selected && active(index)) {
-                    color = rgba(43, 59, 73, 245);
-                } else {
-                    color = active(index) ? rgba(23, 32, 43, 224) : rgba(15, 19, 26, 225);
-                }
-            }
-            out.rgba[static_cast<std::size_t>(y) * diameter + x] = color;
-        }
+    // With the menu the size of the letters does not depend on the lines, which come and go: the rows stay put under the mouse.
+    const int s = std::clamp(menu ? window_height * 9 / 10 / 470 : window_height / 420, 1, 4), pad = 4 * s, line_h = 11 * s, graph_h = ms.empty() ? 0 : 36 * s;
+    int widest = ms.empty() ? 0 : 180 * s;
+    for (const auto &line : lines) widest = std::max(widest, letters(line) * 6 * s);
+    const int row_h = 13 * s, tab_h = 15 * s;
+    int menu_h = 0, value_x = 0;
+    const auto steps = [](const Row &row) { return row.adjustable && row.enabled && !is_switch(row.command); };
+    if (menu) {
+        int labels = 0, values = 0, tabs = 0;
+        for (const auto &row : menu->rows) labels = std::max(labels, letters(row.label)), values = std::max(values, letters(row.value) + (steps(row) ? 6 : 0));
+        for (const auto &name : menu->tabs) tabs += (letters(name) * 6 + 12) * s;
+        value_x = pad + 3 * s + (labels + 2) * 6 * s;
+        widest = std::max({widest, tabs, value_x + values * 6 * s, 250 * s});
+        menu_h = tab_h + 3 * s + static_cast<int>(menu->rows.size()) * row_h + 3 * line_h + 3 * s;
+        menu->hits.clear();
     }
+    if (!widest) return;
+    out.width = std::min(window_width, widest + 2 * pad + s);
+    out.height = std::min(window_height, static_cast<int>(lines.size()) * line_h + graph_h + menu_h + 2 * pad);
+    out.x = std::min(5 * s, window_width - out.width);
+    out.y = menu ? std::min(window_height / 10, window_height - out.height) : (window_height - out.height) / 2;  // the HUD is at the top and the texts at the bottom
+    out.rgba.assign(static_cast<std::size_t>(out.width) * out.height, rgba(12, 16, 21, menu ? 225 : 190));
+    Canvas c{out};
+    c.fill(0, 0, s, out.height, kAccent);
+    int y = pad;
+    if (menu) {
+        menu->x = out.x, menu->y = out.y, menu->w = out.width, menu->h = out.height;
+        const auto hit = [&](int x, int top, int w, int h, int row, int step) { menu->hits.push_back({out.x + x, out.y + top, w, h, row, step}); };
+        int x = pad;
+        for (int i = 0; i < std::ssize(menu->tabs); ++i) {
+            const int w = (letters(menu->tabs[i]) * 6 + 10) * s;
+            c.fill(x, y, w, tab_h, i == menu->tab ? kSelected : kHeader);
+            if (i == menu->tab) c.fill(x, y + tab_h - s, w, s, kAccent);
+            c.text(x + 5 * s, y + 4 * s, s, menu->tabs[i], i == menu->tab ? kAccent : kText, w);
+            hit(x, y, w, tab_h, -1 - i, 1);
+            x += w + 2 * s;
+        }
+        y += tab_h + 3 * s;
+        for (int i = 0; i < std::ssize(menu->rows); ++i, y += row_h) {
+            const auto &row = menu->rows[i];
+            const int w = out.width - 2 * pad;
+            c.fill(pad, y, w, row_h - s, i == menu->hover ? kSelected : kRow);
+            c.text(pad + 3 * s, y + 3 * s, s, row.label, row.enabled ? kText : kDisabled, w);
+            if (steps(row)) hit(pad, y, value_x + 15 * s - pad, row_h, i, -1);  // the left arrow and what is before it
+            if (row.enabled) hit(pad, y, w, row_h, i, 1);
+            c.text(value_x, y + 3 * s, s, steps(row) ? "<  " + row.value + "  >" : row.value, row.enabled ? kAccent : kMuted, out.width - pad - value_x);
+        }
+        y += 3 * s;
+        std::string rest = menu->hover >= 0 && menu->hover < std::ssize(menu->rows) ? menu->rows[menu->hover].detail : "";
+        const int most = (out.width - 2 * pad) / (6 * s);
+        for (int i = 0; i < 2; ++i) {  // the row's explanation, broken at a space
+            auto cut = rest.size();
+            while (cut != std::string::npos && cut > 0 && letters(std::string_view(rest).substr(0, cut)) > most) cut = rest.rfind(' ', cut - 1);
+            if (cut == std::string::npos) cut = rest.size();
+            c.text(pad + s, y + s, s, std::string_view(rest).substr(0, cut), kText, out.width - 2 * pad);
+            rest = cut < rest.size() ? rest.substr(cut + 1) : "";
+            y += line_h;
+        }
+        c.text(pad + s, y + s, s, menu->help, kMuted, out.width - 2 * pad);
+        y += line_h;
+    }
+    if (graph_h) {  // the top is three times the time a frame should take; the line, one time
+        const int h = graph_h - 4 * s;
+        for (int i = 0; i < std::ssize(ms) && i < 180; ++i) {
+            const int bar = std::clamp(static_cast<int>(ms[i] / (3 * target) * h), s, h);
+            c.fill(pad + s + i * s, y + h - bar, s, bar, ms[i] > 1.5f * target ? rgba(255, 96, 64) : ms[i] > 1.15f * target ? rgba(255, 200, 80) : rgba(110, 200, 130));
+        }
+        c.fill(pad + s, y + h - h / 3, 180 * s, std::max(1, s / 2), rgba(238, 242, 246, 150));
+        y += graph_h;
+    }
+    for (const auto &line : lines) {
+        const bool warns = line.starts_with('!');
+        c.text(pad + s, y + s, s, warns ? std::string_view(line).substr(1) : std::string_view(line), warns ? kAccent : kText, out.width - 2 * pad);
+        y += line_h;
+    }
+}
 
-    Canvas canvas{out};
-    const auto centered = [&](int x, int y, int font, std::string_view text, std::uint32_t color) {
-        const int width = letters(text) * 6 * font;
-        canvas.text(x - width / 2, y, font, text, color, width);
-    };
-    const int offset = radius * 66 / 100;
-    const int xs[] = {center, center + offset, center - offset, center};
-    const int ys[] = {center - offset, center, center, center + offset};
-
-    for (int i = 0; i < 4; ++i) {
-        const int x = xs[i], y = ys[i] - (i == 3 ? 10 : 13) * scale;
-        const auto metal = active(i) ? colors[i] : rgba(94, 103, 114);
-        const auto bright = active(i) ? rgba(239, 243, 248) : rgba(114, 122, 130);
-        const auto shape = [&](int dx, int dy, int w, int h, std::uint32_t c) {
-            canvas.fill(x + dx * scale, y + dy * scale, w * scale, h * scale, c);
+// shortcut: a picture of the whole window, made and sent anew every frame; lines drawn by the graphics card if this ever costs speed in 4K
+void draw_over_picture(int window_width, int window_height, bool wide, const std::vector<Stroke> &strokes, const std::vector<Caption> &captions, Picture &out) {
+    const Picture panel = std::move(out);
+    out = {};
+    out.width = window_width, out.height = window_height;
+    out.rgba.assign(static_cast<std::size_t>(window_width) * window_height, 0);
+    Canvas c{out};
+    const double shape = wide ? 16.0 / 9.0 : 4.0 / 3.0, half_w = std::min<double>(window_width, window_height * shape) / 2, half_h = half_w / shape;
+    const auto at_x = [&](float x) { return window_width / 2.0 + x * half_w; };
+    const auto at_y = [&](float y) { return window_height / 2.0 + y * half_h; };
+    const int s = std::clamp(window_height / 500, 1, 4);
+    for (const auto &l : strokes) {
+        double x0 = at_x(l.x0), y0 = at_y(l.y0), x1 = at_x(l.x1), y1 = at_y(l.y1), from = 0, to = 1;
+        const double dx = x1 - x0, dy = y1 - y0;
+        const auto keep = [&](double p, double d, double size) {  // the part of the line inside the picture
+            if (std::abs(d) < 1e-9) return void(p < 0 || p > size ? to = -1 : 0);
+            const double a = -p / d, b = (size - p) / d;
+            from = std::max(from, std::min(a, b)), to = std::min(to, std::max(a, b));
         };
-        if (i < 2) {
-            for (int j = 0; j < 6; ++j) shape(-j / 2 - 1, -11 + j, 2 * (j / 2 + 1), 1, metal);
-            shape(-3, -5, 6, 13, metal);
-            shape(-1, -6, 1, 13, bright);
-            shape(-8, 7, 16, 2, metal);
-            shape(-2, 9, 4, 7, rgba(143, 107, 76));
-            shape(-3, 15, 6, 2, metal);
-            if (i == 1) {
-                shape(6, -4, 3, 8, metal);
-                shape(8, -8, 2, 6, metal);
-                shape(-8, -1, 2, 6, metal);
-            }
-        } else {
-            shape(-2, -3, 4, 19, rgba(143, 107, 76));
-            shape(-10, -11, 20, 10, metal);
-            shape(-8, -13, 16, 2, metal);
-            shape(-12, -9, 2, 6, metal);
-            shape(10, -9, 2, 6, metal);
-            shape(-8, -10, 16, 1, bright);
-            shape(-3, 14, 6, 2, metal);
-            if (i == 3) {
-                shape(-14, -16, 2, 7, bright);
-                shape(-16, -13, 6, 1, bright);
-                shape(14, -6, 1, 6, metal);
-                shape(12, -4, 5, 1, metal);
-            }
+        keep(x0 - (window_width / 2.0 - half_w), dx, 2 * half_w), keep(y0 - (window_height / 2.0 - half_h), dy, 2 * half_h);
+        if (from >= to) continue;
+        const int steps = static_cast<int>(std::max(std::abs(dx), std::abs(dy)) * (to - from)) + 1;
+        for (int i = 0; i <= steps; ++i) {
+            const double t = from + (to - from) * i / steps;
+            c.fill(static_cast<int>(x0 + dx * t), static_cast<int>(y0 + dy * t), s, s, l.color);
         }
-        const int label_y = y + 20 * scale;
-        centered(x, label_y, font, labels[i], metal);
-        if (i == 1 || i == 2)
-            centered(x, label_y + 9 * font, font, i == 1 ? "TONGUE" : "HEROES", metal);
-        if (i == equipped && active(i))
-            canvas.fill(x - 3 * scale, label_y + ((i == 1 || i == 2) ? 20 : 11) * font, 6 * scale, 2 * scale, metal);
     }
-    centered(center, center - 16, font, active(selected) ? f1text::tr("EQUIPADA") : f1text::tr("BLOQUEADA"),
-             active(selected) ? rgba(159, 180, 201) : rgba(217, 166, 122));
-    centered(center, center + 3, 1, active(selected) ? captions[equipped] : captions[selected],
-             rgba(238, 242, 246));
+    for (const auto &caption : captions) {
+        const int w = letters(caption.text) * 6 * s, x = static_cast<int>(at_x(caption.x)) - w / 2, y = static_cast<int>(at_y(caption.y)) - 10 * s;
+        c.fill(x - 2 * s, y - 2 * s, w + 4 * s, 12 * s, rgba(12, 16, 21, 190));
+        c.text(x, y, s, caption.text, kText, w + 6 * s);
+    }
+    for (int y = 0; y < panel.height; ++y)
+        if (const int row = panel.y + y; row >= 0 && row < window_height && panel.x >= 0 && panel.x + panel.width <= window_width)
+            std::copy_n(panel.rgba.begin() + static_cast<std::ptrdiff_t>(y) * panel.width, panel.width, out.rgba.begin() + static_cast<std::ptrdiff_t>(row) * window_width + panel.x);
 }
 
 }  // namespace quickmenu

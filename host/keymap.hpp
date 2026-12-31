@@ -17,7 +17,7 @@ enum Action {
     L1, R1, L2, R2, L3, R3,
     Start, Select,
     Walk,                                   // held: the walk keys push the left stick half way (the game walks instead of running)
-    Weapon1, Weapon2, Weapon3, Weapon4,     // one weapon directly, in the order of WeaponWheel
+    Weapon1, Weapon2, Weapon3, Weapon4,     // one weapon directly, in the order of WeaponSwitcher
     WeaponNext, WeaponPrevious,
     Interact, Confirm, Back, Skip,          // what Square, Cross, Triangle and Select also do, on keys of their own (host/maximo_actions.hpp)
     Help,  // a key for the key card (none by default; the quick menu's Keys entry shows it)

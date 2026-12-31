@@ -9,6 +9,7 @@
 #include "GS/GSPerfMon.h"
 #include "GS/GSUtil.h"
 #include "GS/GSXXH.h"
+#include "ps2/pad_icons.hpp" // ps2-native-recomp
 
 #include "common/Console.h"
 #include "common/BitUtils.h"
@@ -7018,6 +7019,26 @@ GSTextureCache::HashCacheEntry* GSTextureCache::LookupHashCache(const GIFRegTEX0
 	// if dumping/replacing is on, we compute the clut hash regardless, since replacements aren't indexed
 	HashCacheKey key{HashCacheKey::Create(TEX0, TEXA, (dump || replace || !paltex) ? clut : nullptr, lod, region)};
 
+	// ps2-native-recomp: the game's font with the buttons of the player's controller, an entry of its own in the cache
+	if (key.TEX0Hash == ps2::pad_icons::g_font && ps2::pad_icons::g_drawn && TEX0.TW == 9 && TEX0.TH == 8 && !region.HasEither())
+	{
+		HashCacheKey icons(HashCacheKey::Create(TEX0, TEXA, clut, lod, region));
+		const HashCacheKey plain(icons);
+		icons.TEX0Hash = ~icons.TEX0Hash;
+		if (const auto found = m_hash_cache.find(icons); found != m_hash_cache.end())
+		{
+			paltex = false;
+			found->second.refcount++;
+			return &found->second;
+		}
+		if (GSTexture* tex = GSTextureReplacements::CreatePadIconFont(plain, TEX0, TEXA, g_gs_renderer->m_mem, replace))
+		{
+			paltex = false;
+			m_hash_cache_replacement_memory_usage += tex->GetMemUsage();
+			return &m_hash_cache.emplace(icons, HashCacheEntry{tex, 1u, 0u, {0u, 255u}, false, true}).first->second;
+		}
+	}
+
 	// handle dumping first, this is mostly isolated.
 	if (dump)
 	{
@@ -8641,8 +8662,8 @@ void GSTextureCache::InjectHashCacheTexture(const HashCacheKey& key, GSTexture* 
 	if (it == m_hash_cache.end())
 	{
 		// We must've got evicted before we finished loading. No matter, add it in there anyway;
-		// if it's not used again, it'll get tossed out later.
-		const HashCacheEntry entry{tex, 1u, 0u, alpha_minmax, true, true};
+		// if it's not used again, it'll get tossed out later. ps2-native-recomp: with no user yet, or it would never go and fill the card's limit
+		const HashCacheEntry entry{tex, 0u, 0u, alpha_minmax, true, true};
 		m_hash_cache.emplace(key, entry);
 		return;
 	}

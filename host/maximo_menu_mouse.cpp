@@ -59,6 +59,11 @@ std::vector<Menu> build() {
     std::vector<Menu> t;
     // the title's two steps share the index; 0x1ffe890 says which: 2 the main menu, 4 "select game difficulty"
     t.push_back({"main", 4, 4, 0x01ffe8b0, 0, 3, list({344, 368, 391, 414}, 11, 230, 410), {}, kTriangle, 0, kUp, kDown});
+    {
+        auto lines = list({321, 344, 368, 391, 414}, 11, 230, 410);
+        std::swap(lines[3].idx, lines[4].idx);  // MODEL ROOM is 4 and is shown before EXIT GAME, 3
+        t.push_back({"main", 5, 4, 0x01ffe8b0, 0, 4, std::move(lines), {}, kTriangle, 0, kUp, kDown});
+    }
     t.push_back({"difficulty", 3, 5, 0x01ffe8b0, 0, 1,
                  {cell(0, 0, 0, 170, 275, 373, 12), cell(1, 1, 0, 330, 410, 373, 12)}, {}, kTriangle, 0, kLeft, kRight});
     {

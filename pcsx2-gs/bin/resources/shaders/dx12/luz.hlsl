@@ -118,17 +118,11 @@ uint rexao_at(uint plane, uint hx, uint hy)
     return (((plane * _e3) + (hy * _e6)) + hx);
 }
 
-uint NagaBufferLengthRW(RWByteAddressBuffer buffer)
-{
-    uint ret;
-    buffer.GetDimensions(ret);
-    return ret;
-}
-
 float rexao_get(uint plane_1, uint hx_1, uint hy_1)
 {
     const uint _e3 = rexao_at(plane_1, hx_1, hy_1);
-    if ((_e3 >= ((NagaBufferLengthRW(rexao_buf) - 0) / 4))) {
+    const uint _e4 = rexao_n();
+    if ((_e3 >= (_e4 * 23u))) {  // light.hpp kPlanes. Not GetDimensions: this is a root descriptor, whose size D3D12 leaves undefined (0: a blue screen)
         return REXAO_SKY;
     }
     float _e10 = asfloat(rexao_buf.Load(_e3*4));
@@ -138,7 +132,8 @@ float rexao_get(uint plane_1, uint hx_1, uint hy_1)
 void rexao_put(uint plane_2, uint hx_2, uint hy_2, float v_2)
 {
     const uint _e4 = rexao_at(plane_2, hx_2, hy_2);
-    if ((_e4 < ((NagaBufferLengthRW(rexao_buf) - 0) / 4))) {
+    const uint _e5 = rexao_n();
+    if ((_e4 < (_e5 * 23u))) {
         rexao_buf.Store(_e4*4, asuint(v_2));
         return;
     } else {
@@ -703,6 +698,7 @@ float3 luz_fog(uint3 gid_13, float depth, float3 colour)
     float2 sum_4 = float2(0.0, 0.0001);
     uint i_9 = 0u;
     float3 glow = (0.0).xxx;
+    float keep = 0.0;
     uint i_10 = 0u;
     bool local_68 = (bool)0;
     bool local_69 = (bool)0;
@@ -828,6 +824,7 @@ float3 luz_fog(uint3 gid_13, float depth, float3 colour)
             float edge = (1.0 - (h2_ / (r * r)));
             uint _e336 = i_10;
             float own = luz_p[(33u + (2u * _e336))].w;
+            keep = max(keep, ((own > 0.0) ? min((2.0 * edge), 1.0) : 0.0));
             float3 _e342 = glow;
             uint _e346 = i_10;
             float4 _e350 = luz_p[(33u + (2u * _e346))];
@@ -843,7 +840,8 @@ float3 luz_fog(uint3 gid_13, float depth, float3 colour)
     float _e399 = luz_p[28].z;
     float _e404 = luz_p[28].w;
     float3 fog = min(((_e395 * _e399) + (_e404).xxx), (1.0).xxx);
-    float3 c_7 = lerp(colour, fog, amount);
+    float3 over = (colour - fog);
+    float3 c_7 = lerp(colour, fog, (amount * (1.0 - (keep * smoothstep(0.0, 0.25, max(over.x, max(over.y, over.z)))))));
     float3 _e414 = glow;
     float3 _e415 = glow;
     const float _e424 = rexao_ign(gid_13.x, gid_13.y);

@@ -129,6 +129,7 @@ else()
         runtime/src/os.cpp
         runtime/src/dispatch.cpp
         runtime/src/interp.cpp
+        runtime/src/second_ee.cpp
         runtime/src/ee_tier1.cpp
         recomp/r5900.cpp
         runtime/src/system.cpp
@@ -1134,7 +1135,7 @@ if(PS2_GENERATED)
     include(cmake/maximo-camera.cmake)
     include(cmake/maximo-options.cmake)
     add_library(ps2game STATIC ${PS2_UNITS})
-    target_sources(ps2game PRIVATE host/maximo_camera.cpp host/maximo_options.cpp host/maximo_actions.cpp host/maximo_boot.cpp host/maximo_hud.cpp)
+    target_sources(ps2game PRIVATE host/maximo_camera.cpp host/maximo_options.cpp host/maximo_actions.cpp host/maximo_boot.cpp host/maximo_hud.cpp host/maximo_debug.cpp host/maximo_debug_world.cpp host/maximo_debug_spawn.cpp host/maximo_random.cpp host/maximo_models.cpp host/maximo_skin.cpp host/maximo_sword.cpp host/maximo_sword_fx.cpp host/maximo_first.cpp)
     target_include_directories(ps2game PRIVATE host)
     # a unit that crashed the compiler is built with lower optimisation (scripts/build_units.sh); no list, no change
     include("${CMAKE_SOURCE_DIR}/cmake/lowopt.cmake")
@@ -1216,7 +1217,7 @@ if(PS2_GENERATED)
         find_package(SDL2 QUIET)
     endif()
     if(SDL2_FOUND AND NOT EMSCRIPTEN)
-        target_sources(ps2run PRIVATE host/window.cpp host/keymap.cpp host/quickmenu.cpp host/quickmenu_medieval.cpp host/quickmenu_game.cpp host/f1_game_art.cpp host/f1_sounds.cpp host/f1_text.cpp host/settings.cpp host/stretch.cpp host/maximo_weapons.cpp host/maximo_menu_mouse.cpp host/maximo_menu_aspect.cpp)
+        target_sources(ps2run PRIVATE host/window.cpp host/keymap.cpp host/quickmenu.cpp host/quickmenu_medieval.cpp host/quickmenu_game.cpp host/f1_game_art.cpp host/f1_sounds.cpp host/f1_text.cpp host/settings.cpp host/stretch.cpp host/maximo_sword_hud.cpp host/maximo_weapons.cpp host/maximo_menu_mouse.cpp host/maximo_menu_aspect.cpp)
         target_compile_definitions(ps2run PRIVATE PS2_WINDOW PS2_MAXIMO_STYLE_SWITCH)
         if(WIN32 AND PS2_WIN_STATIC AND TARGET SDL2::SDL2-static)
             target_link_libraries(ps2run PRIVATE SDL2::SDL2-static)
@@ -1250,7 +1251,7 @@ if(PS2_GENERATED)
             set_target_properties(ps2run PROPERTIES WIN32_EXECUTABLE ON)
         endif()
         # the game controller path tested with SDL's virtual controllers, no game needed: ninja -C build/native-<game> ps2padtest
-        add_executable(ps2padtest EXCLUDE_FROM_ALL host/pad_test.cpp host/window.cpp host/keymap.cpp host/quickmenu.cpp host/quickmenu_medieval.cpp host/quickmenu_game.cpp host/f1_game_art.cpp host/f1_sounds.cpp host/f1_text.cpp host/settings.cpp host/stretch.cpp host/maximo_weapons.cpp host/maximo_menu_mouse.cpp host/maximo_menu_aspect.cpp host/maximo_camera.cpp host/maximo_options.cpp host/maximo_actions.cpp)
+        add_executable(ps2padtest EXCLUDE_FROM_ALL host/pad_test.cpp host/window.cpp host/keymap.cpp host/quickmenu.cpp host/quickmenu_medieval.cpp host/quickmenu_game.cpp host/f1_game_art.cpp host/f1_sounds.cpp host/f1_text.cpp host/settings.cpp host/stretch.cpp host/maximo_sword_hud.cpp host/maximo_sword.cpp host/maximo_sword_fx.cpp host/maximo_first.cpp host/maximo_weapons.cpp host/maximo_menu_mouse.cpp host/maximo_menu_aspect.cpp host/maximo_camera.cpp host/maximo_options.cpp host/maximo_debug.cpp host/maximo_debug_world.cpp host/maximo_debug_spawn.cpp host/maximo_random.cpp host/maximo_models.cpp host/maximo_skin.cpp host/maximo_hud.cpp host/maximo_actions.cpp)
         target_include_directories(ps2padtest PRIVATE runtime/src)
         target_link_libraries(ps2padtest PRIVATE ps2runtime SDL2::SDL2)
         if(WIN32)
@@ -1261,6 +1262,11 @@ if(PS2_GENERATED)
                 COMMAND ${CMAKE_COMMAND} -E make_directory "${PS2_F1_OUTPUT}"
                 COMMAND ${CMAKE_COMMAND} -E copy_if_different ${PS2_F1_PNG} "${PS2_F1_ASSET_DIR}/manifest.json" "${PS2_F1_OUTPUT}"
                 VERBATIM)
+            # the sword's HUD (host/maximo_sword_hud.cpp)
+            add_custom_target(ps2swordhudassets
+                COMMAND ${CMAKE_COMMAND} -E copy_directory_if_different "${CMAKE_SOURCE_DIR}/assets/ui/hud_espada" "$<TARGET_FILE_DIR:ps2run>/assets/ui/hud_espada"
+                VERBATIM)
+            add_dependencies(ps2run ps2swordhudassets)
             foreach(f1_target ps2run ps2padtest)
                 add_dependencies(${f1_target} ps2f1assets)
                 target_link_libraries(${f1_target} PRIVATE gdi32 ole32 windowscodecs uuid)

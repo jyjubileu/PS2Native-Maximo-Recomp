@@ -34,6 +34,11 @@ bool cut_camera(float out[kCutValues]);
 void set_camera_tilted(bool tilted);
 bool camera_tilted();
 void mark_layer(int layer, std::uint32_t buffer, std::uint32_t buffer_end, std::uint32_t begin, std::uint32_t end);
+// Where the host's own effects shine (x, y, z, radius). They write no depth, so the fog would cover them with that of what stands behind, most of all
+// before the sky. Emulation thread; a list that is not renewed is gone after a few frames.
+inline constexpr int kMaxBright = 8;
+void set_bright(const float (*at)[4], int count);
+int take_bright(float out[kMaxBright][4]);
 int layer_at(std::uint32_t address);  // -1: outside the display lists (called data): the layer goes on
 
 }  // namespace ps2::luz

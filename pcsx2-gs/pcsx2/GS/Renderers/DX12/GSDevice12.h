@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include "gs/pcsx2/light.hpp" // ps2-native-recomp
 #include "GS/GSVector.h"
 #include "GS/Renderers/Common/GSDevice.h"
 #include "GS/Renderers/DX12/GSTexture12.h"
@@ -438,7 +439,7 @@ private:
 	bool DoAntiAlias(GSTexture* sTex, GSTexture* dTex, bool smaa) override;
 	bool DoLight(GSTexture* picture, GSTexture* depth, const ps2::gs::light::Job& job) override;
 	ComPtr<ID3D12RootSignature> m_light_root_signature;
-	ComPtr<ID3D12PipelineState> m_light_pipelines[10];
+	ComPtr<ID3D12PipelineState> m_light_pipelines[ps2::gs::light::kPrograms];
 	ComPtr<ID3D12RootSignature> m_aa_root_signature;
 	ComPtr<ID3D12PipelineState> m_aa_pipelines[4];
 	GSTexture* m_aa_textures[5] = {}; // area, search, edges, weights, result

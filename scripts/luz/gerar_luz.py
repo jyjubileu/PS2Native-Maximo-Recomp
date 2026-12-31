@@ -263,6 +263,7 @@ fn luz_fog(gid: vec3<u32>, depth: f32, colour: vec3<f32>) -> vec3<f32> {
     let distance = max(reach - luz_p[28].y, 0.0) * select(1.0, exp(-14.0 * max(dir.y, 0.0)), sky);
     let amount = min(1.0 - exp(-luz_p[26].w * (luz_p[27].z * distance * mix(1.0, banks, 0.4) + luz_p[27].w * max(reach - luz_p[28].y, 0.0) * mean * banks)), 0.8);
     var glow = vec3<f32>(0.0);
+    var keep = 0.0;  // near an effect: its light writes no depth, and the fog of what stands behind would cover it
     let count = min(u32(luz_p[4].w), 32u);
     for (var i = 0u; i < count; i = i + 1u) {
         let to = luz_p[32u + 2u * i].xyz - eye;
@@ -275,11 +276,13 @@ fn luz_fog(gid: vec3<u32>, depth: f32, colour: vec3<f32>) -> vec3<f32> {
         let h = sqrt(h2 + 9.0);  // wide: some lamps of the level have no flame to be seen, and a small halo showed them as a ball
         let edge = 1.0 - h2 / (r * r);
         let own = luz_p[33u + 2u * i].w;
+        keep = max(keep, select(0.0, min(2.0 * edge, 1.0), own > 0.0));
         glow = glow + clamp(luz_p[33u + 2u * i].xyz, vec3<f32>(0.0), vec3<f32>(1.0)) * (edge * edge * select(1.0, own, own > 0.0) * (atan((reach - along) / h) + atan(along / h)) / h);
     }
     glow = glow * luz_p[26].w * luz_p[28].x * mix(1.0, banks, 0.5);
     let fog = min(gi_read(3u, 0u, 0u) * luz_p[28].z + luz_p[28].w, vec3<f32>(1.0));
-    let c = mix(colour, fog, amount);
+    let over = colour - fog;
+    let c = mix(colour, fog, amount * (1.0 - keep * smoothstep(0.0, 0.25, max(over.r, max(over.g, over.b)))));
     return c + (1.0 - c) * (glow / (1.0 + glow)) + (rexao_ign(gid.x, gid.y) - 0.5) / 255.0;
 }
 """

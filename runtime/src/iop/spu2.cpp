@@ -33,6 +33,7 @@ namespace {
 
 constexpr std::uint32_t kRamWords = 1u << 20;
 constexpr std::uint32_t kRamMask = kRamWords - 1;
+constexpr std::uint32_t kVoiceWords = 4u << 20, kVoiceMask = kVoiceWords - 1;  // what the voices reach: behind the console's 2 MB there is room for the sounds the host adds (host/maximo_random.cpp)
 constexpr std::uint64_t kCyclesPerSample = 768;
 constexpr unsigned kBatch = 32;
 constexpr unsigned kInputFrames = 512;
@@ -80,7 +81,7 @@ struct Core {
     std::uint16_t regs[0x200] = {};
 };
 
-alignas(4096) std::array<std::uint16_t, kRamWords> g_ram;
+alignas(4096) std::array<std::uint16_t, kVoiceWords> g_ram;
 Core g_cores[2];
 bool g_block_end[2][24][2];
 // What the reverb's filters still need of the samples before this batch (run_reverb): what went in, and the results of its steps. Not in a
@@ -230,7 +231,7 @@ WavFile g_chip_wav, g_out_wav;
 void check_irq(std::uint32_t address, std::uint32_t words) {
     for (Core &k : g_cores) {
         if (!(k.attr & 0x40u) || k.irq) continue;
-        if (((k.irqa - address) & kRamMask) >= words) continue;
+        if (((k.irqa - address) & kVoiceMask) >= words) continue;
         k.irq = true;
         static const bool trace = std::getenv("PS2_TRACE_SPU2") != nullptr;
         if (trace) std::fprintf(stderr, "[spu2] core %d irq at 0x%05X (access 0x%05X+%u) time %llu\n", static_cast<int>(&k - g_cores), k.irqa, address, words,
@@ -244,7 +245,7 @@ void check_irq(std::uint32_t address, std::uint32_t words) {
 void decode_block(Voice &v, std::int16_t *out, bool samples = true) {
     static const int kFilter[5][2] = {{0, 0}, {60, 0}, {115, -52}, {98, -55}, {122, -60}};
     const std::uint16_t *const ram = g_ram.data();
-    const std::uint32_t at = v.next & kRamMask;
+    const std::uint32_t at = v.next & kVoiceMask;
     const std::uint16_t header = ram[at];
     const int shift = header & 0xF, filter = std::min((header >> 4) & 0xF, 4);
     const unsigned flags = header >> 8;
@@ -253,7 +254,7 @@ void decode_block(Voice &v, std::int16_t *out, bool samples = true) {
         const int f0 = kFilter[filter][0], f1 = kFilter[filter][1];
         std::int32_t s1 = v.s1, s2 = v.s2;
         for (int j = 0; j < 7; ++j) {
-            const std::uint16_t word = ram[(at + 1 + j) & kRamMask];
+            const std::uint16_t word = ram[(at + 1 + j) & kVoiceMask];
             for (int q = 0; q < 4; ++q) {
                 std::int32_t sample = static_cast<std::int16_t>(((word >> (q * 4)) & 0xF) << 12) >> shift;
                 sample += (s1 * f0 + s2 * f1 + 32) >> 6;
@@ -268,13 +269,13 @@ void decode_block(Voice &v, std::int16_t *out, bool samples = true) {
     }
     v.block[out == v.buffer ? 0 : 1] = at;
     block_end(v)[out == v.buffer ? 0 : 1] = (flags & 1u) != 0;
-    v.next = (at + 8) & kRamMask;  // enter_block() turns it to the loop address behind a last block
+    v.next = (at + 8) & kVoiceMask;  // enter_block() turns it to the loop address behind a last block
 }
 
 // The reader is at the start of block[0]: a loop start there sets the loop address (unless the driver has set one), the block after it is read
 // ahead, behind a last block from the loop address.
 void enter_block(Voice &v, bool samples) {
-    if (((g_ram[v.block[0] & kRamMask] >> 8) & 4u) && !v.lsax_written) v.lsax = v.block[0];
+    if (((g_ram[v.block[0] & kVoiceMask] >> 8) & 4u) && !v.lsax_written) v.lsax = v.block[0];
     if (block_end(v)[0]) v.next = v.lsax;
     decode_block(v, v.buffer + 28, samples);
 }
@@ -519,7 +520,7 @@ unsigned run_reader(Voice &v, unsigned playing, std::int32_t *sample, const std:
             if (!silent) std::memmove(v.buffer, v.buffer + 28, 28 * sizeof(std::int16_t));
             if (block_end(v)[0]) {
                 v.end = true;
-                if (!silent && n <= playing && !((g_ram[v.block[0] & kRamMask] >> 8) & 2u)) {
+                if (!silent && n <= playing && !((g_ram[v.block[0] & kVoiceMask] >> 8) & 2u)) {
                     playing = n - 1;
                     v.phase = kOff;
                     v.env.level = 0;
@@ -850,7 +851,7 @@ void publish_live() {
             if (!mixed) ++no_mixer;
             if (shown >= 3) continue;
             bool data = false;
-            for (unsigned w = 0; w < 8; ++w) data |= g_ram[(v.ssa + w) & kRamMask] != 0;
+            for (unsigned w = 0; w < 8; ++w) data |= g_ram[(v.ssa + w) & kVoiceMask] != 0;
             const std::uint32_t flags = ((v.voll & 0x7FFFu) ? kNoteFlagVoll : 0) | ((v.volr & 0x7FFFu) ? kNoteFlagVolr : 0) | (data ? kNoteFlagData : 0) | (mixed ? kNoteFlagMixed : 0);
             VoiceNote &n = g_live.notes[c][shown++];
             n.w[0].store(0x80000000u | i << 24 | static_cast<std::uint32_t>(v.phase) << 20 | (v.ssa & 0xFFFFFu), kRelaxed);
@@ -986,8 +987,8 @@ void keep_ticking() {
     kernel::schedule(g_next_tick, kernel::Job{kernel::kJobSpuTick});
 }
 
-std::uint32_t set_hi(std::uint32_t address, std::uint32_t v) { return ((v & 0xFu) << 16) | (address & 0xFFFFu); }
-std::uint32_t set_lo(std::uint32_t address, std::uint32_t v) { return (address & 0xF0000u) | (v & 0xFFFFu); }
+std::uint32_t set_hi(std::uint32_t address, std::uint32_t v) { return ((v & 0x3Fu) << 16) | (address & 0xFFFFu); }
+std::uint32_t set_lo(std::uint32_t address, std::uint32_t v) { return (address & 0x3F0000u) | (v & 0xFFFFu); }
 
 // How many samples the chip has made since the last batch of ours (0 to kBatch): it makes one every 768 cycles, we make 32 at once.
 unsigned samples_into_batch() {
@@ -1023,7 +1024,7 @@ std::uint32_t read_voice(Core &k, std::uint32_t off) {
         }
     }
     const Voice &v = k.voices[(off - 0x1C0u) / 12];
-    const std::uint32_t nax = (v.block[0] + 1 + (v.position >> 14)) & kRamMask;
+    const std::uint32_t nax = (v.block[0] + 1 + (v.position >> 14)) & kVoiceMask;
     switch ((off - 0x1C0u) % 12) {
     case 0: return v.ssa >> 16;
     case 2: return v.ssa & 0xFFFFu;
@@ -1045,7 +1046,7 @@ bool trace_sweep(std::uint32_t value) {
 // the same sample plays, whichever came last. The key off of a voice that was keyed on in this very sample does nothing here therefore, and
 // a start address written after the key on but in the same sample is the one it starts from.
 bool just_keyed_on(const Voice &v) {
-    return v.phase == kAttack && !v.env.level && !v.env.counter && !v.position && v.block[0] == (v.ssa & kRamMask) && v.kon_sample == samples_into_batch();
+    return v.phase == kAttack && !v.env.level && !v.env.counter && !v.position && v.block[0] == (v.ssa & kVoiceMask) && v.kon_sample == samples_into_batch();
 }
 
 void start_moved(Voice &v, std::uint32_t ssa) {
@@ -1126,7 +1127,7 @@ void key(Core &k, std::uint32_t mask, bool on) {
         const int c = static_cast<int>(&k - g_cores);
         if (on) {
             bool data = false;  // does the sound data at the voice's start address hold anything (a block of zeros is silence)?
-            for (unsigned w = 0; w < 8; ++w) data |= g_ram[(v.ssa + w) & kRamMask] != 0;
+            for (unsigned w = 0; w < 8; ++w) data |= g_ram[(v.ssa + w) & kVoiceMask] != 0;
             bump(b.kon[c]);
             bump(g_totals.kon[c]);
             if (!data) {
@@ -1218,7 +1219,7 @@ void write_core(int core, std::uint32_t off, std::uint32_t value) {
     case 0x1A2: key(k, value << 16, true); break;
     case 0x1A4: key(k, value, false); break;
     case 0x1A6: key(k, value << 16, false); break;
-    case 0x1A8: k.tsa = set_hi(k.tsa, value); break;
+    case 0x1A8: k.tsa = set_hi(k.tsa, value) & kRamMask; break;
     case 0x1AA: k.tsa = set_lo(k.tsa, value); break;
     case 0x1AC:
         check_irq(k.tsa, 1);
@@ -1287,7 +1288,7 @@ constexpr std::uint32_t kIdleBlock = 0x2800;
 
 void reset() {
     kernel::register_job(kernel::kJobSpuTick, [](const kernel::Job &j) { j.a == kTransferIrq ? check_irq(j.b, 1) : tick(); });
-    std::fill(g_ram.begin(), g_ram.end(), 0);
+    std::fill_n(g_ram.begin(), kRamWords, std::uint16_t{0});
     for (Core &k : g_cores) {
         k = Core{};
         k.mvol[0] = k.mvol[1] = 0;
@@ -1462,7 +1463,7 @@ void dump_voices() {
         for (int i = 0; i < 24; ++i) {
             const Voice &v = g_cores[c].voices[i];
             if (v.phase == kOff && !v.end) continue;
-            const std::uint16_t header = g_ram[v.block[0] & kRamMask];
+            const std::uint16_t header = g_ram[v.block[0] & kVoiceMask];
             std::fprintf(stderr, "[spu2] core %d voice %d phase %d ssa 0x%05X lsax 0x%05X block 0x%05X flags %X next 0x%05X pitch 0x%04X env %d end %d\n", c, i,
                          static_cast<int>(v.phase), v.ssa, v.lsax, v.block[0], header >> 8, v.next, v.pitch, v.env.level, v.end ? 1 : 0);
         }
@@ -1500,8 +1501,8 @@ void state(ps2::state::Stream &s) {
     s.tag("spu2");
     // Keep the vector length in the disk format. The chip has a fixed amount
     // of RAM and its tracked pages must never move during a checkpoint.
-    if (s.count(g_ram.size()) != g_ram.size()) throw std::runtime_error("invalid SPU2 RAM size");
-    s.pages(g_ram.data(), g_ram.size() * sizeof(g_ram[0]));
+    if (s.count(kRamWords) != kRamWords) throw std::runtime_error("invalid SPU2 RAM size");
+    s.pages(g_ram.data(), kRamWords * sizeof(g_ram[0]));
     if (s.transient()) {
         s.pod(g_block_end);
         s.pod(g_reverb_history);
@@ -1513,7 +1514,7 @@ void state(ps2::state::Stream &s) {
         s.pod(k.voices);
         if (!s.transient() && s.loading())
             for (const Voice &v : k.voices)
-                for (int i = 0; i < 2; ++i) block_end(v)[i] = (g_ram[v.block[i] & kRamMask] >> 8) & 1u;
+                for (int i = 0; i < 2; ++i) block_end(v)[i] = (g_ram[v.block[i] & kVoiceMask] >> 8) & 1u;
         s.pod(k.attr);
         s.pod(k.admas);
         s.pod(k.irqa);

@@ -7,6 +7,11 @@
 // It prints every check and ends with "pad test: N checks, M failed"; the exit code is 1 when one failed.
 
 #define SDL_MAIN_HANDLED
+#include "maximo_debug.hpp"
+#include "maximo_random.hpp"
+#include "maximo_sword.hpp"
+#include "maximo_sword_hud.hpp"
+#include "maximo_hud.hpp"
 #include "iop/sio2.hpp"
 #include "ps2/system.hpp"
 #include "../runtime/src/gs/gpu/pcsx2tex.hpp"
@@ -15,6 +20,7 @@
 #include "f1_text.hpp"
 #include "maximo_options.hpp"
 #include "ps2/memory.hpp"
+#include "quickmenu.hpp"
 #include "window.hpp"
 #include "settings.hpp"
 #include "ps2/os.hpp"
@@ -215,7 +221,7 @@ int settings_test(const std::string &path) {
     std::ofstream(ps2::os::path(legacy)) << legacy_text;
     std::ofstream(ps2::os::path(ini)) << "renderer = nonexistent\nscale = 91\nfps = maybe\npad.deadzone = 90\npad.weapon_switch = invalid\n";
     const auto fallback = rexsettings::load(ini);
-    check(fallback.renderer == rexsettings::Renderer::automatic && !fallback.scale && !fallback.fps && !fallback.pad.deadzone &&
+    check(fallback.renderer == rexsettings::Renderer::automatic && !fallback.scale && !fallback.fps && !fallback.scene_bars && !fallback.pad.deadzone &&
           fallback.pad.weapon_switch == rexsettings::WeaponSwitch::original, "invalid values recover safe defaults");
     const auto composition_ini = path + "/composition.ini";
     std::ofstream(ps2::os::path(composition_ini)) << "sharp_2d = 0\nlook = 1\ncurrent_field = on\nalign_fields = on\nmotion_fields = on\n"
@@ -232,12 +238,10 @@ int settings_test(const std::string &path) {
     }
     const auto switch_path = path + "/weapon-switch-roundtrip.ini";
     check(rexsettings::load(switch_path).pad.weapon_switch == rexsettings::WeaponSwitch::original, "missing weapon switch preference defaults to PS2");
-    std::ofstream(ps2::os::path(switch_path)) << "pad.l2_mode = radial\n";
+    std::ofstream(ps2::os::path(switch_path)) << "pad.weapon_switch = radial\npad.weapon_wheel = 16\npad.deadzone = 10\n";
     auto settings = rexsettings::load(switch_path);
-    check(settings.pad.weapon_switch == rexsettings::WeaponSwitch::radial, "a 9D profile keeps radial L2");
+    check(settings.pad.weapon_switch == rexsettings::WeaponSwitch::original && settings.pad.deadzone == 10, "a profile with the old weapon wheel goes back to the PS2's switch");
     std::string why;
-    check(rexsettings::save(switch_path, settings, why) && rexsettings::load(switch_path).pad.weapon_switch == rexsettings::WeaponSwitch::radial,
-          "radial L2 survives saving and loading the preferences");
     settings.pad.weapon_switch = rexsettings::WeaponSwitch::dpad;
     check(rexsettings::save(switch_path, settings, why) && rexsettings::load(switch_path).pad.weapon_switch == rexsettings::WeaponSwitch::dpad,
           "D-pad mode survives saving and loading the preferences");
@@ -389,15 +393,15 @@ int settings_test(const std::string &path) {
         check(rexsettings::load(cam_path).camera_mode == CameraMode::classic, "a profile without a choice keeps the classic camera (default)");
         auto cam = rexsettings::Preferences{};
         for (const auto mode : {CameraMode::modern, CameraMode::classic}) {
-            cam.camera_mode = mode;
-            check(rexsettings::save(cam_path, cam, why) && rexsettings::load(cam_path).camera_mode == mode, "camera_mode survives saving and loading");
+            cam.camera_mode = mode, cam.scene_bars = true, cam.hud_size = 75, cam.pad.icons = rexsettings::Icons::xbox;
+            check(rexsettings::save(cam_path, cam, why) && rexsettings::load(cam_path).camera_mode == mode && rexsettings::load(cam_path).scene_bars && rexsettings::load(cam_path).hud_size == 75 && rexsettings::load(cam_path).pad.icons == rexsettings::Icons::xbox, "camera_mode, hud_size and pad.icons survive saving and loading");
         }
-        for (const std::array<bool, 2> invert : {std::array{true, false}, std::array{false, true}, std::array{false, false}}) {
-            cam.mouse_invert = invert;
-            check(rexsettings::save(cam_path, cam, why) && rexsettings::load(cam_path).mouse_invert == invert, "the mouse inversion survives saving and loading");
+        for (const std::array<bool, 4> invert : {std::array{true, false, false, true}, std::array{false, true, true, false}, std::array{false, false, false, false}}) {
+            cam.mouse_invert = invert, cam.pad.invert[4] = invert[2], cam.pad.invert[5] = invert[3];
+            check(rexsettings::save(cam_path, cam, why) && rexsettings::load(cam_path).mouse_invert == invert && rexsettings::load(cam_path).pad.invert == cam.pad.invert, "the mouse inversion survives saving and loading");
         }
-        std::ofstream(ps2::os::path(cam_path)) << "camera_mode = modern\n";
-        check(rexsettings::load(cam_path).camera_mode == CameraMode::modern, "camera_mode = modern is read");
+        std::ofstream(ps2::os::path(cam_path)) << "camera_mode = modern\nhud_size = 400\n";
+        check(rexsettings::load(cam_path).camera_mode == CameraMode::modern && rexsettings::load(cam_path).hud_size == 100, "camera_mode = modern is read, a hud_size out of range is not");
         std::ofstream(ps2::os::path(cam_path)) << "camera_mode = banana\n";
         check(rexsettings::load(cam_path).camera_mode == CameraMode::classic, "an unknown camera_mode falls back to classic");
     }
@@ -410,14 +414,13 @@ int settings_test(const std::string &path) {
         ao.ao_quality = ps2::rexao::Quality::high;
         ao.ao_intensity = 70;
         ao.ao_radius = 150;
-        ao.ao_debug = ps2::rexao::Debug::ao;
         check(!none.ao_temporal, "a profile without a choice leaves the temporal filter off");
         ao.ao_temporal = true;
         check(rexsettings::save(ao_path, ao, why), "ReX Lighting settings save");
         const auto back = rexsettings::load(ao_path);
         check(back.ao_mode == ps2::rexao::Mode::ssao && back.ao_quality == ps2::rexao::Quality::high && back.ao_intensity == 70 &&
-                  back.ao_radius == 150 && back.ao_debug == ps2::rexao::Debug::ao && back.ao_temporal,
-              "ao_mode, ao_quality, ao_intensity, ao_radius, ao_debug and ao_temporal survive saving and loading");
+                  back.ao_radius == 150 && back.ao_temporal,
+              "ao_mode, ao_quality, ao_intensity, ao_radius and ao_temporal survive saving and loading");
         ao.ao_mode = ps2::rexao::Mode::gtao;
         check(rexsettings::save(ao_path, ao, why) && rexsettings::load(ao_path).ao_mode == ps2::rexao::Mode::gtao, "ao_mode = gtao survives saving and loading");
         check(!none.dyn_light, "a profile without a choice leaves the dynamic light off");
@@ -526,20 +529,20 @@ int settings_test(const std::string &path) {
     button(0, SDL_CONTROLLER_BUTTON_A, false);
 
     send_key(SDL_SCANCODE_F1);
-    send_key(SDL_SCANCODE_TAB);
+    for (int i = 0; i < 3; ++i) send_key(SDL_SCANCODE_TAB);
     send_key(SDL_SCANCODE_RETURN);  // controller page
     send_key(SDL_SCANCODE_RIGHT);  // dead zone
     send_key(SDL_SCANCODE_F1);
     check(!rexsettings::load(ini).pad.deadzone, "F1 cancels an unapplied edit");
     send_key(SDL_SCANCODE_F1);
-    send_key(SDL_SCANCODE_TAB);
+    for (int i = 0; i < 3; ++i) send_key(SDL_SCANCODE_TAB);
     send_key(SDL_SCANCODE_DOWN);
     send_key(SDL_SCANCODE_RETURN);  // keyboard and mouse page
     send_key(SDL_SCANCODE_RIGHT);   // mouse sensitivity
     send_key(SDL_SCANCODE_DOWN);
     send_key(SDL_SCANCODE_DOWN);
     send_key(SDL_SCANCODE_RIGHT);   // invert the mouse's Y
-    send_key(SDL_SCANCODE_DOWN);
+    for (int i = 0; i < 3; ++i) send_key(SDL_SCANCODE_DOWN);  // past the two of first person
     send_key(SDL_SCANCODE_RETURN);  // walk forward
     send_key(SDL_SCANCODE_P);       // partner action Cross in the custom layout
     send_key(SDL_SCANCODE_RETURN, KMOD_CTRL);
@@ -552,9 +555,9 @@ int settings_test(const std::string &path) {
     check(!after_keys.mouse_invert[0] && after_keys.mouse_invert[1], "the keyboard and mouse page inverts the mouse camera");
 
     send_key(SDL_SCANCODE_F1);
-    tap(SDL_CONTROLLER_BUTTON_RIGHTSHOULDER);  // Controls
+    for (int i = 0; i < 3; ++i) tap(SDL_CONTROLLER_BUTTON_RIGHTSHOULDER);  // Controls
     tap(SDL_CONTROLLER_BUTTON_A);              // Controller
-    for (int i = 0; i < 21; ++i) tap(SDL_CONTROLLER_BUTTON_DPAD_DOWN);
+    for (int i = 0; i < 24; ++i) tap(SDL_CONTROLLER_BUTTON_DPAD_DOWN);
     tap(SDL_CONTROLLER_BUTTON_A);  // capture Cross
     tap(SDL_CONTROLLER_BUTTON_B);  // physical B moves to Cross, physical A moves to Circle
     tap(SDL_CONTROLLER_BUTTON_Y);  // Apply
@@ -566,14 +569,14 @@ int settings_test(const std::string &path) {
     button(0, SDL_CONTROLLER_BUTTON_A, false);
 
     send_key(SDL_SCANCODE_F1);
-    send_key(SDL_SCANCODE_TAB);
+    for (int i = 0; i < 3; ++i) send_key(SDL_SCANCODE_TAB);
     send_key(SDL_SCANCODE_RETURN);  // Controller
     send_key(SDL_SCANCODE_RIGHT);  // 5% dead zone
     send_key(SDL_SCANCODE_DOWN);
     send_key(SDL_SCANCODE_RIGHT);  // 110% sensitivity
     send_key(SDL_SCANCODE_DOWN);
     send_key(SDL_SCANCODE_RIGHT);  // invert LX
-    for (int i = 0; i < 4; ++i) send_key(SDL_SCANCODE_DOWN);
+    for (int i = 0; i < 7; ++i) send_key(SDL_SCANCODE_DOWN);
     send_key(SDL_SCANCODE_RIGHT);  // disable rumble
     send_key(SDL_SCANCODE_RETURN, KMOD_CTRL);
     const auto after_pad = rexsettings::load(ini);
@@ -596,6 +599,100 @@ int settings_test(const std::string &path) {
     axis(0, SDL_CONTROLLER_AXIS_LEFTX, 16384);
     check(poll_state(0)[7] < 128, "a fresh deflection works after refocus");
     axis(0, SDL_CONTROLLER_AXIS_LEFTX, 0);
+
+    // The tab "Mods": the Debug Menu's switch is saved at once, and the rest of the draft is not.
+    send_key(SDL_SCANCODE_F1);
+    send_key(SDL_SCANCODE_TAB);
+    send_key(SDL_SCANCODE_DOWN);
+    send_key(SDL_SCANCODE_RIGHT);  // scale, never applied
+    const int scale_before = rexsettings::load(ini).scale;
+    for (int i = 0; i < 3; ++i) send_key(SDL_SCANCODE_TAB);
+    send_key(SDL_SCANCODE_RETURN);
+    check(rexsettings::load(ini).debug_menu && maximo::debug::g_on && rexsettings::load(ini).scale == scale_before, "the Debug Menu is switched on at once, by itself");
+    send_key(SDL_SCANCODE_F1);  // the OPTIONS close: the panel is over the game from here on. The left stick is inverted and B is cross since above
+    {
+        const auto tap = [](SDL_GameControllerButton b) { button(0, b, true), button(0, b, false); };
+        const auto chord = [] {
+            for (const auto b : {SDL_CONTROLLER_BUTTON_LEFTSHOULDER, SDL_CONTROLLER_BUTTON_RIGHTSHOULDER, SDL_CONTROLLER_BUTTON_BACK}) button(0, b, true);
+            const bool quiet = !buttons(poll_state(0));
+            for (const auto b : {SDL_CONTROLLER_BUTTON_LEFTSHOULDER, SDL_CONTROLLER_BUTTON_RIGHTSHOULDER, SDL_CONTROLLER_BUTTON_BACK}) button(0, b, false);
+            return quiet;
+        };
+        const auto *panel = debug_panel();
+        check(!panel, "the panel starts closed");
+        const bool quiet = chord();
+        panel = debug_panel();
+        check(panel && panel->tab == 0 && quiet, "L1 + R1 + Select opens the Debug Menu's panel, and the game sees none of them");
+        tap(SDL_CONTROLLER_BUTTON_RIGHTSHOULDER);
+        check(panel->tab == 1 && panel->hover == 0, "R1: the next tab, on its first row");
+        tap(SDL_CONTROLLER_BUTTON_LEFTSHOULDER), tap(SDL_CONTROLLER_BUTTON_LEFTSHOULDER);
+        check(panel->tab == std::ssize(panel->tabs) - 1, "L1 goes back, and around");
+        tap(SDL_CONTROLLER_BUTTON_RIGHTSHOULDER);
+        tap(SDL_CONTROLLER_BUTTON_DPAD_DOWN);
+        const int down = panel->hover;
+        tap(SDL_CONTROLLER_BUTTON_DPAD_UP), tap(SDL_CONTROLLER_BUTTON_DPAD_UP);
+        check(down == 1 && panel->hover == std::ssize(panel->rows) - 1, "the D-pad moves over the rows, and around");
+        button(0, SDL_CONTROLLER_BUTTON_A, true), button(0, SDL_CONTROLLER_BUTTON_X, true);
+        axis(0, SDL_CONTROLLER_AXIS_LEFTX, 32767);
+        check(buttons(poll_state(0)) == 1u << 15 && poll_state(0)[7] == 0, "in the panel, A stays out of the game; the attack and the stick go on (%04X, %02X)", buttons(poll_state(0)), poll_state(0)[7]);
+        button(0, SDL_CONTROLLER_BUTTON_A, false), button(0, SDL_CONTROLLER_BUTTON_X, false);
+        axis(0, SDL_CONTROLLER_AXIS_LEFTX, 0);
+        button(0, SDL_CONTROLLER_BUTTON_B, true);
+        check(!debug_panel() && !buttons(poll_state(0)), "B closes it, and the game does not see that B");
+        button(0, SDL_CONTROLLER_BUTTON_B, false);
+        button(0, SDL_CONTROLLER_BUTTON_B, true);
+        check(buttons(poll_state(0)) == 1u << 14, "closed, B is the game's again (%04X)", buttons(poll_state(0)));
+        button(0, SDL_CONTROLLER_BUTTON_B, false);
+        chord(), chord();
+        check(!debug_panel(), "the same three buttons close it");
+        button(0, SDL_CONTROLLER_BUTTON_LEFTSHOULDER, true), button(0, SDL_CONTROLLER_BUTTON_RIGHTSHOULDER, true);
+        const auto at_once = buttons(poll_state(0));
+        SDL_Delay(350);
+        pump();
+        check(at_once == 1u << 10 && buttons(poll_state(0)) == (1u << 10 | 1u << 11), "L1 + R1 alone reach the game, the second one a moment later (%04X, %04X)", at_once, buttons(poll_state(0)));
+        button(0, SDL_CONTROLLER_BUTTON_LEFTSHOULDER, false), button(0, SDL_CONTROLLER_BUTTON_RIGHTSHOULDER, false);
+        maximo::debug::g_on = false;
+        chord();
+        check(!debug_panel(), "with the Debug Menu off, they do nothing");
+        maximo::debug::g_on = true;
+    }
+    button(0, SDL_CONTROLLER_BUTTON_GUIDE, true), button(0, SDL_CONTROLLER_BUTTON_GUIDE, false);
+    for (int i = 0; i < 4; ++i) send_key(SDL_SCANCODE_TAB);
+    maximo::hud::g_hidden = true;  // as the panel over the game does
+    send_key(SDL_SCANCODE_RETURN);  // off
+    check(!rexsettings::load(ini).debug_menu && !maximo::debug::g_on && !maximo::hud::g_hidden, "switched off, the Debug Menu undoes what it changed");
+    send_key(SDL_SCANCODE_DOWN);
+    send_key(SDL_SCANCODE_RETURN);
+    check(rexsettings::load(ini).sword_hud && maximo::swordhud::g_on, "the sword's HUD is switched on at once, by itself");
+    send_key(SDL_SCANCODE_RETURN);
+    check(!rexsettings::load(ini).sword_hud && !maximo::swordhud::g_on, "and off");
+    send_key(SDL_SCANCODE_DOWN);
+    send_key(SDL_SCANCODE_RETURN);
+    check(rexsettings::load(ini).random_enemies && maximo::random::g_on && !maximo::debug::g_on, "the random enemies are switched on at once, by themselves");
+    send_key(SDL_SCANCODE_RETURN);
+    check(!rexsettings::load(ini).random_enemies && !maximo::random::g_on, "and off");
+    send_key(SDL_SCANCODE_F1);
+    maximo::sword::g_file = "imported";
+    send_key(SDL_SCANCODE_F1);  // the row is there from the opening on
+    for (int i = 0; i < 4; ++i) send_key(SDL_SCANCODE_TAB);
+    send_key(SDL_SCANCODE_DOWN);
+    send_key(SDL_SCANCODE_DOWN);
+    send_key(SDL_SCANCODE_DOWN);
+    send_key(SDL_SCANCODE_RETURN);
+    check(rexsettings::load(ini).sword_drops && maximo::sword::on(), "once they are imported, the first Maximo's pickups are switched on and kept");
+    send_key(SDL_SCANCODE_RETURN);
+    check(!rexsettings::load(ini).sword_drops && !maximo::sword::on(), "and off");
+    maximo::sword::g_file.clear();
+    send_key(SDL_SCANCODE_F1);
+    maximo::debug::g_on = true;
+    send_key(SDL_SCANCODE_F2);
+    check(!maximo::debug::g_fly_locked, "F2 does nothing without the free camera");
+    maximo::debug::g_fly = true;
+    send_key(SDL_SCANCODE_F2);
+    const bool locked = maximo::debug::g_fly_locked;
+    send_key(SDL_SCANCODE_F2);
+    check(locked && !maximo::debug::g_fly_locked, "F2 locks the free camera and lets it go");
+    maximo::debug::g_on = maximo::debug::g_fly = false;
 
     send_key(SDL_SCANCODE_F1);
     send_key(SDL_SCANCODE_UP);    // Apply in the footer
@@ -635,17 +732,19 @@ int settings_test(const std::string &path) {
     std::ifstream file(ps2::os::path(legacy));
     check(std::string(std::istreambuf_iterator<char>(file), {}) == legacy_text, "legacy keys.ini remains unchanged");
 
-    // The unified build (a place-3 patch is loaded): the F1 menu changes the shape. Row 10 of Graphics is "Proporção" (navigation by index).
+    // The unified build (a place-3 patch is loaded): the F1 menu changes the shape. Row 5 of Screen is "Proporção" (navigation by index).
     check(!ps2::aspect_switchable(), "without place-2/3 patches the shape cannot be switched");
     ps2::g_options.patches.push_back({3, 4, 0x313854u, (std::uint64_t{0x3F100000u} << 32) | 0x3F800000u});
     check(ps2::aspect_switchable(), "a place-3 patch makes the build switchable");
     send_key(SDL_SCANCODE_F1);
-    for (int i = 0; i < 10; ++i) send_key(SDL_SCANCODE_DOWN);
+    send_key(SDL_SCANCODE_TAB);
+    for (int i = 0; i < 5; ++i) send_key(SDL_SCANCODE_DOWN);
     send_key(SDL_SCANCODE_RIGHT);  // 16:9 in the draft
     send_key(SDL_SCANCODE_F1);     // cancel
     check(rexsettings::load(ini).aspect == -1 && ps2::aspect_requested() < 0, "F1 discards an unapplied shape choice");
     send_key(SDL_SCANCODE_F1);
-    for (int i = 0; i < 10; ++i) send_key(SDL_SCANCODE_DOWN);
+    send_key(SDL_SCANCODE_TAB);
+    for (int i = 0; i < 5; ++i) send_key(SDL_SCANCODE_DOWN);
     send_key(SDL_SCANCODE_RIGHT);
     send_key(SDL_SCANCODE_RETURN, KMOD_CTRL);  // Apply
     check(rexsettings::load(ini).aspect == 1 && ps2::aspect_requested() == 1, "Apply saves aspect = 16:9 and asks for the change");
@@ -696,11 +795,6 @@ int main(int argc, char **argv) {
     std::printf("each button\n");
     for (const Expect &e : kButtons) {
         button(0, e.sdl, true);
-        // the window holds Select back for 300 ms (the quick menu is Select, then Start), then gives it to the game
-        if (e.sdl == SDL_CONTROLLER_BUTTON_BACK) {
-            SDL_Delay(320);
-            pump();
-        }
         const auto a = poll_state(0);
         const bool pressure_ok = e.pressure < 0 || a[9 + e.pressure] == 0xFF;
         int others = 0;
@@ -709,13 +803,13 @@ int main(int argc, char **argv) {
         check(buttons(a) == (1u << e.bit) && pressure_ok && !others, "%-24s buttons %04X%s", e.name, buttons(a),
               e.pressure < 0 ? "" : (std::string(", pressure ") + std::to_string(a[9 + e.pressure])).c_str());
         button(0, e.sdl, false);
-        // a Select that was let go is still given to the game for 80 ms
-        if (e.sdl == SDL_CONTROLLER_BUTTON_BACK) {
-            SDL_Delay(120);
-            pump();
-        }
         check(buttons(poll_state(0)) == 0, "%-24s released", e.name);
     }
+    button(0, SDL_CONTROLLER_BUTTON_BACK, true);
+    button(0, SDL_CONTROLLER_BUTTON_START, true);
+    check(buttons(poll_state(0)) == 0x9, "Select and Start together go to the game and open no menu");
+    button(0, SDL_CONTROLLER_BUTTON_START, false);
+    button(0, SDL_CONTROLLER_BUTTON_BACK, false);
     button(0, SDL_CONTROLLER_BUTTON_GUIDE, true);
     // the Guide / Xbox / PS button has no PS2 button; it opens the quick menu (since 2026-10-26), which keeps every button from the game
     // until it is closed, and pressing Guide again closes it

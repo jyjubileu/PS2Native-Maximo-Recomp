@@ -105,15 +105,15 @@ bool can_equip_weapon(std::uint32_t player, std::uint32_t action, int equipped, 
 
 }  // namespace
 
-bool WeaponWheel::State::gameplay() const {
-    return player && mode == 0 && next_mode == 0 && menu_step == 0xffffffffu;
+bool WeaponSwitcher::State::gameplay() const {
+    return player && menu_step == 0xffffffffu;  // not by mode: it counts the texts on the screen, and a level with a time limit always has one
 }
 
-bool WeaponWheel::State::can_open_wheel() const {
+bool WeaponSwitcher::State::can_switch() const {
     return gameplay() && player_type < 4 && locomotion(action);
 }
 
-WeaponWheel::State WeaponWheel::inspect() {
+WeaponSwitcher::State WeaponSwitcher::inspect() {
     State state;
     state.supported = pal_equipment();
     if (!state.supported) return state;
@@ -141,66 +141,24 @@ WeaponWheel::State WeaponWheel::inspect() {
     return state;
 }
 
-bool WeaponWheel::supported() const {
+bool WeaponSwitcher::supported() const {
     std::lock_guard lock(mutex_);
     return state_.supported;
 }
 
-bool WeaponWheel::has_recent_player_update() const {
+bool WeaponSwitcher::has_recent_player_update() const {
     return state_.player == update_player_ && previous_frame_ >= update_frame_ &&
            previous_frame_ - update_frame_ <= 2;
 }
 
-bool WeaponWheel::open() {
+bool WeaponSwitcher::can_capture_dpad() const {
     std::lock_guard lock(mutex_);
-    const bool updating = has_recent_player_update();
-    if (phase_ != Phase::idle || !state_.can_open_wheel() || !updating) {
-        if (state_.supported && phase_ == Phase::idle)
-            std::fprintf(stderr, "[wheel] blocked f=%llu mode=%u step=%08x action=%u update=%d\n",
-                         static_cast<unsigned long long>(previous_frame_), state_.mode, state_.menu_step, state_.action, updating);
-        return false;
-    }
-    phase_ = Phase::wheel;
-    selected_ = state_.equipped;
-    player_ = state_.player;
-    std::fprintf(stderr, "[wheel] open f=%llu equipped=%d available=%x action=%u\n",
-                 static_cast<unsigned long long>(previous_frame_), state_.equipped, state_.available, state_.action);
-    return true;
+    return state_.can_switch() && has_recent_player_update();
 }
 
-void WeaponWheel::select(int weapon) {
+void WeaponSwitcher::request_weapon(int weapon) {
     std::lock_guard lock(mutex_);
-    if (phase_ != Phase::wheel || weapon < 0 || weapon >= 4 || weapon == selected_) return;
-    selected_ = weapon;
-    std::fprintf(stderr, "[wheel] %s f=%llu weapon=%d\n", (state_.available & (1u << weapon)) ? "highlighted" : "locked",
-                 static_cast<unsigned long long>(previous_frame_), weapon);
-}
-
-void WeaponWheel::stick(int x, int y) {
-    if (std::max(std::abs(x), std::abs(y)) < 13000) return;
-    select(std::abs(x) > std::abs(y) ? (x > 0 ? 1 : 2) : (y > 0 ? 3 : 0));
-}
-
-void WeaponWheel::release() {
-    std::lock_guard lock(mutex_);
-    if (phase_ != Phase::wheel) return;
-    if (!state_.gameplay() || state_.player != player_ || !(state_.available & (1u << selected_))) {
-        finish("unavailable");
-    } else if (selected_ == state_.equipped) {
-        finish("already-equipped");
-    } else {
-        queue_weapon(selected_);
-    }
-}
-
-bool WeaponWheel::can_capture_dpad() const {
-    std::lock_guard lock(mutex_);
-    return state_.can_open_wheel() && has_recent_player_update();
-}
-
-void WeaponWheel::request_weapon(int weapon) {
-    std::lock_guard lock(mutex_);
-    if (weapon < 0 || weapon >= 4 || !state_.can_open_wheel() || !has_recent_player_update()) return;
+    if (weapon < 0 || weapon >= 4 || !state_.can_switch() || !has_recent_player_update()) return;
     if (phase_ != Phase::idle && (phase_ != Phase::pending || player_ != state_.player)) return;
     if (!(state_.available & (1u << weapon))) {
         std::fprintf(stderr, "[dpad] locked f=%llu weapon=%d\n", static_cast<unsigned long long>(previous_frame_), weapon);
@@ -214,7 +172,7 @@ void WeaponWheel::request_weapon(int weapon) {
     queue_weapon(weapon);
 }
 
-void WeaponWheel::step_weapon(int step) {
+void WeaponSwitcher::step_weapon(int step) {
     int weapon = -1;
     {
         std::lock_guard lock(mutex_);
@@ -225,41 +183,30 @@ void WeaponWheel::step_weapon(int step) {
     request_weapon(weapon);
 }
 
-void WeaponWheel::queue_weapon(int weapon) {
+void WeaponSwitcher::queue_weapon(int weapon) {
     player_ = state_.player;
     target_ = weapon;
     phase_ = Phase::pending;
     deadline_ = previous_frame_ + kEquipWaitFrames;
     waiting_for_safe_action_ = false;
-    std::fprintf(stderr, "[wheel] queued f=%llu target=%d action=%u deadline=%llu\n",
+    std::fprintf(stderr, "[weapon] queued f=%llu target=%d action=%u deadline=%llu\n",
                  static_cast<unsigned long long>(previous_frame_), target_, state_.action,
                  static_cast<unsigned long long>(deadline_));
 }
 
-void WeaponWheel::cancel() {
+void WeaponSwitcher::cancel() {
     std::lock_guard lock(mutex_);
-    if (phase_ == Phase::wheel || phase_ == Phase::pending) finish("cancelled");
+    if (phase_ == Phase::pending) finish("cancelled");
 }
 
-bool WeaponWheel::can_cancel() const {
-    std::lock_guard lock(mutex_);
-    return phase_ == Phase::wheel || phase_ == Phase::pending;
-}
-
-WheelView WeaponWheel::view() const {
-    std::lock_guard lock(mutex_);
-    if (phase_ != Phase::wheel) return {};
-    return {true, selected_, state_.equipped, state_.available};
-}
-
-void WeaponWheel::finish(const char *outcome) {
-    std::fprintf(stderr, "[wheel] %s f=%llu target=%d equipped=%d\n", outcome,
+void WeaponSwitcher::finish(const char *outcome) {
+    std::fprintf(stderr, "[weapon] %s f=%llu target=%d equipped=%d\n", outcome,
                  static_cast<unsigned long long>(previous_frame_), target_, state_.equipped);
     phase_ = Phase::idle;
-    selected_ = target_ = -1;
+    target_ = -1;
 }
 
-void WeaponWheel::check_return(const ps2::Cpu &cpu) {
+void WeaponSwitcher::check_return(const ps2::Cpu &cpu) {
     if (phase_ != Phase::switching || cpu.r[29].w[0] != return_stack_ ||
         cpu.r[16].w[0] != player_ || cpu.r[31].w[0] != kResume) return;
     state_ = inspect();
@@ -268,14 +215,14 @@ void WeaponWheel::check_return(const ps2::Cpu &cpu) {
     const auto mesh = ram_pointer(model, 0x14) ? ps2::ld32(model + kModelAsset) : 0;
     const auto property = ram_pointer(properties, 304) ? ps2::ld32(properties + 300) : 0;
     const auto expected_property = ps2::ld32(kModelTable + 16 * target_ + 12);
-    std::fprintf(stderr, "[wheel] return f=%llu weapon=%d mode=%u next=%u inventory=%08x model=%08x mesh=%08x expected=%08x property=%08x action=%u\n",
+    std::fprintf(stderr, "[weapon] return f=%llu weapon=%d mode=%u next=%u inventory=%08x model=%08x mesh=%08x expected=%08x property=%08x action=%u\n",
                  static_cast<unsigned long long>(ps2::frame_count()), state_.equipped, state_.mode, state_.next_mode, state_.menu_step,
                  model, mesh, expected_mesh_, property, ps2::ld32(player_ + kAction));
-    finish(state_.can_open_wheel() && state_.player == player_ && state_.equipped == target_ &&
+    finish(state_.can_switch() && state_.player == player_ && state_.equipped == target_ &&
            mesh == expected_mesh_ && property == expected_property ? "equipped" : "unexpected-result");
 }
 
-bool WeaponWheel::equipment_point(ps2::Cpu &cpu, std::uint32_t depth) {
+bool WeaponSwitcher::equipment_point(ps2::Cpu &cpu, std::uint32_t depth) {
     const auto player = cpu.r[16].w[0];
     const auto sp = cpu.r[29].w[0];
     const auto frame = ps2::frame_count();
@@ -298,7 +245,7 @@ bool WeaponWheel::equipment_point(ps2::Cpu &cpu, std::uint32_t depth) {
         }
         if (!can_equip_weapon(player, state_.action, state_.equipped, target_)) {
             if (!waiting_for_safe_action_) {
-                std::fprintf(stderr, "[wheel] wait f=%llu target=%d action=%u\n",
+                std::fprintf(stderr, "[weapon] wait f=%llu target=%d action=%u\n",
                              static_cast<unsigned long long>(frame), target_, state_.action);
                 waiting_for_safe_action_ = true;
             }
@@ -317,7 +264,7 @@ bool WeaponWheel::equipment_point(ps2::Cpu &cpu, std::uint32_t depth) {
         return_stack_ = sp;
         phase_ = Phase::switching;
         deadline_ = frame + 4;
-        std::fprintf(stderr, "[wheel] call f=%llu from=%d to=%d player=%08x sp=%08x gp=%08x ra=%08x parent=%08x mesh=%08x action=%u\n",
+        std::fprintf(stderr, "[weapon] call f=%llu from=%d to=%d player=%08x sp=%08x gp=%08x ra=%08x parent=%08x mesh=%08x action=%u\n",
                      static_cast<unsigned long long>(frame), state_.equipped, target_, player_, sp, cpu.r[28].w[0], kResume,
                      kPlayerUpdateCaller, expected_mesh_, state_.action);
         // The preceding guest call already returned here with this RA. The
@@ -334,7 +281,7 @@ bool WeaponWheel::equipment_point(ps2::Cpu &cpu, std::uint32_t depth) {
     return false;
 }
 
-void WeaponWheel::frame() {
+void WeaponSwitcher::frame() {
     if (!ps2::g_options.replay_path.empty()) return;
     const auto state = inspect();
     const auto frame = ps2::frame_count();

@@ -58,7 +58,7 @@ constexpr Info kInfo[ActionCount] = {
     {"back", ""},
     {"skip", "films and cut scenes"},
     {"help", "a key that shows the key card at once (none by default: OPTIONS has it too)"},
-    {"menu", "another key for the quick menu (none by default: the game's OPTIONS opens it; on a controller: hold Select, then press Start, or press the Guide button)"},
+    {"menu", "another key for the quick menu (none by default: the game's OPTIONS opens it; on a controller: the Guide button)"},
 };
 
 constexpr int kScancodes = SDL_NUM_SCANCODES;
@@ -422,7 +422,7 @@ std::string card_text(const Config &c) {
     line("L3, R3 (sticks pressed in)", list(c, L3) + ", " + list(c, R3));
     t += "\nOPTIONS in the game: the menu (resolution, full screen, show or change keys, quit)";
     if (!c.inputs[Menu].empty()) t += "; also " + list(c, Menu);
-    t += "\nOn a controller: hold Select, then press Start (or press the Guide button)\n";
+    t += "\nOn a controller: the Guide button\n";
     if (test_keys()) t += "F1 menu   F5 quick save   F8 quick load   ";
     t += "F9 something is wrong   F11 full screen\n";
     t += "On some laptops the F keys need the Fn key held down.\n";

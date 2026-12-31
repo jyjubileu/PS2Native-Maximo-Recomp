@@ -65,7 +65,7 @@ fn rexao_at(plane: u32, hx: u32, hy: u32) -> u32 {
 
 fn rexao_get(plane: u32, hx: u32, hy: u32) -> f32 {
     let i = rexao_at(plane, hx, hy);
-    if (i >= arrayLength(&rexao_buf)) {
+    if (i >= rexao_n() * 23u) {  // light.hpp kPlanes. Not arrayLength: the buffer is a D3D12 root descriptor, whose size is undefined (0: a blue screen)
         return REXAO_SKY;
     }
     return rexao_buf[i];
@@ -73,7 +73,7 @@ fn rexao_get(plane: u32, hx: u32, hy: u32) -> f32 {
 
 fn rexao_put(plane: u32, hx: u32, hy: u32, v: f32) {
     let i = rexao_at(plane, hx, hy);
-    if (i < arrayLength(&rexao_buf)) {
+    if (i < rexao_n() * 23u) {
         rexao_buf[i] = v;
     }
 }

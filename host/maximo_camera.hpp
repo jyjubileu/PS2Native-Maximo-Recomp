@@ -24,6 +24,13 @@ void hook(ps2::Cpu &c, std::uint32_t depth, std::uint32_t site);
 // (no stick, no cap). A headless run takes PS2_CAMERA_MOUSE_SCRIPT="start:count:dx:dy;...": dx,dy pixels per frame for count frames.
 void mouse_motion(int dx, int dy);
 void set_mouse_sensitivity(int percent);
+// Share of the way from a to b that no wall of the level is in (1: all of it), by the game's own ray test.
+float way_open(ps2::Cpu &c, std::uint32_t depth, const float (&a)[3], const float (&b)[3]);
+
+// How far below a place the ground is, by the same ray test; -1: none down to `most`.
+float fall(ps2::Cpu &c, std::uint32_t depth, const float (&from)[3], float most);
+
+bool first_person();  // the game's head camera (R3) is on
 
 // LUZ-01: called at 0x001D9E08 (PShadowBuffer::Render, one shadow volume per pass of its loop). True when the dynamic light is drawing
 // and `volume` is the player's, so the caller skips the original round shadow. Reads only.

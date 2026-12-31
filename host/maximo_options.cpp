@@ -1,4 +1,8 @@
 #include "maximo_options.hpp"
+#include "maximo_debug.hpp"
+#include "maximo_models.hpp"
+#include "maximo_hud.hpp"
+#include "maximo_random.hpp"
 
 #include "maximo_actions.hpp"
 
@@ -151,6 +155,7 @@ bool options_screen(ps2::Cpu &cpu, std::uint32_t depth) {
 }
 
 bool frame_start(ps2::Cpu &cpu, std::uint32_t depth) {
+    maximo::random::frame();
     if (cpu.r[31].w[0] == kInitRenderFrame) {
         const auto sp = cpu.r[29].w[0];
         if (ps2::ld32(sp + kStep) == 0) {
@@ -191,16 +196,20 @@ bool frame_start(ps2::Cpu &cpu, std::uint32_t depth) {
 // disc's own lines are at -140, -165 and -190, centred, in style 7 when not chosen.
 constexpr std::uint32_t kFonts = 0x00345490, kAddText = 0x00133490, kTextFrame = 48, kTextMark = 0x54495845;
 
+std::uint32_t g_title_line = 0;
+void title_place(ps2::Cpu &cpu) {  // FontManager::DisplayString(text, ., height): 9 is the title's menu, a line higher to make room for MODEL ROOM
+    if (cpu.r[5].w[0] == 9 && debug::g_on) set_reg(cpu, 7, 25);
+}
 bool title_lines(ps2::Cpu &cpu, std::uint32_t depth, std::uint32_t site) {
-    const auto lines = ps2::ld32(kFonts), sp = cpu.r[29].w[0];
-    if (lines == 4 && ps2::ld32(sp + 32) == kTextMark) {  // back from the call below
-        ps2::st32(sp + 32, 0);
-        set_reg(cpu, 29, sp + kTextFrame);
-        return false;
-    }
-    if (lines != 3) return false;
-    const auto at = sp - kTextFrame;  // the text, on the game's stack: the game makes a mesh of it and keeps no pointer
-    const char *text = actions::exit_text();
+    const auto lines = ps2::ld32(kFonts);
+    if (lines > 3 && ps2::ld32(cpu.r[29].w[0] + 32) == kTextMark) {  // back from the call below
+        ps2::st32(cpu.r[29].w[0] + 32, 0);
+        set_reg(cpu, 29, cpu.r[29].w[0] + kTextFrame);
+        if (lines != 4 || !debug::g_on) return false;
+    } else if (lines != 3) return false;
+    if (lines == 3) g_title_line = 0, models::leave();
+    const auto at = cpu.r[29].w[0] - kTextFrame;  // the text, on the game's stack: the game makes a mesh of it and keeps no pointer
+    const char *text = lines == 3 ? actions::exit_text() : actions::room_text();
     std::uint32_t i = 0;
     do ps2::st8(at + i, static_cast<std::uint8_t>(text[i]));
     while (text[i++] && i < 32);
@@ -212,13 +221,31 @@ bool title_lines(ps2::Cpu &cpu, std::uint32_t depth, std::uint32_t site) {
     set_reg(cpu, 7, 7);
     set_reg(cpu, 8, 1);
     cpu.f[12] = 0;
-    cpu.f[13] = std::bit_cast<std::uint32_t>(-215.0f);
+    cpu.f[13] = std::bit_cast<std::uint32_t>(lines == 3 ? -215.0f : -190.0f);
     return call(cpu, depth, kAddText, site);
 }
 
 bool title_step(ps2::Cpu &cpu) {
-    if (ps2::ld32(kFonts) != 4) return false;
-    set_reg(cpu, 18, (cpu.r[18].w[0] + cpu.r[2].w[0]) & 3u);
+    const auto lines = ps2::ld32(kFonts);
+    if (lines != 4 && lines != 5) return false;
+    // MODEL ROOM is the last text, 4, and is shown before EXIT GAME, 3
+    const auto swap = [&](std::uint32_t l) { return lines == 5 && l > 2 ? 7 - l : l; };
+    const auto line = swap((swap(cpu.r[18].w[0]) + cpu.r[2].w[0] + lines) % lines);
+    if (line == 4) set_reg(cpu, 17, 0x7FFFFFFF);  // the frames until the demonstration, whose answer is 4 too: it waits on this line
+    else if (g_title_line == 4) set_reg(cpu, 17, 20 * 60);
+    set_reg(cpu, 18, g_title_line = line);
+    return true;
+}
+
+bool title_room(ps2::Cpu &cpu) {
+    if (g_title_line != 4) return false;
+    g_title_line = 0;
+    models::enter_from_title();
+    ps2::st8(0x0032C0C4, 0);                // the resource pack is read again
+    ps2::st32(cpu.r[28].w[0] - 0x7C10, 0);  // as NEW GAME leaves it, without the opening movie
+    ps2::st32(0x00313770 + 0x19A78, models::kRoomLevel);
+    ps2::st32(0x00313770 + 0x19A70, 0);
+    set_reg(cpu, 2, 4);
     return true;
 }
 
@@ -351,7 +378,10 @@ bool card_done(ps2::Cpu &cpu, std::uint32_t depth) {
     set_reg(cpu, 4, self);
     return call(cpu, depth, kQuitGame, 0x00140718);
 }
+bool player_point(ps2::Cpu &cpu, std::uint32_t depth) { return debug::player_point(cpu, depth); }
+bool life_point(ps2::Cpu &cpu, std::uint32_t) { return debug::life_point(cpu); }
 void loaded_game(ps2::Cpu &cpu) {
+    if (debug::level_point(cpu)) return;
     const auto self = cpu.r[16].w[0];
     if (ps2::ld32(self + kPauseState) != kLoaded || ps2::ld32(self + 0x19A74) != 6) return;
     ps2::st32(self + kPauseState, 0);
@@ -391,6 +421,24 @@ bool loading_display(ps2::Cpu &cpu, std::uint32_t) {
     }
     cpu.pc = ra;
     return true;
+}
+
+void map_text(ps2::Cpu &cpu, std::uint32_t site) {
+    const std::uint32_t text = cpu.r[2].w[0];  // FontNode: its letters (0x40 bytes each, half their size at +0x30) and how many (+4)
+    if (text < 0x00100000u || text >= 0x02000000u - 8 || (text & 3u) || ps2::ld16(text + 4) != 2) return;
+    const std::uint32_t letters = ps2::ld32(text);
+    if (letters < 0x00100000u || letters >= 0x02000000u - 0x80 || (letters & 3u)) return;
+    const bool right = site == 0x0013DB64u;  // "a   L1", then "R1   a"
+    const std::uint32_t a = letters + (right ? 0x40u : 0u), button = letters + (right ? 0u : 0x40u);
+    ps2::st32(a + 0x30, 0);
+    ps2::st32(a + 0x34, 0);
+    // With its chest or card (maximo_hud.cpp). shortcut: a change of shape with the map open reaches the button at the next level chosen.
+    ps2::st32(button, std::bit_cast<std::uint32_t>(std::bit_cast<float>(ps2::ld32(button)) + maximo::hud::side_move(right)));
+}
+
+void map_chest(ps2::Cpu &cpu) {
+    const std::uint32_t x = cpu.r[29].w[0] + 432 + 0x30;  // the matrix just made on the stack: the chest and its sparks go by it
+    ps2::st32(x, std::bit_cast<std::uint32_t>(std::bit_cast<float>(ps2::ld32(x)) + maximo::hud::side_move(false)));
 }
 
 }  // namespace maximo::options

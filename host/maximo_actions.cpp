@@ -117,6 +117,11 @@ const char *pause_text(int line) {  // Latin-1, as the game's own texts
     return kPause[std::max(text_language(), 0)][line];
 }
 
+const char *room_text() {
+    constexpr const char *kRoom[] = {"MODEL ROOM", "SALLE DES MODELES", "MODELLRAUM", "SALA DE MODELOS", "SALA DEI MODELLI", "SALA DE MODELOS"};
+    return kRoom[std::max(text_language(), 0)];
+}
+
 const char *exit_text() {
     constexpr const char *kExit[] = {"EXIT GAME", "QUITTER LE JEU", "SPIEL BEENDEN", "SALIR DEL JUEGO", "ESCI DAL GIOCO", "SAIR DO JOGO"};
     return kExit[std::max(text_language(), 0)];

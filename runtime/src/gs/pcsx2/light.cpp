@@ -143,6 +143,8 @@ void ease_flames(const luz::Flames &now) {
     }
     for (Fire &f : g_fires) f.level = std::clamp(f.level + (f.seen ? 0.02f : -0.04f), 0.0f, 1.0f);
 }
+int g_bright_count = 0;
+float g_bright[::ps2::luz::kMaxBright][4];  // the host's own effects: lights without colour, that only keep the fog off what shines there (luz_fog)
 float g_player[4] = {};  // where Maximo stands; [3]: 1 when known
 int g_caster = 0;        // the light that throws his shadow: 0 the sun, 1 + i a lamp of the level, 100 + i an effect
 float g_cast = 1.0f;     // its strength: down to 0 and up again when another light takes over, so that two never show
@@ -373,6 +375,10 @@ bool run(const Scene &s, std::uint32_t scale, Job &job) {
             luz::MapLight &m = points[point_count++] = luz::MapLight{2, {g.light.pos[0], g.light.pos[1], g.light.pos[2]}, {}, {}, g.light.radius};
             std::copy_n(g.light.rgb, 3, m.rgb), glow[point_count - 1] = g.level * effects, caster = g_caster == 100 + (&g - g_glow) ? point_count : caster;
         }
+    for (int i = 0; i < g_bright_count && point_count < 24; ++i) {  // 24: the flames' own places follow
+        points[point_count] = luz::MapLight{2, {g_bright[i][0], g_bright[i][1], g_bright[i][2]}, {}, {}, g_bright[i][3]};
+        glow[point_count++] = 1.0f;
+    }
     const bool luz_sun = g_lights.directional >= 0;
     if (!luz_sun) return false;  // the trees are built round the sun's box, as in the ReX
     const luz::Projection lp{g_cam.fx, g_cam.fy, g_cam.cx, g_cam.cy, g_cam.offset, g_cam.k};
@@ -621,8 +627,8 @@ bool run_ao(const Scene &s, std::uint32_t scale, Job &job) {
 
 bool run_wanted(const Scene &s, std::uint32_t scale, Job &job) { return luz::enabled() ? run(s, scale, job) : g_ao_on && run_ao(s, scale, job); }
 
-struct Pack { float camera[::ps2::luz::kCutValues]; luz::MapLights lights; std::uint64_t frame, play_frame; int effect_count; luz::EffectLight effects[luz::kMaxEffects]; float player[4]; luz::Flames flames; };
-static_assert(sizeof(Pack) <= 2048);  // gs.cpp carries it in pack[2048]
+struct Pack { float camera[::ps2::luz::kCutValues]; luz::MapLights lights; std::uint64_t frame, play_frame; int effect_count; luz::EffectLight effects[luz::kMaxEffects]; float player[4]; luz::Flames flames; int bright_count; float bright[::ps2::luz::kMaxBright][4]; };
+static_assert(sizeof(Pack) <= 2304);  // gs.cpp carries it in pack[2304]
 bool ao_wanted() { const auto s = ::ps2::rexao::get(); return s.mode != ::ps2::rexao::Mode::off || s.debug != ::ps2::rexao::Debug::none; }
 
 }  // namespace
@@ -661,7 +667,7 @@ std::uint32_t sample(std::uint8_t *out, std::uint32_t room) {
         l.light[l.count] = luz::MapLight{3, {}, {0.05f, -1.0f, 0.08f}, {}, 0.0f};
         l.directional = l.count++;
     }
-    if (::ps2::luz::enabled()) p.effect_count = luz::effect_lights(PS2_RAM, kRamSize, p.camera, p.lights, p.effects, &p.flames);
+    if (::ps2::luz::enabled()) p.effect_count = luz::effect_lights(PS2_RAM, kRamSize, p.camera, p.lights, p.effects, &p.flames), p.bright_count = ::ps2::luz::take_bright(p.bright);
     std::uint32_t at = 0;  // Camera at 32CED0, its CameraFollow, the position it follows: Maximo's
     std::memcpy(&at, PS2_RAM + 0x32CED0u + 188u, 4);
     if (at && at < kRamSize - 0x200u && !(at & 3)) {
@@ -684,6 +690,7 @@ void vblank(const void *pack, std::uint32_t bytes) {
     ease_effects(p.effects, p.effect_count);
     ease_flames(p.flames);
     std::copy_n(p.player, 4, g_player);
+    g_bright_count = p.bright_count, std::copy_n(&p.bright[0][0], 4 * ::ps2::luz::kMaxBright, &g_bright[0][0]);
     choose_caster(effect_strength());
     ::ps2::luz::set_renderer_ready(!g_refused && luz::enabled() && g_lights.directional >= 0 && g_cam_ok && g_pose.ok);
 }

@@ -5,6 +5,7 @@
 #include "gs/pcsx2/game_list.hpp"
 #include "gs/pcsx2/pcsx2_gs.hpp"
 #include "ipu/ipu.hpp"
+#include "ps2/pad_icons.hpp"
 #include "ps2/video.hpp"
 
 #include "Config.h"
@@ -506,6 +507,8 @@ bool g_wide = false;
 
 void apply_picture()
 {
+	if (const bool icons = ps2::pad_icons::g_on; icons != ps2::pad_icons::g_drawn.exchange(icons))
+		g_gs_renderer->PurgeTextureCache(true, false, false); // the font is looked up again
 	const std::uint32_t video = ps2::video_options(), cas = (video & ps2::kVideoCasMask) >> ps2::kVideoCasShift;
 	const bool film = g_wide && (video & (ps2::kVideoMoviePillarbox | ps2::kVideoMovieZoom)) && ps2::ipu::movie_active();
 	const AspectRatioType shape = g_wide && !film ? AspectRatioType::R16_9 : AspectRatioType::R4_3;

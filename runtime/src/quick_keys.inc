@@ -867,6 +867,8 @@ std::string report_info(bool emergency, const fs::path &dir, bool has_state, boo
 }
 
 void report(bool emergency) {
+    // The drawing thread takes the picture at its next present, and none comes while the game stands still for the report.
+    if (!emergency && gs::queue::active() && g_shot_wanted && retry_later(kReport, 2)) return;
     std::vector<std::uint8_t> state;
     bool has_state = false;
     if (!emergency) {

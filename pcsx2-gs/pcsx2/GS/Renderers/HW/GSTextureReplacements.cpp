@@ -13,11 +13,19 @@
 #include "Config.h"
 #include "Host.h"
 #include "IconsFontAwesome.h"
+#include "ps2/pad_icons.hpp" // ps2-native-recomp
 #include "GS/GSExtra.h"
 #include "GS/GSLocalMemory.h"
 #include "GS/Renderers/HW/GSTextureReplacements.h"
 #include "VMManager.h"
 
+#ifdef _WIN32
+#include "common/RedtapeWindows.h"
+#else
+#include <unistd.h>
+#endif
+
+#include <algorithm>
 #include <cinttypes>
 #include <condition_variable>
 #include <cstring>
@@ -137,8 +145,9 @@ namespace GSTextureReplacements
 	static std::mutex s_replacement_texture_cache_mutex;
 
 	/// ps2-native-recomp: what the cache above holds is bounded: a small PNG file can unpack to 256 MB, and a pack has thousands of files. Over the
-	/// limit the oldest go; the graphics card keeps its copy, and a texture that comes back later is read from the file again. Same mutex.
-	static constexpr u64 MAX_REPLACEMENT_CACHE_BYTES = 1ull << 30;
+	/// limit the ones not used for longest go; the graphics card keeps its copy, and a texture that comes back later is read from the file again,
+	/// with the game's own shown meanwhile. An eighth of the computer's memory, 1 to 8 GB. Same mutex.
+	static u64 MaxReplacementCacheBytes();
 	static u64 s_replacement_texture_cache_bytes = 0;
 	static std::deque<TextureName> s_replacement_texture_cache_order;
 
@@ -163,8 +172,8 @@ namespace GSTextureReplacements
 	/// ps2-native-recomp: optional explicit replacement directory overriding <EmuFolders::Textures>/<serial>/replacements.
 	static std::string s_explicit_dir;
 
-	/// Loader/dumper thread.
-	static std::thread s_worker_thread;
+	/// Loader/dumper threads. ps2-native-recomp: more than one, a place that comes into view asks for tens of files at once
+	static std::vector<std::thread> s_worker_threads;
 	static std::mutex s_worker_thread_mutex;
 	static std::condition_variable s_worker_thread_cv;
 	static std::deque<std::pair<std::function<void()>, bool>> s_worker_thread_queue;
@@ -403,6 +412,24 @@ static bool GetWrongCasePath(std::string* output, const char* dir, std::string_v
 	return false;
 }
 
+u64 GSTextureReplacements::MaxReplacementCacheBytes()
+{
+	static const u64 bytes = [] {
+		u64 memory = 0;
+#ifdef _WIN32
+		MEMORYSTATUSEX status = {sizeof(status)};
+		if (GlobalMemoryStatusEx(&status))
+			memory = status.ullTotalPhys;
+#elif defined(_SC_PHYS_PAGES)
+		const long pages = sysconf(_SC_PHYS_PAGES), size = sysconf(_SC_PAGESIZE);
+		if (pages > 0 && size > 0)
+			memory = static_cast<u64>(pages) * static_cast<u64>(size);
+#endif
+		return std::clamp<u64>(memory / 8, 1ull << 30, sizeof(void*) == 8 ? 8ull << 30 : 1ull << 30);
+	}();
+	return bytes;
+}
+
 u64 GSTextureReplacements::GetReplacementTextureBytes(const ReplacementTexture& rtex)
 {
 	u64 bytes = rtex.data.size();
@@ -414,7 +441,7 @@ u64 GSTextureReplacements::GetReplacementTextureBytes(const ReplacementTexture& 
 const GSTextureReplacements::ReplacementTexture& GSTextureReplacements::CacheReplacementTexture(const TextureName& name, ReplacementTexture rtex)
 {
 	const u64 bytes = GetReplacementTextureBytes(rtex);
-	while (!s_replacement_texture_cache_order.empty() && s_replacement_texture_cache_bytes + bytes > MAX_REPLACEMENT_CACHE_BYTES)
+	while (!s_replacement_texture_cache_order.empty() && s_replacement_texture_cache_bytes + bytes > MaxReplacementCacheBytes())
 	{
 		const auto oldest = s_replacement_texture_cache.find(s_replacement_texture_cache_order.front());
 		s_replacement_texture_cache_bytes -= GetReplacementTextureBytes(oldest->second);
@@ -607,6 +634,10 @@ GSTexture* GSTextureReplacements::LookupReplacementTexture(const GSTextureCache:
 		auto it = s_replacement_texture_cache.find(name);
 		if (it != s_replacement_texture_cache.end())
 		{
+			// ps2-native-recomp: the last to go now
+			const auto place = std::find(s_replacement_texture_cache_order.begin(), s_replacement_texture_cache_order.end(), name);
+			std::rotate(place, place + 1, s_replacement_texture_cache_order.end());
+
 			// replacement is cached, can immediately upload to host GPU
 			*alpha_minmax = it->second.alpha_minmax;
 			return CreateReplacementTexture(it->second, mipmap);
@@ -875,6 +906,62 @@ GSTexture* GSTextureReplacements::CreateReplacementTexture(const ReplacementText
 	return tex;
 }
 
+// ps2-native-recomp: from runtime/src/gs/gpu/pcsx2tex.hpp, which needs exceptions
+namespace ps2::gs::gpu::pcsx2tex
+{
+	bool decode_dds_rgba(const std::string& path, std::uint32_t max_words, std::uint32_t& w, std::uint32_t& h, std::vector<std::uint32_t>& words, std::string* error);
+	bool decode_png_rgba(const std::string& path, std::uint32_t max_words, bool fold_alpha, std::uint32_t& w, std::uint32_t& h, std::vector<std::uint32_t>& words, std::string* error);
+} // namespace ps2::gs::gpu::pcsx2tex
+
+GSTexture* GSTextureReplacements::CreatePadIconFont(const GSTextureCache::HashCacheKey& hash, const GIFRegTEX0& TEX0, const GIFRegTEXA& TEXA, GSLocalMemory& mem, bool pack)
+{
+	ReplacementTexture font;
+	const TextureName name(CreateTextureName(hash, 0));
+	const auto file = pack ? s_replacement_texture_filenames.find(name) : s_replacement_texture_filenames.end();
+	std::vector<u32> pixels;
+	if (file != s_replacement_texture_filenames.end())
+	{
+		constexpr u32 most = 32u << 20; // pixels
+		if (!(StringUtil::EndsWithNoCase(file->second, ".dds") ? ps2::gs::gpu::pcsx2tex::decode_dds_rgba(file->second, most, font.width, font.height, pixels, nullptr) :
+				ps2::gs::gpu::pcsx2tex::decode_png_rgba(file->second, most, false, font.width, font.height, pixels, nullptr)))
+			pixels.clear();
+	}
+	if (pixels.empty())
+	{
+		constexpr int w = ps2::pad_icons::kFontWidth, h = ps2::pad_icons::kFontHeight, k = 4;
+		u32* const game = static_cast<u32*>(_aligned_malloc(w * h * sizeof(u32), 32));
+		if (!game)
+			return nullptr;
+		GSLocalMemory::m_psm[TEX0.PSM].rtx(mem, mem.GetOffset(TEX0.TBP0, TEX0.TBW, TEX0.PSM), GSVector4i(0, 0, w, h), reinterpret_cast<u8*>(game), w * sizeof(u32), TEXA);
+		// four times as large, as the bilinear filter would show it: the letters stay as they were
+		font.width = w * k, font.height = h * k;
+		pixels.resize(static_cast<size_t>(font.width) * font.height);
+		for (int y = 0; y < h * k; y++)
+			for (int x = 0; x < w * k; x++)
+			{
+				const int fx = 2 * x + 1 - k, fy = 2 * y + 1 - k; // in halves of a small pixel
+				const int x0 = fx < 0 ? -1 : fx / (2 * k), y0 = fy < 0 ? -1 : fy / (2 * k), ax = fx - x0 * 2 * k, ay = fy - y0 * 2 * k;
+				const auto at = [&](int u, int v) { return game[std::clamp(v, 0, h - 1) * w + std::clamp(u, 0, w - 1)]; };
+				const u32 p[4] = {at(x0, y0), at(x0 + 1, y0), at(x0, y0 + 1), at(x0 + 1, y0 + 1)};
+				u32 out = 0;
+				for (int shift = 0; shift < 32; shift += 8)
+				{
+					const auto c = [&](int i) { return static_cast<int>(p[i] >> shift & 255); };
+					const int sum = (c(0) * (2 * k - ax) + c(1) * ax) * (2 * k - ay) + (c(2) * (2 * k - ax) + c(3) * ax) * ay;
+					out |= static_cast<u32>((sum + 2 * k * k) / (4 * k * k)) << shift;
+				}
+				pixels[static_cast<size_t>(y) * w * k + x] = out;
+			}
+		_aligned_free(game);
+	}
+	ps2::pad_icons::paint(pixels.data(), static_cast<int>(font.width), static_cast<int>(font.height));
+	font.format = GSTexture::Format::Color;
+	font.pitch = font.width * sizeof(u32);
+	font.data.resize(pixels.size() * sizeof(u32));
+	std::memcpy(font.data.data(), pixels.data(), font.data.size());
+	return CreateReplacementTexture(font, false);
+}
+
 void GSTextureReplacements::ProcessAsyncLoadedTextures()
 {
 	// this holds the lock while doing the upload, but it should be reasonably quick
@@ -985,25 +1072,28 @@ void GSTextureReplacements::StartWorkerThread()
 {
 	std::unique_lock<std::mutex> lock(s_worker_thread_mutex);
 
-	if (s_worker_thread.joinable())
+	if (!s_worker_threads.empty())
 		return;
 
 	s_worker_thread_running = true;
-	s_worker_thread = std::thread(WorkerThreadEntryPoint);
+	for (u32 i = std::clamp(std::thread::hardware_concurrency() / 3, 1u, 4u); i > 0; i--)
+		s_worker_threads.emplace_back(WorkerThreadEntryPoint);
 }
 
 void GSTextureReplacements::StopWorkerThread()
 {
 	{
 		std::unique_lock<std::mutex> lock(s_worker_thread_mutex);
-		if (!s_worker_thread.joinable())
+		if (s_worker_threads.empty())
 			return;
 
 		s_worker_thread_running = false;
-		s_worker_thread_cv.notify_one();
+		s_worker_thread_cv.notify_all();
 	}
 
-	s_worker_thread.join();
+	for (std::thread& thread : s_worker_threads)
+		thread.join();
+	s_worker_threads.clear();
 
 	// clear out workery-things too
 	CancelPendingLoadsAndDumps();
@@ -1011,7 +1101,7 @@ void GSTextureReplacements::StopWorkerThread()
 
 void GSTextureReplacements::QueueWorkerThreadItem(std::function<void()> fn, bool high_priority)
 {
-	pxAssert(s_worker_thread.joinable());
+	pxAssert(!s_worker_threads.empty());
 
 	std::unique_lock<std::mutex> lock(s_worker_thread_mutex);
 	if (!high_priority)
@@ -1069,7 +1159,7 @@ void GSTextureReplacements::WorkerThreadEntryPoint()
 void GSTextureReplacements::SyncWorkerThread()
 {
 	std::unique_lock<std::mutex> lock(s_worker_thread_mutex);
-	if (!s_worker_thread.joinable())
+	if (s_worker_threads.empty())
 		return;
 
 	// not the most efficient by far, but it only gets called on config changes, so whatever

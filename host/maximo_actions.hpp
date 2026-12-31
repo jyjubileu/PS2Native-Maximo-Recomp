@@ -33,6 +33,7 @@ void show_keys(KeyName name);
 // Called where FontNode::FontNode starts, which every text of the game goes through: r6 is the text.
 void name_keys(std::uint32_t &text, std::uint32_t sp);
 const char *pause_text(int line);  // the pause menu's own lines, 0 to 2: save, load, leave to the title
+const char *room_text();  // the fifth line, with the Debug Menu on
 const char *exit_text();  // "EXIT GAME" in the language of the game's texts
 
 }  // namespace maximo::actions

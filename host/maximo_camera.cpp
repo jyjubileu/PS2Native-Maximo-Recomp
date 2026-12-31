@@ -136,14 +136,14 @@ void unpark(std::uint32_t follow) {
 }
 
 // Share of the way from a to b that is free (1 = all of it): the game's own ray test, on scratch below the stack, with every register put back.
-float clear_share(ps2::Cpu &c, std::uint32_t depth, Vec a, Vec b) {
+float clear_share(ps2::Cpu &c, std::uint32_t depth, Vec a, Vec b, std::uint32_t mask = kCameraWalls) {
     static ps2::Cpu saved;
     saved = c;
     constexpr std::uint32_t kReturn = kOrbitOut;
     const std::uint32_t sp = (c.r[29].w[0] - 64u) & ~15u;
     put(sp, a), put(sp + 12, 1.0f), put(sp + 16, b), put(sp + 28, 1.0f);
     ps2::set32(c.r[29], sp);
-    ps2::set32(c.r[4], kWalls), ps2::set32(c.r[5], sp), ps2::set32(c.r[6], sp + 16), ps2::set32(c.r[7], kCameraWalls), ps2::set32(c.r[8], 0);
+    ps2::set32(c.r[4], kWalls), ps2::set32(c.r[5], sp), ps2::set32(c.r[6], sp + 16), ps2::set32(c.r[7], mask), ps2::set32(c.r[8], 0);
     ps2::set32(c.r[31], kReturn);
     c.budget = 1 << 30;  // never preempted in the middle
     ps2::call(c, kFindIntersect, depth + 1);
@@ -219,6 +219,11 @@ void orbit_out(ps2::Cpu &c, std::uint32_t depth, std::uint32_t follow) {
     put(follow + kEye, g_shown);
 }
 
+// The game eases the look direction with a quaternion slerp (1, x, y, z), but never sets the 1 of the eased one: it starts as whatever the memory
+// had. From 0, a level that began with a turn of more than 90 degrees settled on the opposite direction (-1, -x, -y, -z) for good, with the
+// camera's back to Maximo: it looked like a broken first person. With the 1 there, the slerp always goes to the right side, also from such a state.
+constexpr std::uint32_t kLookOne = 25480;
+
 constexpr float kDegPerPixel = 0.15f;  // yaw and pitch at 100%
 std::atomic<int> g_sensitivity{100};
 std::atomic<int> g_mx{0}, g_my{0};  // pixels since the last poll: the window thread adds, the poll takes
@@ -279,7 +284,20 @@ void mouse_motion(int dx, int dy) {
     g_my.fetch_add(dy, std::memory_order_relaxed);
 }
 
+bool first_person() {
+    const std::uint32_t follow = ps2::ld32(kCamera + kFollow);
+    return ps2::ld32(kCamera + kMode) == 0 && follow && !(follow & 3u) && follow < ps2::kRamSize - 1024u && ps2::ld32(follow + kHeadcam) == 1;
+}
+
 void set_mouse_sensitivity(int percent) { g_sensitivity.store(percent, std::memory_order_relaxed); }
+
+float way_open(ps2::Cpu &c, std::uint32_t depth, const float (&a)[3], const float (&b)[3]) { return clear_share(c, depth, {a[0], a[1], a[2]}, {b[0], b[1], b[2]}); }
+
+float fall(ps2::Cpu &c, std::uint32_t depth, const float (&from)[3], float most) {
+    constexpr std::uint32_t kGround = 0x40;  // the mask of BGCollision::GetGroundPos (0x001709A0)
+    const float share = clear_share(c, depth, {from[0], from[1] + 1.0f, from[2]}, {from[0], from[1] - most, from[2]}, kGround);
+    return share < 1.0f ? std::max(share * (most + 1.0f) - 1.0f, 0.0f) : -1.0f;
+}
 
 bool modern() { return ps2::camera_modern(); }
 
@@ -390,6 +408,7 @@ void hook(ps2::Cpu &c, std::uint32_t depth, std::uint32_t site) {
         break;
     case kOrbitOut:
         if (g_running) orbit_out(c, depth, c.r[16].w[0]);
+        put(c.r[16].w[0] + kLookOne, 1.0f);
         break;
     case kL1:
         if (c.r[2].w[0] != 0) reset();

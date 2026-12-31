@@ -10,3 +10,5 @@ void while_window_answers(const std::function<void()> &work);
 // reads SDL's events, the keyboard and the game controllers into the console's two controller ports (once a frame in a window
 // run); host/pad_test.cpp calls it without a window
 void poll_input();
+namespace quickmenu { struct DebugMenu; }
+const quickmenu::DebugMenu *debug_panel();  // the Debug Menu's panel while it is open over the game, for host/pad_test.cpp
