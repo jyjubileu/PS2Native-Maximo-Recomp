@@ -246,7 +246,7 @@ def manifesto_final(saida: Path, runtime: Path, commit: str, a, ambiente, extras
                                                          "sha256": hashlib.sha256(p.read_bytes()).hexdigest()}
     arquivos.update(extras or {})  # ferramentas baixadas: ausentes da pasta, presentes no manifesto
     manifesto = {
-        "launcher": ambiente.LAUNCHER_VERSAO, "base": "Plus (teste)" if a.fonte else a.tag, "commit": commit, "ferramentas": a.ferramentas,
+        "launcher": ambiente.LAUNCHER_VERSAO, "base": "Plus" if a.fonte else a.tag, "commit": commit, "ferramentas": a.ferramentas,
         "gerado": time.strftime("%Y-%m-%d %H:%M:%S"), "iso_sha256": ambiente.ISO_SHA256,
         "total_bytes": sum(v["tam"] for v in arquivos.values()), "arquivos": arquivos,
     }
