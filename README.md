@@ -39,7 +39,7 @@ performance, reproducibility and widescreen gameplay.
 
 Two ways to play, with the same game, saves and settings: our own launcher (below), or [RecompLauncher](https://recomplauncher.com/game/ps2native-maximo-recomp), which installs, sets up and starts the game for you.
 
-1. Download `MaximoRex-1.0-Windows-x64.zip` and extract it to a folder of your own. Updating from an older version? Copy the new files over the old folder and use **Repair** on the Play page: it rebuilds the game and keeps your saves.
+1. Download `MaximoRex-1.0.0-Windows-x64.zip` and extract it to a folder of your own. Updating from an older version? Copy the new files over the old folder and use **Repair** on the Play page: it rebuilds the game and keeps your saves.
 2. Run `MaximoReX-Native.exe`, point it to **your own PAL disc image** (`SLES_517.59`) and click **Install**.
 3. The installer downloads the build tools (llvm-mingw and CMake, ~234 MiB, SHA-256 checked, cancel and resume supported) and compiles the native game on your PC. Then press **Play**.
 
@@ -114,7 +114,7 @@ Generated game-specific material stays under ignored local directories. For deta
 Later stages (Base 3 and Base 4: aspect ratio, modern boot, anchored HUD, image clarity, SSAO, Fluidez; Evolution E1–E5f; the 0.7.0, 0.8.0 and 0.8.5 runtimes) were merged into `main`. Since 0.9.0 the runtime is a newer ps2-native-recomp with the Maximo Rex changes on top; the earlier code stays in the history and the tags. The ReX Native launcher lives in [`launcher/`](launcher/LEIA-ME.md); each launcher version has a `launcher-*` tag.
 
 **Code provenance:** [upstream revision and project history](docs/maximo-rex/provenance.md).  
-**Current release:** [`launcher-native-v1.0`](https://github.com/jyjubileu/PS2Native-Maximo-Recomp/releases/tag/launcher-native-v1.0).
+**Current release:** [`launcher-native-v1.0.0`](https://github.com/jyjubileu/PS2Native-Maximo-Recomp/releases/tag/launcher-native-v1.0.0).
 
 ## ❤️ Support development
 
