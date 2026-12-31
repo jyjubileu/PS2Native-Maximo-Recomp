@@ -3,9 +3,9 @@
 # :t-rex: Maximo Rex
 ### PS2Native recompilation research for *Maximo vs. Army of Zin*
 
-**Native Windows research build · PAL `SLES_517.59` · Experimental**
+**Native Windows research build · PAL `SLES_517.59`**
 
-![Status: Experimental](https://img.shields.io/badge/status-experimental-orange)
+![Version: 1.0](https://img.shields.io/badge/version-1.0-orange)
 ![Platform: Windows](https://img.shields.io/badge/platform-Windows-blue)
 ![License: GPL-3.0-or-later](https://img.shields.io/badge/license-GPL--3.0--or--later-green)
 ![Gameplay: Early testing](https://img.shields.io/badge/gameplay-early%20testing-yellow)
@@ -33,13 +33,13 @@ performance, reproducibility and widescreen gameplay.
 
 ## ⬇️ Download: ReX Native launcher
 
-**[MaximoRex 0.9.0 (experimental) — latest release](https://github.com/jyjubileu/PS2Native-Maximo-Recomp/releases/latest)**
+**[MaximoRex 1.0 — latest release](https://github.com/jyjubileu/PS2Native-Maximo-Recomp/releases/latest)**
 
 <a href="https://recomplauncher.com/game/ps2native-maximo-recomp"><picture><source media="(prefers-color-scheme: dark)" srcset="https://recomplauncher.com/assets/press/launcher/badge-light.svg"><img alt="Get it on RecompLauncher" src="https://recomplauncher.com/assets/press/launcher/badge-dark.svg" height="48"></picture></a>
 
 Two ways to play, with the same game, saves and settings: our own launcher (below), or [RecompLauncher](https://recomplauncher.com/game/ps2native-maximo-recomp), which installs, sets up and starts the game for you.
 
-1. Download `MaximoRex-0.9.0-Windows-x64.zip` and extract it to a folder of your own. Updating from an older version? Copy the new files over the old folder and use **Repair** on the Play page: it rebuilds the game and keeps your saves.
+1. Download `MaximoRex-1.0-Windows-x64.zip` and extract it to a folder of your own. Updating from an older version? Copy the new files over the old folder and use **Repair** on the Play page: it rebuilds the game and keeps your saves.
 2. Run `MaximoReX-Native.exe`, point it to **your own PAL disc image** (`SLES_517.59`) and click **Install**.
 3. The installer downloads the build tools (llvm-mingw and CMake, ~234 MiB, SHA-256 checked, cancel and resume supported) and compiles the native game on your PC. Then press **Play**.
 
@@ -47,6 +47,7 @@ The launcher is a native window (SDL3 + RmlUi) in six languages (Portuguese, Eng
 
 ## ✨ Current highlights
 
+- **1.0:** a Mods page, everything off by default: random enemies from every world with five miniature bosses, a sword-shaped HUD, the first Maximo's sword enchantments (imported from your own European disc of *Ghosts to Glory*) and a debug menu with free camera, level select and model room. Also Xbox or PlayStation button prompts, HUD size, scenes without black bars, and fixes for dynamic lighting, HD textures and the camera.
 - **0.9.0:** a new renderer, from PCSX2. Optional dynamic lighting with lamp light, shadows, fog, particles, bounced light, water reflections and depth of field, one slider each (off by default). Save, load and exit in the pause menu, boss health bars in the middle of a 16:9 screen, HD texture packs in the F1 menu too, and 16:9 at twice the resolution from the first start.
 - **0.8.5:** the game's menus fill a 16:9 screen with their original art, Portuguese as a sixth game language (bring the fan translation's `.xdelta`; it is not included), save messages that talk about the PC, EXIT GAME in the main menu, and fixes for the modern camera, the transformation's lighting and the inventory cursor.
 - **0.8.1:** works with RecompLauncher (one-click setup from your ISO, settings on the game's page, saves backup), and the download is now a `.zip`.
@@ -63,7 +64,7 @@ The launcher is a native window (SDL3 + RmlUi) in six languages (Portuguese, Eng
 - **Reproducible research:** source, synthetic regression tests, build scripts and engineering reports are tracked separately from game assets.
 
 > [!IMPORTANT]
-> **Experimental source candidate, not a finished game port.** The game is not included. Full-game compatibility, long-term performance, saves and every level have **not** been validated.
+> **The game is not included.** Full-game compatibility, long-term performance, saves and every level have **not** been validated.
 
 ## 🎮 Compatibility
 
@@ -113,7 +114,7 @@ Generated game-specific material stays under ignored local directories. For deta
 Later stages (Base 3 and Base 4: aspect ratio, modern boot, anchored HUD, image clarity, SSAO, Fluidez; Evolution E1–E5f; the 0.7.0, 0.8.0 and 0.8.5 runtimes) were merged into `main`. Since 0.9.0 the runtime is a newer ps2-native-recomp with the Maximo Rex changes on top; the earlier code stays in the history and the tags. The ReX Native launcher lives in [`launcher/`](launcher/LEIA-ME.md); each launcher version has a `launcher-*` tag.
 
 **Code provenance:** [upstream revision and project history](docs/maximo-rex/provenance.md).  
-**Current release:** [`launcher-native-v0.9.0`](https://github.com/jyjubileu/PS2Native-Maximo-Recomp/releases/tag/launcher-native-v0.9.0).
+**Current release:** [`launcher-native-v1.0`](https://github.com/jyjubileu/PS2Native-Maximo-Recomp/releases/tag/launcher-native-v1.0).
 
 ## ❤️ Support development
 
